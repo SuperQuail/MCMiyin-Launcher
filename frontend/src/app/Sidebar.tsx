@@ -1,4 +1,4 @@
-import { DECOR, loaderIcon, loaderLabel, MIYIN, TITLE_ICON } from "../api/art";
+import { DECOR, loaderIcon, loaderLabel, MIYIN } from "../api/art";
 import { useAppState, type ViewId } from "../state/AppState";
 import { Button } from "../ui";
 import { Icon, type IconName } from "./icons";
@@ -69,7 +69,7 @@ export function Sidebar({ view, onNavigate }: { view: ViewId; onNavigate: (view:
                 {account ? (
                   account.name.slice(0, 1).toUpperCase()
                 ) : (
-                  <img src={MIYIN.chibi} alt="" aria-hidden="true" />
+                  <img src={MIYIN.avatar} alt="" aria-hidden="true" />
                 )}
               </span>
               <span className="nav__card-text">
@@ -126,7 +126,6 @@ export function Sidebar({ view, onNavigate }: { view: ViewId; onNavigate: (view:
       </div>
 
       <div className="nav__foot">
-        <img className="nav__foot-icon" src={TITLE_ICON} alt="" aria-hidden="true" />
         <span className="nav__version">{app.version ? "v" + app.version : "…"}</span>
         {!app.desktop && <span className="tag tag--demo">演示模式</span>}
       </div>

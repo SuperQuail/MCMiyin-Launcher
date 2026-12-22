@@ -26,10 +26,12 @@ export const MIYIN = {
   portrait: "/miyin/portrait.png",
   /** 哭脸 —— 空状态与错误提示。 */
   cry: "/miyin/cry.png",
+  /** 默认头像（左上角图标 / 未登录时的头像）。 */
+  avatar: "/miyin/avatar.png",
 } as const;
 
 /** 标题栏 / 侧栏底部的小图标（弥音 Q 版）。 */
-export const TITLE_ICON = MIYIN.chibi;
+export const TITLE_ICON = MIYIN.avatar;
 
 /** 开屏动画（这一轮还没用上，留在包里）。 */
 export const SPLASH_VIDEO = "/splash.mp4";
