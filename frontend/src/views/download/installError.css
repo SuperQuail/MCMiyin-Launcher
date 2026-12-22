@@ -1,0 +1,90 @@
+/* 安装失败弹窗：一行摘要 + 可折叠的等宽细节块（对齐 HMCL MessageDialogPane）。 */
+
+/* 错误原文比一般提示长，卡片放宽一点，少折几行。
+ * 带上 .sheet__card 一起写：base.css 的 `.sheet__card { width: … }` 与这里优先级
+ * 相同，而打包后的样式顺序不由这个文件决定。 */
+.sheet__card.err-sheet {
+  width: min(520px, 92vw);
+}
+
+/* ---------- 摘要（给人看的那一句） ---------- */
+
+.err__summary {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 2px 0 0;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--on-surface);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.err__summary .icon {
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  color: var(--danger);
+}
+
+/* ---------- 细节（原文，等宽 + 自己滚） ---------- */
+
+.err__detail {
+  margin: 14px 0 0;
+}
+
+.err__detail-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--on-surface-variant);
+  cursor: pointer;
+  user-select: none;
+  /* 收起浏览器默认的小三角，换成跟着展开方向转的箭头 */
+  list-style: none;
+}
+
+.err__detail-title::-webkit-details-marker {
+  display: none;
+}
+
+.err__detail-title::before {
+  content: "";
+  width: 0;
+  height: 0;
+  border-left: 4.5px solid currentColor;
+  border-top: 3.5px solid transparent;
+  border-bottom: 3.5px solid transparent;
+  transition: transform var(--duration) var(--ease);
+}
+
+.err__detail[open] .err__detail-title::before {
+  transform: rotate(90deg);
+}
+
+.err__detail-title:hover {
+  color: var(--on-surface);
+}
+
+.err__detail-text {
+  margin: 8px 0 0;
+  max-height: 168px;
+  padding: 10px 12px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: var(--radius-xs);
+  background: var(--glass-input);
+  color: var(--on-surface-variant);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: 11.5px;
+  line-height: 1.7;
+  /* 长 URL / hash 没有空格，靠 anywhere 强制断行，绝不让它横向溢出 */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  user-select: text;
+  cursor: text;
+}

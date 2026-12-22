@@ -21,6 +21,8 @@ import (
 func serveBytesRange(w http.ResponseWriter, r *http.Request, data []byte) {
 	total := len(data)
 	rng := r.Header.Get("Range")
+	// 声明支持 Range：客户端据此判断大文件可以分片（小文件仍然走单流）。
+	w.Header().Set("Accept-Ranges", "bytes")
 	if rng == "" {
 		w.Header().Set("Content-Length", strconv.Itoa(total))
 		w.WriteHeader(http.StatusOK)
@@ -52,13 +54,15 @@ func serveBytesRange(w http.ResponseWriter, r *http.Request, data []byte) {
 }
 
 // TestFetchRestartsWhenRemoteResourceChanges 模拟镜像节点缓存不一致：
-// 探测时拿到的是版本 A（较大），之后的分片请求落到版本 B（较小）。
-// 下载器应识别出远程资源已变化，清空暂存重新探测并完整下好版本 B。
+// 首请求拿到的是版本 A（较大），之后的分片请求落到版本 B（较小）。
+// 下载器应识别出远程资源已变化，清空暂存重新请求并完整下好版本 B。
 func TestFetchRestartsWhenRemoteResourceChanges(t *testing.T) {
+	// 两个版本都要超过 2×ChunkSize（512KiB），这样两轮都会走分片路径，
+	// 才会在分片请求上撞见 416 / 总长度不符。
 	rng := rand.New(rand.NewSource(42))
-	long := make([]byte, 64<<10)
+	long := make([]byte, 1<<20)
 	rng.Read(long)
-	short := make([]byte, 32<<10)
+	short := make([]byte, 768<<10)
 	rng.Read(short)
 	sum := sha1.Sum(short)
 	wantSHA := hex.EncodeToString(sum[:])
@@ -74,7 +78,7 @@ func TestFetchRestartsWhenRemoteResourceChanges(t *testing.T) {
 		n := count
 		mu.Unlock()
 
-		// 第一次请求（探测）看到长版本，之后的请求全部看到短版本。
+		// 第一次请求（首请求）看到长版本，之后的请求全部看到短版本。
 		data := short
 		if n == 1 {
 			data = long
@@ -87,7 +91,7 @@ func TestFetchRestartsWhenRemoteResourceChanges(t *testing.T) {
 	defer srv.Close()
 
 	dir := t.TempDir()
-	m := NewManager(dir, Settings{Enabled: true, Threads: 4, ChunkSize: 8 << 10, Retries: 1})
+	m := NewManager(dir, Settings{Enabled: true, Threads: 4, ChunkSize: 256 << 10, Retries: 1})
 	dest := filepath.Join(dir, "out.bin")
 
 	var lastDone, lastTotal int64
@@ -112,7 +116,7 @@ func TestFetchRestartsWhenRemoteResourceChanges(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	if count < 3 {
-		t.Fatalf("应当至少经历 探测→分片失败→重新探测→完成，实际请求 %d 次: %v", count, events)
+		t.Fatalf("应当至少经历 首请求→分片失败→重新请求→完成，实际请求 %d 次: %v", count, events)
 	}
 	if _, err := os.Stat(dest + ".part"); err == nil {
 		t.Fatal("暂存文件应已清理")

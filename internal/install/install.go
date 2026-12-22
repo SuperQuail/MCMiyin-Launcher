@@ -29,6 +29,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 )
 
 // 阶段名常量，取值即 StageProgress.Stage。
@@ -213,7 +214,10 @@ func (i *Installer) downloadClient(ctx context.Context, p *progressEmitter, id s
 	return nil
 }
 
-// downloadLibraries 按 rules 过滤后下载每个 downloads.artifact。
+// downloadLibraries 按 rules 过滤后并发下载每个 downloads.artifact。
+//
+// 文件之间并发（worker 数对齐 HMCL FetchTask.DEFAULT_CONCURRENCY），文件内部的分片
+// 并发归下载引擎；任一文件失败就取消其余任务并返回第一个错误。
 func (i *Installer) downloadLibraries(ctx context.Context, p *progressEmitter, v versionJSON) error {
 	plan, err := i.libraryPlan(v)
 	if err != nil {
@@ -224,14 +228,14 @@ func (i *Installer) downloadLibraries(ctx context.Context, p *progressEmitter, v
 		p.emit(StageLibraries, "无需下载依赖库", 0, 0)
 		return nil
 	}
-	for idx, item := range plan {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		p.emit(StageLibraries, fmt.Sprintf("下载依赖库 %d/%d", idx+1, total), int64(idx), total)
+	if err := downloadAll(ctx, plan, func(ctx context.Context, _ int, item libraryDownload) error {
 		if err := i.fetchWithFallback(ctx, item.url, item.dest, item.sha1, nil); err != nil {
 			return fmt.Errorf("install: 下载依赖库 %s 失败: %w", item.lib.Name, err)
 		}
+		p.advance(StageLibraries, "下载依赖库", total)
+		return nil
+	}); err != nil {
+		return err
 	}
 	p.emit(StageLibraries, fmt.Sprintf("下载依赖库 %d/%d", total, total), total, total)
 	return nil
@@ -245,11 +249,17 @@ type libraryDownload struct {
 	dest string
 }
 
-// libraryPlan 计算要下载的依赖库清单：
-// 先按 rules 过滤，再解析下载地址与本地路径。
+// libraryPlan 计算要下载的依赖库清单：先按 rules 过滤，再解析下载地址与本地路径。
 //
-// artifact.url 为空时用 name 生成 Maven 路径，走 libraries.minecraft.net；
-// downloads 里完全没有 artifact 的老版本库同样按 name 推导（官方启动器也是这样做的）。
+// 三种写法（对齐 HMCL 的 Library.getRawDownloadInfo() / isNative()）：
+//  1. 有 downloads.artifact → 下载 artifact（现代 1.19+ 的原生库也走这条：它的
+//     artifact 分类器本身就是 natives-<平台>）；
+//  2. 没有 artifact、但带 natives 映射或 downloads.classifiers → 「纯 natives 库」
+//     （例如 1.7.10 的 org.lwjgl.lwjgl:lwjgl-platform:2.9.1），它根本没有 artifact
+//     这个文件，按 Maven 坐标硬猜只会 404；这里跳过，交给 natives 阶段按当前平台的
+//     分类器下载；
+//  3. downloads 信息完全为空的老式库（legacy 只写了 name）→ 按 Maven 坐标推导，
+//     走 libraries.minecraft.net（官方启动器也是这样做的）。
 func (i *Installer) libraryPlan(v versionJSON) ([]libraryDownload, error) {
 	root := filepath.Join(i.GameDir, "libraries")
 	plan := make([]libraryDownload, 0, len(v.Libraries))
@@ -260,6 +270,8 @@ func (i *Installer) libraryPlan(v versionJSON) ([]libraryDownload, error) {
 		var rel, url, sha1 string
 		if art := lib.Downloads.Artifact; art != nil {
 			rel, url, sha1 = art.Path, art.URL, art.SHA1
+		} else if isPureNativesLibrary(lib) {
+			continue
 		}
 		if rel == "" {
 			rel = mavenPath(lib.Name)
@@ -280,7 +292,26 @@ func (i *Installer) libraryPlan(v versionJSON) ([]libraryDownload, error) {
 	return plan, nil
 }
 
-// downloadAssets 下载资源索引并逐个下载资源对象。
+// isPureNativesLibrary 判断一条库是不是「纯 natives 库」：没有 downloads.artifact，
+// 但带 natives 映射或 downloads.classifiers（对齐 HMCL Library.isNative()）。
+//
+// 这类库没有普通依赖库的 jar，只有当前平台分类器下的 natives 包，由 natives 阶段
+// 负责下载与解压，libraries 阶段必须跳过它。
+func isPureNativesLibrary(lib library) bool {
+	if lib.Downloads.Artifact != nil {
+		return false
+	}
+	return len(lib.Natives) > 0 || len(lib.Downloads.Classifiers) > 0
+}
+
+// assetDownload 是一个待下载的资源对象。
+type assetDownload struct {
+	hash string
+	url  string
+	dest string
+}
+
+// downloadAssets 下载资源索引，再并发下载索引里的资源对象。
 func (i *Installer) downloadAssets(ctx context.Context, p *progressEmitter, v versionJSON) error {
 	idx := v.AssetIndex
 	if idx.ID == "" || idx.URL == "" {
@@ -319,11 +350,9 @@ func (i *Installer) downloadAssets(ctx context.Context, p *progressEmitter, v ve
 		return nil
 	}
 	objectsRoot := filepath.Join(i.GameDir, "assets", "objects")
-	for n, hash := range hashes {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		p.emit(StageAssets, fmt.Sprintf("下载资源文件 %d/%d", n+1, total), int64(n), total)
+	// 先把每个对象的本地路径算好：hash 与路径非法时整批报错，不会下了一半才发现。
+	plan := make([]assetDownload, 0, len(hashes))
+	for _, hash := range hashes {
 		if !validAssetHash(hash) {
 			return fmt.Errorf("install: 资源对象的 hash %q 非法", hash)
 		}
@@ -332,10 +361,18 @@ func (i *Installer) downloadAssets(ctx context.Context, p *progressEmitter, v ve
 		if err != nil {
 			return fmt.Errorf("install: 资源对象 %s 的路径非法: %w", hash, err)
 		}
-		url := DefaultAssetBase + rel
-		if err := i.fetchWithFallback(ctx, url, dest, hash, nil); err != nil {
-			return fmt.Errorf("install: 下载资源文件 %s 失败: %w", hash, err)
+		plan = append(plan, assetDownload{hash: hash, url: DefaultAssetBase + rel, dest: dest})
+	}
+	// 资源对象通常有几千个、每个都很小，串行下载时网络往返完全吃不满带宽；
+	// 按去重后的 hash 并发（对齐 HMCL GameAssetDownloadTask 的 runAll）。
+	if err := downloadAll(ctx, plan, func(ctx context.Context, _ int, item assetDownload) error {
+		if err := i.fetchWithFallback(ctx, item.url, item.dest, item.hash, nil); err != nil {
+			return fmt.Errorf("install: 下载资源文件 %s 失败: %w", item.hash, err)
 		}
+		p.advance(StageAssets, "下载资源文件", total)
+		return nil
+	}); err != nil {
+		return err
 	}
 	p.emit(StageAssets, fmt.Sprintf("下载资源文件 %d/%d", total, total), total, total)
 
@@ -437,14 +474,50 @@ func copyFileIfMissing(src, dst string) error {
 }
 
 // progressEmitter 把阶段进度转发给调用方；onProgress 为 nil 时全部丢弃。
+//
+// 多文件阶段（库、natives、资源）会从多个 worker goroutine 并发上报，所以这里
+// 加锁：既保证转发串行（onProgress 不必自己保证并发安全），也保证「已完成数」的
+// 递增顺序与事件顺序一致（前端进度条不会往回跳）。
 type progressEmitter struct {
 	version string
 	fn      func(StageProgress)
+
+	mu    sync.Mutex
+	stage string // 多文件阶段当前所在的阶段：换阶段时把 done 归零
+	done  int64  // 多文件阶段的已完成数（只增不减）
 }
 
 // emit 上报一次进度。
 func (e *progressEmitter) emit(stage, message string, done, total int64) {
-	if e == nil || e.fn == nil {
+	if e == nil {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.forward(stage, message, done, total)
+}
+
+// advance 上报多文件阶段的「又完成一个」：序号在锁内自增，所以并发 worker 报出的
+// 序号严格递增，文案形如「下载依赖库 3/12」。
+func (e *progressEmitter) advance(stage, label string, total int64) {
+	if e == nil {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.stage != stage {
+		e.stage = stage
+		e.done = 0
+	}
+	if e.done < total {
+		e.done++
+	}
+	e.forward(stage, fmt.Sprintf("%s %d/%d", label, e.done, total), e.done, total)
+}
+
+// forward 在持锁状态下把事件交给调用方。
+func (e *progressEmitter) forward(stage, message string, done, total int64) {
+	if e.fn == nil {
 		return
 	}
 	e.fn(StageProgress{

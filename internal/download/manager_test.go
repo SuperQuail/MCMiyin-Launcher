@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -583,4 +584,36 @@ func TestManagerConcurrentControl(t *testing.T) {
 			t.Fatalf("任务 %s 的内容不一致", id)
 		}
 	}
+
+	// 收尾：状态在锁内先改、再落盘（writeFileAtomic 先写 .tmp 再改名），所以测试
+	// 看到 completed 时后台可能还在写 downloads.json。等最后一次落盘结束再返回，
+	// 否则 t.TempDir() 的清理会和后台写盘撞上（Windows 上报「目录不为空」）。
+	waitFor(t, 10*time.Second, "任务列表持久化收尾", func() bool {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return false
+		}
+		for _, entry := range entries {
+			if strings.HasSuffix(entry.Name(), ".tmp") {
+				return false
+			}
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, tasksFileName))
+		if err != nil {
+			return false
+		}
+		var saved []Task
+		if err := json.Unmarshal(raw, &saved); err != nil {
+			return false
+		}
+		if len(saved) != len(ids) {
+			return false
+		}
+		for _, item := range saved {
+			if item.Status != StatusCompleted {
+				return false
+			}
+		}
+		return true
+	})
 }

@@ -27,8 +27,8 @@ type testServer struct {
 	rate int64
 	// capRange 是单次区间响应的最大字节数，0 表示不截短（模拟会截短区间的 CDN）。
 	capRange int64
-	// ignoreRangeAfterProbe 为 true 时只对探测请求（bytes=0-0）返回 206，
-	// 其余请求一律返回 200 整包（模拟不靠谱的服务器）。
+	// ignoreRangeAfterProbe 为 true 时，除了带 Range: bytes=0-0 的请求，其余请求
+	// 一律返回 200 整包（模拟「声明支持 Range 却忽略它」的不靠谱服务器）。
 	ignoreRangeAfterProbe bool
 
 	mu          sync.Mutex
@@ -105,6 +105,8 @@ func (s *testServer) userAgentList() []string {
 }
 
 // chunkRequests 返回「成规模的 Range 请求」列表（排除只取 1 字节的探测请求）。
+//
+// 首请求不带 Range，所以这里列出来的都是真正切片的 Range 请求。
 func (s *testServer) chunkRequests() []reqRecord {
 	records, _, _ := s.snapshot()
 	out := make([]reqRecord, 0, len(records))

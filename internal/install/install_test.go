@@ -145,7 +145,7 @@ func TestInstallVersionProgress(t *testing.T) {
 	}
 
 	// 依赖库：4 个（通用库 + 老式 natives 库 + classifiers 键原生库 + 现代原生库），
-	// 不含两个被 rules 排除的异平台库。
+	// 不含两个被 rules 排除的异平台库，也不含纯 natives 库（它交给 natives 阶段）。
 	libEvents := rec.ofStage(StageLibraries)
 	libLast := libEvents[len(libEvents)-1]
 	if libLast.Done != 4 || libLast.Total != 4 {
@@ -161,11 +161,11 @@ func TestInstallVersionProgress(t *testing.T) {
 		t.Fatalf("依赖库进度文案应当形如「下载依赖库 1/4」，实际 %+v", libEvents)
 	}
 
-	// natives：3 个（老式分类器包 + classifiers 键分类器包 + 现代原生库）。
+	// natives：4 个（老式分类器包 + classifiers 键分类器包 + 纯 natives 库 + 现代原生库）。
 	nativeEvents := rec.ofStage(StageNatives)
 	nativeLast := nativeEvents[len(nativeEvents)-1]
-	if nativeLast.Done != 3 || nativeLast.Total != 3 {
-		t.Fatalf("natives 进度应当是 3/3，实际 %+v", nativeLast)
+	if nativeLast.Done != 4 || nativeLast.Total != 4 {
+		t.Fatalf("natives 进度应当是 4/4，实际 %+v", nativeLast)
 	}
 
 	// 资源：2 个对象。
@@ -426,6 +426,117 @@ func TestInstallVersionNativesErrors(t *testing.T) {
 		}
 		assertNoFile(t, f.path("libraries/com/example/native/1.0/native-1.0-"+f.classifier+".jar"))
 	})
+}
+
+// TestInstallPureNativesLibrary 1.7.10 那类「只有 classifiers + natives 映射、没有
+// artifact」的库（org.lwjgl.lwjgl:lwjgl-platform:2.9.1）不该在 libraries 阶段按 Maven
+// 坐标猜一个并不存在的 jar（真实环境里镜像与官方都是 404），而是交给 natives 阶段
+// 按当前平台的分类器下载并解压。
+func TestInstallPureNativesLibrary(t *testing.T) {
+	f := newFixture(t)
+	rec := &progressRecorder{}
+	if err := f.newInstaller(Options{}).InstallVersion(context.Background(), testVersionID, rec.add); err != nil {
+		t.Fatalf("安装失败: %v", err)
+	}
+
+	// (a) 不出现假 URL：既没有按 Maven 坐标猜出来的 artifact，也没有它的镜像地址。
+	if f.fetcher.requested(f.urlPureNativesFakeJar) {
+		t.Fatalf("纯 natives 库不该去下载按 Maven 坐标猜出来的 jar: %s", f.urlPureNativesFakeJar)
+	}
+	for _, url := range f.fetcher.urls() {
+		if strings.Contains(url, "lwjgl-platform-2.9.1.jar") {
+			t.Fatalf("出现了不存在的 artifact 请求: %s", url)
+		}
+	}
+	assertNoFile(t, f.path("libraries/org/lwjgl/lwjgl/lwjgl-platform/2.9.1/lwjgl-platform-2.9.1.jar"))
+
+	// (b) natives 阶段按 classifier 下载并解压。
+	if calls := f.fetcher.callsFor(f.urlPureNatives); len(calls) != 1 {
+		t.Fatalf("纯 natives 库应当按分类器下载 1 次，实际 %d 次", len(calls))
+	}
+	assertFile(t, f.path("libraries/"+f.libPathPureNatives), f.pureNativesZip)
+	assertFile(t, f.path("versions/1.20.1/natives/"+pureNativesEntryName), []byte("pure-native-bytes"))
+	assertNoFile(t, f.path("versions/1.20.1/natives/META-INF"))
+
+	// (c) 老用例不回归：现代原生库（有 artifact）仍在 libraries 阶段下载，
+	// 普通库与 classifiers 键原生库的 artifact 也照旧。
+	if calls := f.fetcher.callsFor(f.urlModernNatives); len(calls) != 1 {
+		t.Fatalf("现代原生库应当只下载 1 次，实际 %d 次", len(calls))
+	}
+	if calls := f.fetcher.callsFor(f.urlCommonLib); len(calls) != 1 {
+		t.Fatalf("通用库应当只下载 1 次，实际 %d 次", len(calls))
+	}
+	if calls := f.fetcher.callsFor(f.urlClassifierNativeArtifact); len(calls) != 1 {
+		t.Fatalf("classifiers 键原生库的 artifact 应当下载 1 次，实际 %d 次", len(calls))
+	}
+}
+
+// TestLibraryPlanPureNatives 直接盯住 libraryPlan 的判定：
+// artifact 有就下 artifact；纯 natives 库跳过；只有 name 的 legacy 库按 Maven 回退。
+func TestLibraryPlanPureNatives(t *testing.T) {
+	gameDir := filepath.Join(t.TempDir(), ".minecraft")
+	inst := NewInstaller(gameDir, newFakeFetcher(), Options{})
+
+	v := versionJSON{Libraries: []library{
+		{
+			// 有 artifact：照常下载。
+			Name:      "com.example:with-artifact:1.0",
+			Downloads: libraryDownloads{Artifact: &downloadInfo{Path: "com/example/with-artifact/1.0/with-artifact-1.0.jar"}},
+		},
+		{
+			// 现代原生库：artifact 的分类器就是 natives-<平台>，照样在 libraries 阶段下载。
+			Name:      "org.lwjgl:lwjgl:3.3.3:natives-windows",
+			Downloads: libraryDownloads{Artifact: &downloadInfo{Path: "org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-windows.jar"}},
+		},
+		{
+			// 纯 natives 库（1.7.10 的 lwjgl-platform）：没有 artifact → 跳过。
+			Name: "org.lwjgl.lwjgl:lwjgl-platform:2.9.1",
+			Natives: map[string]string{
+				"windows": "natives-windows",
+			},
+			Downloads: libraryDownloads{Classifiers: map[string]downloadInfo{
+				"natives-windows": {Path: "org/lwjgl/lwjgl/lwjgl-platform/2.9.1/lwjgl-platform-2.9.1-natives-windows.jar"},
+			}},
+		},
+		{
+			// 只有 classifiers、没有 natives 映射：也是纯 natives 库 → 跳过。
+			Name: "com.example:only-classifiers:1.0",
+			Downloads: libraryDownloads{Classifiers: map[string]downloadInfo{
+				"natives-windows": {Path: "com/example/only-classifiers/1.0/only-classifiers-1.0-natives-windows.jar"},
+			}},
+		},
+		{
+			// legacy：只有 name，downloads 完全为空 → 按 Maven 坐标回退。
+			Name: "com.example:legacy:1.0",
+		},
+	}}
+
+	plan, err := inst.libraryPlan(v)
+	if err != nil {
+		t.Fatalf("计算依赖库计划失败: %v", err)
+	}
+	got := make([]string, 0, len(plan))
+	for _, item := range plan {
+		got = append(got, item.lib.Name)
+	}
+	want := []string{
+		"com.example:with-artifact:1.0",
+		"org.lwjgl:lwjgl:3.3.3:natives-windows",
+		"com.example:legacy:1.0",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("依赖库计划不符：期望 %v，实际 %v", want, got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("第 %d 个库不符：期望 %q，实际 %q（全部: %v）", i+1, want[i], got[i], got)
+		}
+	}
+	// legacy 库回退到 libraries.minecraft.net。
+	legacy := plan[len(plan)-1]
+	if legacy.url != DefaultLibraryBase+"com/example/legacy/1.0/legacy-1.0.jar" {
+		t.Fatalf("legacy 库应当按 Maven 坐标回退，实际地址: %s", legacy.url)
+	}
 }
 
 // virtualAssetIndex 造一份带 virtual / map_to_resources 标记的资源索引，

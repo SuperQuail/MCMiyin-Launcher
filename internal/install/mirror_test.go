@@ -2,6 +2,9 @@ package install
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -152,6 +155,67 @@ func TestInstallMirrorAndOfficialBothFail(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "下载客户端 jar 失败") {
 		t.Fatalf("错误信息应当指出是哪一步失败，实际: %v", err)
+	}
+}
+
+// TestInstallMirrorAndOfficialBothFailMessage 两个源都失败时，错误文案要短且能看懂：
+// 带「镜像与官方源均下载失败」，只留两边的根因（不重复长 URL），并且仍能用
+// errors.Is / errors.As 追溯原始错误。
+func TestInstallMirrorAndOfficialBothFailMessage(t *testing.T) {
+	// 用一个「和真实下载器同形状」的假下载器：外层文案带 URL，根因在内层
+	// （internal/download 的 Manager.Fetch 就是这么包的）。
+	inner := errors.New("HTTP 404 Not Found")
+	fetcher := &shapedFailFetcher{inner: inner}
+	inst := NewInstaller(t.TempDir(), fetcher, Options{UseMirrors: true})
+
+	err := inst.fetchWithFallback(context.Background(), urlClientJar, filepath.Join(t.TempDir(), "client.jar"), "", nil)
+	if err == nil {
+		t.Fatal("镜像与官方都失败时应当报错")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "镜像与官方源均下载失败") {
+		t.Fatalf("错误信息应当说明两个源都失败，实际: %s", msg)
+	}
+	if !strings.Contains(msg, "镜像：HTTP 404 Not Found") || !strings.Contains(msg, "官方：HTTP 404 Not Found") {
+		t.Fatalf("错误信息应当分别给出两边的根因，实际: %s", msg)
+	}
+	// 两边完整的长 URL 不该再各重复一遍。
+	if strings.Contains(msg, MirrorBase) || strings.Contains(msg, "piston-data.mojang.com") {
+		t.Fatalf("错误信息不应重复完整 URL，实际: %s", msg)
+	}
+	// 原始错误仍然可追溯（errors.Is / As 照旧可用）。
+	if !errors.Is(err, inner) {
+		t.Fatalf("错误链应当保留原始错误，实际: %v", err)
+	}
+}
+
+// shapedFailFetcher 模拟真实下载器的错误形状：外层「下载 <URL> 失败: 」，根因在内层。
+type shapedFailFetcher struct {
+	inner error
+}
+
+// Fetch 实现 Fetcher 接口。
+func (f *shapedFailFetcher) Fetch(_ context.Context, url, _, _ string, _ func(int64, int64)) error {
+	return fmt.Errorf("下载 %s 失败: %w", url, f.inner)
+}
+
+// TestBriefError 检查「取根因」的助手：多层包装只留最内层，空错误有兜底文案。
+func TestBriefError(t *testing.T) {
+	inner := errors.New("HTTP 404 Not Found")
+	wrapped := fmt.Errorf("下载 %s 失败: %w", "https://example.com/a.jar", inner)
+	if got := briefError(wrapped); got != "HTTP 404 Not Found" {
+		t.Fatalf("briefError 应当取最内层原因，实际 %q", got)
+	}
+	if got := briefError(nil); got != "" {
+		t.Fatalf("briefError(nil) 应当返回空串，实际 %q", got)
+	}
+	if got := briefError(errors.New("   ")); got == "" {
+		t.Fatal("文案为空时应当有兜底")
+	}
+	// 多错误（errors.Join）不再往下拆，但也不能崩。
+	joined := errors.Join(inner, errors.New("另一个错误"))
+	if got := briefError(joined); got == "" {
+		t.Fatal("多错误也要给出非空文案")
 	}
 }
 

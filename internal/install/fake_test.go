@@ -9,7 +9,9 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // fetchCall 记录假下载器收到的一次调用。
@@ -24,12 +26,21 @@ type fetchCall struct {
 // fakeFetcher 是按 URL 返回预设内容的假下载器，用来替掉真实网络。
 //
 // 它会按 Fetcher 的契约办事：写文件、校验 sha1（期望值非空时）、报字节进度，
-// 这样测试能顺带验证调用方传下来的 url / dest / sha1 是否正确。
+// 这样测试能顺带验证调用方传下来的 url / dest / sha1 是否正确。它还记录并发
+// 指标（同时在跑的 Fetch 数量），用来验证安装器确实是并发下载的。
 type fakeFetcher struct {
 	mu      sync.Mutex
 	content map[string][]byte // URL → 文件内容
 	fail    []string          // URL 前缀命中则模拟失败
 	calls   []fetchCall
+
+	// delay 是每次成功下载的耗时（0 表示不等待）：给并发留出重叠的时间窗口。
+	delay time.Duration
+	// started 是收到的 Fetch 调用总数（含失败与取消的）。
+	started atomic.Int64
+	// inFlight / maxInFlight 是同时在跑的 Fetch 数量与历史峰值。
+	inFlight    atomic.Int64
+	maxInFlight atomic.Int64
 }
 
 // newFakeFetcher 创建一个空的假下载器。
@@ -49,6 +60,43 @@ func (f *fakeFetcher) failPrefix(prefix string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.fail = append(f.fail, prefix)
+}
+
+// setDelay 设置每次成功下载的耗时（用来制造并发重叠）。
+func (f *fakeFetcher) setDelay(d time.Duration) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.delay = d
+}
+
+// currentDelay 读取当前设置的耗时。
+func (f *fakeFetcher) currentDelay() time.Duration {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.delay
+}
+
+// maxConcurrent 返回历史最高的并发 Fetch 数。
+func (f *fakeFetcher) maxConcurrent() int {
+	return int(f.maxInFlight.Load())
+}
+
+// startedCount 返回收到的 Fetch 调用总数。
+func (f *fakeFetcher) startedCount() int {
+	return int(f.started.Load())
+}
+
+// enter 记录一次 Fetch 开始，返回的函数用于记录结束。
+func (f *fakeFetcher) enter() func() {
+	f.started.Add(1)
+	cur := f.inFlight.Add(1)
+	for {
+		max := f.maxInFlight.Load()
+		if cur <= max || f.maxInFlight.CompareAndSwap(max, cur) {
+			break
+		}
+	}
+	return func() { f.inFlight.Add(-1) }
 }
 
 // mirrorAll 为每条内容额外登记一份 BMCLAPI 镜像副本，用于验证「镜像可用时
@@ -74,6 +122,9 @@ func (f *fakeFetcher) mirrorAll() int {
 
 // Fetch 实现 Fetcher 接口。
 func (f *fakeFetcher) Fetch(ctx context.Context, url, dest, sha1Hex string, onProgress func(done, total int64)) error {
+	done := f.enter()
+	defer done()
+
 	if err := ctx.Err(); err != nil {
 		f.record(fetchCall{URL: url, Dest: dest, SHA1: sha1Hex, Failed: true})
 		return err
@@ -99,6 +150,16 @@ func (f *fakeFetcher) Fetch(ctx context.Context, url, dest, sha1Hex string, onPr
 	if !ok {
 		f.record(fetchCall{URL: url, Dest: dest, SHA1: sha1Hex, Failed: true})
 		return fmt.Errorf("假下载器：没有 %s 的预设内容", url)
+	}
+	if delay := f.currentDelay(); delay > 0 {
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			f.record(fetchCall{URL: url, Dest: dest, SHA1: sha1Hex, Failed: true})
+			return ctx.Err()
+		case <-timer.C:
+		}
 	}
 	if sha1Hex != "" {
 		if got := sha1HexOf(body); got != sha1Hex {

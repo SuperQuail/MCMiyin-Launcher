@@ -12,6 +12,7 @@ import {
 import { errorText, useAppState } from "../../state/AppState";
 import { Button, Choice, Field, Progress, Select, Sheet } from "../../ui";
 import { Icon, type IconName } from "../../app/icons";
+import { InstallErrorSheet } from "./InstallErrorSheet";
 import "./download.css";
 
 interface Category {
@@ -104,15 +105,10 @@ function GamePanel({ category }: { category: Category }) {
     setSheetVersion(null);
   }
 
-  const sheetTitle =
-    sheetInstall?.status === "running"
-      ? "正在安装"
-      : sheetInstall?.status === "failed"
-        ? "安装失败"
-        : "安装";
+  const sheetTitle = sheetInstall?.status === "running" ? "正在安装" : "安装";
 
   const sheetActions =
-    sheetInstall?.status === "running" || sheetInstall?.status === "failed" ? (
+    sheetInstall?.status === "running" ? (
       <Button onClick={closeSheet}>关闭</Button>
     ) : (
       <>
@@ -204,11 +200,11 @@ function GamePanel({ category }: { category: Category }) {
         </ul>
       )}
 
-      {sheetVersion && (
+      {sheetVersion && sheetInstall?.status === "failed" ? (
+        <InstallErrorSheet error={sheetInstall.error ?? ""} onClose={closeSheet} />
+      ) : sheetVersion ? (
         <Sheet title={sheetTitle} onClose={closeSheet} actions={sheetActions}>
-          {sheetInstall?.status === "failed" ? (
-            <p className="sheet__note">{sheetInstall.error}</p>
-          ) : sheetInstall ? (
+          {sheetInstall ? (
             <>
               <p className="sheet__note">{sheetInstall.message || sheetInstall.version}</p>
               <Progress
@@ -228,7 +224,7 @@ function GamePanel({ category }: { category: Category }) {
             <p className="sheet__note">{sheetVersion.id}</p>
           )}
         </Sheet>
-      )}
+      ) : null}
     </>
   );
 }

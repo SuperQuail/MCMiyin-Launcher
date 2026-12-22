@@ -27,6 +27,10 @@ type nativesTask struct {
 //
 // natives 目录无论有没有内容都会创建，启动器拼 -Djava.library.path 时
 // 需要它存在。
+//
+// 下载与解压分开：下载并发（瓶颈在网络，且每个包都是独立的文件），解压按原顺序
+// 逐个做——不同架构的 natives 包里可能有同名 dll，并发解压会互相覆盖（对齐
+// HMCL：natives 包各自是独立的下载任务，解压发生在启动时由单个线程做）。
 func (i *Installer) installNatives(ctx context.Context, p *progressEmitter, id string, v versionJSON) error {
 	nativesDir := filepath.Join(i.GameDir, "versions", id, "natives")
 	if err := os.MkdirAll(nativesDir, 0o755); err != nil {
@@ -41,17 +45,27 @@ func (i *Installer) installNatives(ctx context.Context, p *progressEmitter, id s
 		p.emit(StageNatives, "无需解压本地库", 0, 0)
 		return nil
 	}
-	for n, task := range tasks {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		p.emit(StageNatives, fmt.Sprintf("解压本地库 %d/%d", n+1, total), int64(n), total)
-		// 现代版本 JSON 里的原生库本身就是普通依赖库：libraries 阶段已经把它下到
-		// libraries/<path> 了，这里文件在（且 sha1 对得上）就直接解压，不再下一遍。
+
+	// 阶段一：并发补齐缺的 natives 包。现代版本 JSON 里的原生库本身就是普通依赖库：
+	// libraries 阶段已经把它下到 libraries/<path> 了，这里文件在（且 sha1 对得上）
+	// 就直接跳过下载，不再下一遍。
+	if err := downloadAll(ctx, tasks, func(ctx context.Context, _ int, task nativesTask) error {
 		if !nativesPackageReady(task.dest, task.sha1) {
 			if err := i.fetchWithFallback(ctx, task.url, task.dest, task.sha1, nil); err != nil {
 				return fmt.Errorf("install: 下载本地库 %s 失败: %w", task.lib.Name, err)
 			}
+		}
+		p.advance(StageNatives, "解压本地库", total)
+		return nil
+	}); err != nil {
+		return err
+	}
+
+	// 阶段二：按原顺序解压。extractNatives 不会覆盖同样大小的已有文件，所以先解出来
+	// 的那份会留在原地。
+	for _, task := range tasks {
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		if err := extractNatives(task.dest, nativesDir, task.excludes); err != nil {
 			return fmt.Errorf("install: 解压本地库 %s 失败: %w", task.lib.Name, err)

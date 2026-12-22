@@ -12,6 +12,7 @@ import {
 import { backgroundUrl, pickRandomBackgroundId } from "../api/art";
 import { api, isDesktop } from "../api/bridge";
 import { setCustomCursorEnabled } from "../api/customCursor";
+import { installErrorText } from "../api/installError";
 import {
   BACKGROUND_CUSTOM,
   BACKGROUND_MIYIN,
@@ -387,7 +388,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         status: "failed",
         error: event.error,
       });
-      notify("error", "安装失败：" + event.error);
+      notify("error", installErrorText(event.error));
     });
     return () => {
       offProgress();
@@ -421,7 +422,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
           status: "failed",
           error: message,
         });
-        notify("error", "安装失败：" + message);
+        notify("error", installErrorText(message));
       }
     },
     [applyInstall, notify],

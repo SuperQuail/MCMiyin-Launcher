@@ -2,6 +2,7 @@ package install
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -61,6 +62,10 @@ func noProgress(int64, int64) {}
 
 // fetchWithFallback 下载一个文件：UseMirrors 打开时先试镜像，失败再回退官方。
 //
+// 候选源顺序对齐 HMCL 的 DownloadCandidates：先试镜像（primary candidate），失败
+// 再换官方源；每个候选源内部的「重试 + 退避 + 超时」由 Fetcher（下载引擎，对应
+// HMCL 的 FetchTask）负责，这里只管「换下一个源」。
+//
 // 镜像失败会先删掉可能写了一半的目标文件，避免回退时被当成可续传的半成品
 // （不同源的字节不一定一致）。任意阶段 ctx 被取消都直接返回 ctx.Err()。
 func (i *Installer) fetchWithFallback(ctx context.Context, url, dest, sha1Hex string, onProgress func(done, total int64)) error {
@@ -90,7 +95,53 @@ func (i *Installer) fetchWithFallback(ctx context.Context, url, dest, sha1Hex st
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		return fmt.Errorf("镜像（%s）与官方地址均下载失败（镜像: %w；官方: %w）", mirror, errMirror, errOfficial)
+		return &fallbackError{mirror: errMirror, official: errOfficial}
 	}
 	return nil
+}
+
+// fallbackError 是「镜像与官方源都失败」的错误。
+//
+// 文案只保留两边的根因（如「HTTP 404 Not Found」），不再把两个完整长 URL 各重复
+// 一遍（下载器返回的错误里已经带了 URL，前端提示框里那样会读不下去）；Unwrap
+// 仍然暴露两边的原始错误，errors.Is / errors.As 照旧可以追溯。
+type fallbackError struct {
+	mirror   error
+	official error
+}
+
+// Error 实现 error。
+func (e *fallbackError) Error() string {
+	return fmt.Sprintf("镜像与官方源均下载失败（镜像：%s；官方：%s）",
+		briefError(e.mirror), briefError(e.official))
+}
+
+// Unwrap 同时暴露两边的原始错误（Go 1.20+ 支持多错误 Unwrap）。
+func (e *fallbackError) Unwrap() []error {
+	return []error{e.mirror, e.official}
+}
+
+// briefError 取错误链最内层的根因文本，用来把「镜像与官方都失败」的文案压短。
+//
+// 下载器（internal/download 的 Manager.Fetch）把「下载 <脱敏后的 URL> 失败: 」
+// 包在最外层，根因才是真正有用的那一句（HTTP 404 Not Found / sha1 校验失败 …）。
+func briefError(err error) string {
+	if err == nil {
+		return ""
+	}
+	deepest := err
+	for {
+		next := errors.Unwrap(deepest)
+		if next == nil {
+			break
+		}
+		deepest = next
+	}
+	if text := strings.TrimSpace(deepest.Error()); text != "" {
+		return text
+	}
+	if text := strings.TrimSpace(err.Error()); text != "" {
+		return text
+	}
+	return "未知错误"
 }

@@ -20,15 +20,15 @@ app.go（绑定层，只做参数校验、并发闸门、把 ctx 与进度回调
 internal/install（安装流水线：清单 → 版本 JSON → 客户端 → 库 → natives → 资源）
    │  Fetcher 接口：Fetch(ctx, url, dest, sha1, onProgress)
    ▼
-internal/download（下载引擎：多线程、分片续传、重试、sha1 校验、并发队列）
+internal/download（下载引擎：小文件单流 / 大文件多线程分片、断点续传、重试、sha1 校验）
 ```
 
 四条边界，各管一件事：
 
 | 层 | 职责 | 不做什么 |
 | --- | --- | --- |
-| `internal/download` | 把一个 URL 落到本地文件：分片并发、断点续传、重试、sha1 校验、字节进度 | 不认识 Minecraft 的目录结构与业务概念 |
-| `internal/install` | 决定「要下哪些文件、放到哪里、怎么解压、按什么顺序」，并上报阶段进度 | 不做 HTTP，不决定线程数与重试策略 |
+| `internal/download` | 把一个 URL 落到本地文件：默认单连接流式、大文件分片并发、断点续传、重试、sha1 校验、字节进度 | 不认识 Minecraft 的目录结构与业务概念 |
+| `internal/install` | 决定「要下哪些文件、放到哪里、怎么解压、按什么并发度下」，并上报阶段进度 | 不做 HTTP，不决定线程数与重试策略 |
 | `app.go` | 构造 `Installer`（注入 `download.Manager` 作为 `Fetcher`），把进度回调转成 Wails 事件，做「同一时刻只装一个版本」的闸门 | 不含安装逻辑 |
 | 前端 | 版本列表、安装进度条、错误提示 | 不拼路径、不拼 URL |
 
@@ -86,9 +86,9 @@ type Fetcher interface {
 | 1 | `manifest` | 拉 `version_manifest_v2.json`，定位目标版本（顺便拿到版本 JSON 的 sha1） | `versions/.manifest.json` | 0/1 → 1/1 |
 | 2 | `version` | 下载版本描述文件并解析 | `versions/<id>/<id>.json` | 0/1 → 1/1 |
 | 3 | `client` | 下载客户端 jar（sha1 取自版本 JSON） | `versions/<id>/<id>.jar` | **字节** |
-| 4 | `libraries` | 按 `rules` 过滤后逐个下载 `downloads.artifact` | `libraries/<path>` | **库个数** |
-| 5 | `natives` | 下载当前平台的 natives 包并解压（老式分类器包 + 现代原生库） | `libraries/<path>` + `versions/<id>/natives/` | **本地库个数** |
-| 6 | `assets` | 下资源索引，再逐个下资源对象（sha1 = hash），必要时重建虚拟资源 | `assets/indexes/`、`assets/objects/`、`assets/virtual/`、`resources/` | 索引 0/1 → **对象个数** |
+| 4 | `libraries` | 按 `rules` 过滤后**并发**下载 `downloads.artifact`（纯 natives 库跳过，见 §3.6） | `libraries/<path>` | **库个数** |
+| 5 | `natives` | **并发**下载当前平台的 natives 包，再**按顺序**解压（老式分类器包 + 现代原生库） | `libraries/<path>` + `versions/<id>/natives/` | **本地库个数** |
+| 6 | `assets` | 下资源索引，再**并发**下资源对象（sha1 = hash），必要时重建虚拟资源 | `assets/indexes/`、`assets/objects/`、`assets/virtual/`、`resources/` | 索引 0/1 → **对象个数** |
 | 7 | `done` | 收尾 | — | 1/1，`Message = "安装完成"` |
 
 ```go
@@ -101,8 +101,8 @@ type StageProgress struct {
 }
 ```
 
-- `Message` 里的序号表示**正在处理第几个**，`Done` 表示**已经完成几个**；前端进度条用
-  `Done/Total`，文字用 `Message`。
+- `Message` 里的序号是**已完成数**（从 1 递增到 `Total`），与 `Done` 同步；前端进度条用
+  `Done/Total`，文字用 `Message`。多文件阶段的序号在锁内自增，所以并发下载时也不会乱序或回退。
 - 单文件阶段（`manifest` / `version`）用 0/1 → 1/1；客户端 jar 用字节，直接把引擎的
   字节进度透传出来；多文件阶段按个数，进度稳定可预期。
 - 该版本没有资源索引 / 没有 natives 库时也会发一条 `Total=0` 的提示事件，前端不会「卡在上一阶段」。
@@ -193,6 +193,41 @@ type StageProgress struct {
 - 这一步发生在资源对象下载完之后，进度沿用 `assets` 阶段（Done/Total 都是资源名个数，
   文案换成「重建虚拟资源」），不会把进度条往回拨。
 
+### 3.5 并发下载（对齐 HMCL）
+
+多文件阶段（`libraries` / `natives` / `assets`）都走同一个并发下载辅助 `downloadAll`：
+
+- **worker 数** = `min(runtime.NumCPU()*4, 64)`（至少 4），与 HMCL
+  `FetchTask.DEFAULT_CONCURRENCY` 的公式一致；HMCL 的 `GameLibrariesTask` /
+  `GameAssetDownloadTask` 也是先把所有文件建成下载任务，再
+  `context.runAll(..., FetchTask.getDownloadExecutorConcurrency())`。
+- **一个 worker 同时只处理一个文件**：文件内部的并发（分片）由下载引擎自己负责（见 §5），
+  所以「多文件并发」和「单文件多连接」不会互相抢 worker。
+- **任一文件失败**：立刻取消其余任务（`context.WithCancel`）并返回第一个错误；返回前会等所有
+  worker 退出，不会留下还在写文件的 goroutine。`ctx` 被取消时同样立刻停。
+- **进度**：每完成一个文件就上报一次「<阶段文案> n/total」，`n` 是已完成数，只增不减。
+- **解压仍然串行**：`natives` 阶段只把「下载」并发化，解压按 `nativesPlan` 的顺序逐个做
+  （不同架构的 natives 包里可能有同名 dll，并发解压会互相覆盖；`extractNatives` 不覆盖
+  同样大小的已有文件，所以顺序解压时先解出来的那份留在原地）。
+- **依赖库先算完再下**：`libraryPlan` / 资源对象的路径都在并发开始前算好，hash 或路径非法
+  会整批报错，不会下了一半才发现。
+
+### 3.6 依赖库下载规则（纯 natives 库跳过）
+
+`libraryPlan` 对每条过 `rules` 的库按三档判定（对齐 HMCL `Library.getRawDownloadInfo()` /
+`isNative()`）：
+
+| 库的形状 | 处理 |
+| --- | --- |
+| 有 `downloads.artifact` | 在 `libraries` 阶段下载 artifact（现代 1.19+ 的原生库也走这条：它的 artifact 分类器本身就是 `natives-<平台>`） |
+| 没有 `artifact`，但有 `natives` 映射或 `downloads.classifiers` | **纯 natives 库**：跳过，交给 `natives` 阶段按当前平台的分类器下载 |
+| `downloads` 完全为空（legacy 只写了 `name`） | 按 Maven 坐标推导路径，走 `libraries.minecraft.net` |
+
+为什么第二档必须跳过：1.7.10 的 `org.lwjgl.lwjgl:lwjgl-platform:2.9.1` 在版本 JSON 里只有
+`downloads.classifiers`（`natives-linux` / `natives-osx` / `natives-windows`）与 `natives` 映射，
+**没有 `artifact`**。按 Maven 坐标猜出来的 `lwjgl-platform-2.9.1.jar` 在镜像与官方都不存在，
+请求它只会拿到 404 把整次安装打断。
+
 ---
 
 ## 4. 镜像回退策略
@@ -212,9 +247,13 @@ type StageProgress struct {
 细节：
 
 - 前缀匹配带结尾 `/`，`https://piston-meta.mojang.com.evil.example/` 这类形近域名不会被改写。
+- 候选源顺序对齐 HMCL 的 `DownloadCandidates`：先镜像（primary candidate）、再官方；每个候选源
+  内部的「重试 + 退避 + 超时 + 校验」由下载引擎（对应 HMCL `FetchTask`）负责，这里只管换源。
 - 镜像失败 → **先删掉目标文件**（镜像写入的半成品字节和官方源不一定一致，不能留作续传起点）→ 再请求官方地址。
 - `ctx` 已取消时不回退，直接返回 `ctx.Err()`。
-- 两次都失败时错误信息同时带两个原因（`%w` 双包裹，可用 `errors.Is/As` 追溯）。
+- 两个源都失败时的文案只留根因，不重复长 URL：
+  `镜像与官方源均下载失败（镜像：HTTP 404 Not Found；官方：HTTP 404 Not Found）`；
+  错误对象仍然 `Unwrap` 出两边的原始错误，`errors.Is/As` 照旧可追溯（`fallbackError`）。
 - `ListVersions` 与 `InstallVersion` 用的是同一个 `fetchWithFallback`，所以清单也遵循镜像与回退。
 
 ---
@@ -225,7 +264,8 @@ type StageProgress struct {
 
 - **续传属于 `internal/download`**：分片大小、线程数、重试次数都来自 `config.Download`；
   `Fetch` 收到同一个 `dest` 时会复用 `.part` 半成品文件继续下，下完再校验 sha1。
-  `install` 不感知这些细节，也**不自己写 HTTP 代码**。
+  `install` 不感知这些细节，也**不自己写 HTTP 代码**。只有大文件（≥ 2×ChunkSize，见 §5.1）
+  才有分片与 sidecar，因此也只有它们能断点续传；小文件重下比维护 sidecar 更划算。
 - **流水线保证幂等**：重复调用 `InstallVersion` 是安全的——已存在的文件会被重新下载覆盖，
   目录结构不会变；中断后重跑会从头走一遍阶段，但每个文件都只是被覆盖，不会产生重复数据。
 - **唯一的例外**是镜像回退前主动删 `dest`（见 §4）：这是为了让引擎不要拿镜像的半成品当续传起点。
@@ -239,6 +279,48 @@ type StageProgress struct {
 >
 > 例外是 `natives` 阶段：现代原生库的 jar 在 `libraries` 阶段已经下过，所以解压前会先判断
 > 文件是否已就位（有 sha1 时校验内容），命中就直接解压、不再发起第二次请求（见 §3.2）。
+>
+> 另外下载引擎自己也会做这层跳过：`Fetch` 拿到 sha1 且 `dest` 已存在、摘要一致时直接成功，
+> 一个请求都不发（对齐 HMCL `FileDownloadTask.findCachedFile` / `GameAssetDownloadTask` 的
+> 「已有有效文件就不下载」）。
+
+### 5.1 下载引擎的取径（对齐 HMCL + 我们自己的多线程分片）
+
+`internal/download` 的 `engine.fetch` 流程：
+
+1. `dest` 已存在且 sha1 对得上 → 直接成功（不发请求）。
+2. **首请求不带 Range**（对齐 HMCL `FileDownloadTask` / `FetchTask` 的单连接流式下载）：
+   - 小文件（`< 2 × ChunkSize`）、`Settings.Enabled == false`、服务器没声明
+     `Accept-Ranges: bytes`、或长度未知 → 直接把这**一份 200 响应**流式写进 `<dest>.part`，
+     一个请求下完（绝大多数资源对象都是这种，之前每个文件要先 `Range: bytes=0-0` 探测再分片，
+     小文件白多一轮请求）；
+   - 大文件（`≥ 2 × ChunkSize`，默认 2MiB 分片 → 4MiB 以上）且开着多线程 → 关掉这份响应，
+     按 `ChunkSize` 切片并发 Range 请求（多线程下载器对自定义链接 / 大文件的能力保留）。
+3. `finalize`：校验长度与 sha1，通过才 rename 成 `dest` 并清理 sidecar。
+
+阈值取 `2 × ChunkSize` 的理由：比它小的文件切片后只有 1~2 片，多出来的请求、暂存文件与
+sidecar 落盘都不划算。
+
+其它对齐 HMCL 的数值与语义（`FetchTask` / `NetworkUtils`）：
+
+| 项 | 我们的取值 | HMCL 出处 |
+| --- | --- | --- |
+| 连接超时 | 10s（`dialTimeout`） | `NetworkUtils.TIMEOUT = 10s`（`setConnectTimeout`） |
+| 响应头超时 | 10s（`responseHeaderTimeout`） | 同上（`setReadTimeout` 覆盖取响应头） |
+| 响应体读取空闲超时 | 10s（`readIdleTimeout`，`idleTimeoutBody`） | 同上（`setReadTimeout`） |
+| 重试间隔 | 固定 200ms（`retryDelay`） | `FetchTask` 的 `Thread.sleep(200)`（固定值，不是指数退避） |
+| 每个源的重试次数 | `Settings.Retries`（默认 3）→ 尝试 `Retries+1` 次 | `DEFAULT_RETRY = 5`（`attemptsLimit = retry + 1`）；我们按 AGENTS 把它做成可配置项 |
+| 多文件并发度 | `min(NumCPU*4, 64)`（`install.downloadWorkers`） | `FetchTask.DEFAULT_CONCURRENCY` |
+| 4xx | 不重试（永久错误） | `FileNotFoundException`，「we will not try this URL again」 |
+| 5xx / 429 | 重试 | `ResponseCodeException` 走重试分支 |
+| 重定向上限 | 20 次 | `FetchTask` 的 20 次（「Too much redirects」） |
+| 长度校验 | 收到的字节数 != `Content-Length` 就重试 | `download()` 里的 `Unexpected file size` |
+| 状态码文案 | `HTTP 404 Not Found`（带状态文本） | `ResponseCodeException` 带状态码语义 |
+| 已存在的有效文件 | 直接跳过、不发请求 | `FileDownloadTask.findCachedFile` / `GameAssetDownloadTask` |
+
+我们额外保留（HMCL 没有或做法不同）的部分：多线程分片、`.part` + `.part.json` 断点续传、
+BMCLAPI 资源变化重启（分片请求收到 416 或 `Content-Range` 总长度不符时清空暂存重新请求，
+`errResourceChanged`）、服务器忽略 Range 时降级单流（`errRangeIgnored`）。
 
 ---
 
@@ -274,7 +356,7 @@ type StageProgress struct {
 | --- | --- |
 | 更多镜像源 / 自建镜像 | `mirror.go` 的 `mirrorRules`（现在是「官方前缀 → BMCLAPI 前缀」的静态表） |
 | 按需下载资源（只下当前用到的） | `downloadAssets` 增加 filter 参数（`assets` 全量与按需两条路径） |
-| 并发下载依赖库 | 把 `downloadLibraries` 的串行循环换成 worker pool，`Fetcher` 本身已支持并发调用 |
+| 调整并发度 | `parallel.go` 的 `downloadWorkers()`（现在是 HMCL 的 `min(NumCPU*4, 64)`） |
 | 安装进度重试 / 失败重试单个文件 | `fetchWithFallback` 里再包一层重试（重试策略仍归下载引擎更合适） |
 
 ---
@@ -284,15 +366,26 @@ type StageProgress struct {
 `internal/install/*_test.go` 全部用假 Fetcher（`fake_test.go`），不访问外网：
 
 - 假 Fetcher 按 URL 返回预设内容，**同时校验传下来的 sha1**，因此能顺带测出「sha1 传错」这类 bug；
-  失败时可模拟「留下半成品文件」，用于验证镜像回退前的清理。
+  失败时可模拟「留下半成品文件」，用于验证镜像回退前的清理；它还用原子计数记录同时在跑的
+  `Fetch` 数量（`maxConcurrent`），并支持可配置的耗时（`setDelay`），用来验证并发与失败即停。
 - 固定数据（`fixture_test.go`）：一个通用库（`artifact.url` 故意留空，验证 Maven 路径推导）、
   一个带 `natives` 映射的老式原生库（含 `extract.exclude`）、一个 `classifiers` 键的老式原生库、
-  一个现代格式（1.19+）原生库、两个被 rules 排除的异平台库（老式 + 现代各一）、2 个资源对象、
-  客户端 jar、一份清单；URL 用真实域名，镜像改写才有东西可测。
+  一个**纯 natives 库**（没有 artifact，只有 `classifiers` + `natives` 映射，对应 1.7.10 的
+  `lwjgl-platform:2.9.1`）、一个现代格式（1.19+）原生库、两个被 rules 排除的异平台库
+  （老式 + 现代各一）、2 个资源对象、客户端 jar、一份清单；URL 用真实域名，镜像改写才有东西可测。
 - 断言：完整文件树、被排除/未解压的条目不存在、三种 natives 写法都能解压且同一文件只下一次、
   虚拟资源重建（`virtual` / `map_to_resources` 两种组合）与普通索引不产生 virtual 目录、
   各阶段进度与最终 `done`、镜像优先与失败回退、版本不存在 / JSON 损坏 / 资源索引损坏 / hash 非法 /
   上下文取消等错误路径，以及 zip-slip 与路径穿越拒绝。
+- 并发相关（`parallel_test.go`）：依赖库 / 资源对象 / natives 包的下载并发度 `maxConcurrent >= 2`、
+  文件内容正确、进度单调并停在 `total/total`；某个库失败时整体报错且不再继续下载剩下的；
+  空库表与单文件也正常；natives 并发下载但**顺序解压**（同名 dll 保留先列出来的那份）；
+  以及 `downloadAll` 本身的空任务 / ctx 取消 / 第一个错误语义。
+- 纯 natives 库（`TestInstallPureNativesLibrary` / `TestLibraryPlanPureNatives`）：断言
+  libraries 阶段**不会**请求按 Maven 坐标猜出来的 `lwjgl-platform-2.9.1.jar`（也不出现它的镜像地址），
+  natives 阶段仍按 classifier 下载并解压；现代原生库与普通库的行为不回归。
+- 镜像与官方都失败时，`TestInstallMirrorAndOfficialBothFailMessage` 断言文案里只有两边的根因
+  （不重复长 URL），且 `errors.Is` 仍能追到原始错误。
 - `versionkind_test.go` 用真实清单里的代表 id 固定版本分类（含 9 个愚人节版本与各类反例）。
 - 运行：`go test ./internal/install/... && go vet ./internal/install/...`。
 

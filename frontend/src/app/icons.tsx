@@ -18,7 +18,8 @@ export type IconName =
   | "home"
   | "refresh"
   | "caret"
-  | "arrow";
+  | "arrow"
+  | "warn";
 
 const GLYPHS: Record<IconName, ReactNode> = {
   account: (
@@ -118,6 +119,13 @@ const GLYPHS: Record<IconName, ReactNode> = {
     <>
       <path d="M3.2 8h9.4" />
       <path d="M9 4.4 12.6 8 9 11.6" />
+    </>
+  ),
+  warn: (
+    <>
+      <path d="M8 2.6 14 13H2z" />
+      <path d="M8 6.6v3.2" />
+      <path d="M8 11.2h.01" />
     </>
   ),
 };

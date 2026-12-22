@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/version"
@@ -28,25 +29,45 @@ const (
 	// 续传 sidecar 的周期落盘间隔：崩溃后最多丢这么多进度。
 	sidecarSaveInterval = 2 * time.Second
 
-	// maxRedirects 是允许的最大重定向次数（与 net/http 默认值一致）。
-	maxRedirects = 10
+	// maxRedirects 是允许的最大重定向次数：对齐 HMCL FetchTask（重定向超过 20 次
+	// 报 "Too much redirects"）。
+	maxRedirects = 20
 
-	dialTimeout           = 30 * time.Second
-	keepAliveInterval     = 30 * time.Second
-	tlsHandshakeTimeout   = 15 * time.Second
-	responseHeaderTimeout = 30 * time.Second
-	idleConnTimeout       = 90 * time.Second
+	// 连接与读取超时，对齐 HMCL NetworkUtils.TIMEOUT（10 秒）：FetchTask 用
+	// connection.setConnectTimeout / setReadTimeout 给每个候选源都设这个值。
+	// readIdleTimeout 是响应体的「读取空闲超时」（见 idleTimeoutBody）。
+	dialTimeout           = 10 * time.Second
+	tlsHandshakeTimeout   = 10 * time.Second
+	responseHeaderTimeout = 10 * time.Second
+	readIdleTimeout       = 10 * time.Second
 
-	// 分片失败后的重试退避：200ms 起步，每次翻倍，最长 2s。
-	retryBackoffBase = 200 * time.Millisecond
-	retryBackoffMax  = 2 * time.Second
+	// keepAliveInterval / idleConnTimeout 是 TCP 保活与空闲连接回收，HMCL 没有
+	// 对应常量，取 Go 生态的常规值。
+	keepAliveInterval = 30 * time.Second
+	idleConnTimeout   = 90 * time.Second
+
+	// maxIdleConns / maxIdleConnsPerHost 是连接池保留的空闲连接数：安装器会并发下载
+	// 几十个小文件（worker 数 = min(NumCPU*4, 64)），留够空闲连接才能省掉重复的
+	// TCP/TLS 握手。
+	maxIdleConns        = 128
+	maxIdleConnsPerHost = 64
+
+	// retryDelay 是重试前的固定等待：对齐 HMCL FetchTask 的 Thread.sleep(200)
+	// （HMCL 用的是固定 200ms，不是指数退避）。
+	retryDelay = 200 * time.Millisecond
 )
 
 // engine 是一次下载的执行体：持有按当前设置构建的 http.Client，把一次下载拆成
-// 「探测 → 分片并发下载或单线程下载 → sha1 校验 → 原子安装」四步。
+// 「首请求（不带 Range）→ 单连接流式下载或大文件分片并发 → sha1 校验 → 原子安装」
+// 四步。
+//
+// 默认路径对齐 HMCL 的 FileDownloadTask / FetchTask：一次 GET 就把文件流式写进
+// 暂存文件，只有「启用多线程 + 文件够大 + 服务器支持 Range」时才切成多连接分片。
 type engine struct {
 	settings Settings
 	client   *http.Client
+	// readTimeout 是响应体的读取空闲超时，默认 readIdleTimeout（测试里可以调小）。
+	readTimeout time.Duration
 }
 
 // newEngine 按设置与代理函数构建下载引擎。proxy 为 nil 表示跟随环境变量代理。
@@ -65,15 +86,16 @@ func newEngine(s Settings, proxy func(*http.Request) (*url.URL, error)) *engine 
 		ResponseHeaderTimeout: responseHeaderTimeout,
 		ExpectContinueTimeout: time.Second,
 		IdleConnTimeout:       idleConnTimeout,
-		MaxIdleConns:          64,
-		MaxIdleConnsPerHost:   s.workers() + 2,
+		MaxIdleConns:          maxIdleConns,
+		MaxIdleConnsPerHost:   maxIdleConnsPerHost,
 		// 不自动升级 HTTP/2：多路复用会把并发 Range 请求挤到同一条连接上，
 		// 多线程下载就退化成单连接了。（DialContext 非空 + 这里为 false 已足够
 		// 关掉自动升级。）
 		ForceAttemptHTTP2: false,
 	}
 	return &engine{
-		settings: s,
+		settings:    s,
+		readTimeout: readIdleTimeout,
 		client: &http.Client{
 			Transport: tr,
 			CheckRedirect: func(_ *http.Request, via []*http.Request) error {
@@ -94,7 +116,11 @@ func (e *engine) closeIdle() {
 	e.client.CloseIdleConnections()
 }
 
-// attempts 返回单个请求（探测或分片）最多尝试几次。
+// attempts 返回单个请求（首请求或分片）最多尝试几次。
+//
+// 语义对齐 HMCL FetchTask 的「每个候选源重试 retry 次」（attemptsLimit = retry + 1）；
+// HMCL 的 DEFAULT_RETRY 是 5，我们把重试次数做成可配置项（Settings.Retries，默认 3，
+// 见 AGENTS「多线程下载器设置」）。
 func (e *engine) attempts() int {
 	return max(e.settings.Retries, 0) + 1
 }
@@ -114,21 +140,91 @@ func (e *engine) newRequest(ctx context.Context, rawURL string) (*http.Request, 
 	return req, nil
 }
 
+// do 发出一次 GET 请求（setHeader 可以补 Range 之类的请求头），并给响应体套上
+// 「读取空闲超时」。
+//
+// 对应 HMCL FetchTask：连接超时与读取超时都取 NetworkUtils.TIMEOUT（10 秒）。
+// Go 的 http.Response.Body 没有 setReadTimeout，所以这里给每次请求派生一个可取消
+// 的 context：读取空闲超过 readIdleTimeout 就取消它，阻塞中的 Read 会立刻返回错误；
+// 正常读完的响应体在 Close 时才释放 context（连接照旧回连接池复用）。
+func (e *engine) do(ctx context.Context, rawURL string, setHeader func(*http.Request)) (*http.Response, error) {
+	reqCtx, cancel := context.WithCancel(ctx)
+	req, err := e.newRequest(reqCtx, rawURL)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	if setHeader != nil {
+		setHeader(req)
+	}
+	resp, err := e.client.Do(req)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	resp.Body = newIdleTimeoutBody(resp.Body, cancel, e.readTimeout)
+	return resp, nil
+}
+
+// idleTimeoutBody 给响应体加「读取空闲超时」：超过 timeout 没读到数据就取消本次
+// 请求的 context（对齐 HMCL FetchTask 的 connection.setReadTimeout(TIMEOUT)）。
+type idleTimeoutBody struct {
+	body    io.ReadCloser
+	cancel  context.CancelFunc
+	timeout time.Duration
+
+	timer    *time.Timer
+	timedOut atomic.Bool
+	once     sync.Once
+}
+
+// newIdleTimeoutBody 包装响应体；cancel 是本次请求的取消函数，由 Close 释放。
+func newIdleTimeoutBody(body io.ReadCloser, cancel context.CancelFunc, timeout time.Duration) *idleTimeoutBody {
+	b := &idleTimeoutBody{body: body, cancel: cancel, timeout: timeout}
+	b.timer = time.AfterFunc(timeout, func() {
+		b.timedOut.Store(true)
+		cancel()
+	})
+	return b
+}
+
+// Read 实现 io.Reader：每读到数据就重置空闲计时器。
+func (b *idleTimeoutBody) Read(p []byte) (int, error) {
+	n, err := b.body.Read(p)
+	if n > 0 {
+		b.timer.Reset(b.timeout)
+	}
+	if err != nil && b.timedOut.Load() {
+		return n, fmt.Errorf("读取超时（%s 内没有收到数据）", b.timeout)
+	}
+	return n, err
+}
+
+// Close 关闭响应体并释放本次请求的 context。
+func (b *idleTimeoutBody) Close() error {
+	err := b.body.Close()
+	b.timer.Stop()
+	b.once.Do(b.cancel)
+	return err
+}
+
 // userAgent 返回请求头 User-Agent 的取值。
 func userAgent() string {
 	return userAgentPrefix + version.Version
 }
 
-// probeInfo 是一次资源探测的结果。
+// probeInfo 是首个请求（不带 Range）的结果：资源长度、能否分片、校验器，以及
+// 可能被单线程路径直接复用的那份 200 响应。
 type probeInfo struct {
 	// total 是资源总长度，-1 表示未知。
 	total int64
-	// ranges 表示服务器支持 Range 分段且长度已知。
+	// ranges 表示服务器声明支持 Range 分段且长度已知。
 	ranges bool
 	// etag / modified 是服务器给出的校验器，用于判断续传是否仍然有效。
 	etag     string
 	modified string
-	// reuse 是「服务器忽略 Range」时那份 200 响应，可直接当作单线程下载的响应体。
+	// reuse 是还没读过的 200 响应：小文件/不支持 Range 时它就是完整内容，单线程
+	// 路径直接流式写盘，不再发第二个请求。
 	reuse *http.Response
 }
 
@@ -179,11 +275,11 @@ func (e *engine) fetch(ctx context.Context, rawURL, dest, sha1Hex string, onProg
 		}
 	}
 
-	// 期望长度：分片路径一定等于探测到的总长度；单线程路径未知（-1）。
+	// 期望长度：首请求拿到 Content-Length 时按它校验，未知时（-1）跳过长度校验。
 	//
-	// 镜像节点之间缓存不一致（特别是 BMCLAPI 上更新频繁的版本清单）时，探测到
+	// 镜像节点之间缓存不一致（特别是 BMCLAPI 上更新频繁的版本清单）时，首请求看到
 	// 的长度可能和后续分片请求看到的不一样：分片请求会收到 416 或总长度对不上。
-	// 这时把暂存全部作废、重新探测再下一遍，而不是直接失败。
+	// 这时把暂存全部作废、重新请求再下一遍，而不是直接失败。
 	const maxResourceRestarts = 2
 
 	var (
@@ -201,23 +297,24 @@ func (e *engine) fetch(ctx context.Context, rawURL, dest, sha1Hex string, onProg
 			p.stop()
 			p = nil
 		}
-		pr, err := e.probe(ctx, rawURL)
+		pr, err := e.open(ctx, rawURL)
 		if err != nil {
 			return err
 		}
 		p = newProgress(pr.total, onProgress)
-		expected = -1
-		if pr.ranges {
-			expected = pr.total
+		expected = pr.total
+		if pr.ranges && e.canChunk(pr.total) {
+			// 大文件（且开着多线程）：按 ChunkSize 切片并发下载。
 			err = e.downloadChunked(ctx, rawURL, dest, pr, sha1Hex, p)
 			if errors.Is(err, errRangeIgnored) {
-				// 探测时支持 Range、真正取分片时却忽略：清掉暂存，退回单线程整包下载。
+				// 首请求说支持 Range、真正取分片时却返回 200：清掉暂存，退回单线程整包下载。
 				_ = discardStaging(dest)
 				expected = -1
 				p.setDone(0)
 				err = e.downloadSingle(ctx, rawURL, dest, pr, p)
 			}
 		} else {
+			// 小文件 / 关闭多线程 / 不支持 Range / 长度未知：单连接整包流式下载。
 			err = e.downloadSingle(ctx, rawURL, dest, pr, p)
 		}
 		pr.closeReuse()
@@ -225,7 +322,7 @@ func (e *engine) fetch(ctx context.Context, rawURL, dest, sha1Hex string, onProg
 			break
 		}
 		if errors.Is(err, errResourceChanged) && restart < maxResourceRestarts && ctx.Err() == nil {
-			// 远程资源在下载过程中变了：暂存里的分片不可信，全部作废重新探测。
+			// 远程资源在下载过程中变了：暂存里的分片不可信，全部作废重新请求。
 			_ = discardStaging(dest)
 			continue
 		}
@@ -245,26 +342,23 @@ func (e *engine) fetch(ctx context.Context, rawURL, dest, sha1Hex string, onProg
 	return nil
 }
 
-// probe 探测资源的长度与 Range 支持情况。
+// open 发出本次下载的首个请求（不带 Range），给出资源长度、能否分片与校验器。
 //
-// 用「Range: bytes=0-0」的 GET 代替 HEAD：HEAD 有些服务器不实现，而且 Range
-// 请求的 206/200 响应本身就能同时说明长度和分段能力。
-func (e *engine) probe(ctx context.Context, rawURL string) (*probeInfo, error) {
+// 首请求故意不带 Range（对齐 HMCL FileDownloadTask / FetchTask 的单连接流式下载）：
+// 绝大多数资源对象只有几 KB，一次 GET 就整包下完，比「先 Range: bytes=0-0 探测、
+// 再按分片请求」少一轮往返。只有「长度已知 + 服务器声明 Accept-Ranges: bytes +
+// 长度达到分片阈值」的大文件（客户端 jar 等）才会关掉这份响应、改走多线程分片。
+func (e *engine) open(ctx context.Context, rawURL string) (*probeInfo, error) {
 	attempts := e.attempts()
 	var lastErr error
 	for attempt := 0; attempt < attempts; attempt++ {
 		if attempt > 0 {
-			if err := sleepCtx(ctx, backoffFor(attempt)); err != nil {
+			if err := sleepCtx(ctx, retryDelay); err != nil {
 				return nil, err
 			}
 		}
-		req, err := e.newRequest(ctx, rawURL)
-		if err != nil {
-			return nil, err
-		}
-		req.Header.Set("Range", "bytes=0-0")
 
-		resp, err := e.client.Do(req)
+		resp, err := e.do(ctx, rawURL, nil)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
@@ -279,49 +373,66 @@ func (e *engine) probe(ctx context.Context, rawURL string) (*probeInfo, error) {
 			modified: resp.Header.Get("Last-Modified"),
 		}
 		switch resp.StatusCode {
+		case http.StatusOK:
+			info.total = resp.ContentLength
+			if e.canChunk(resp.ContentLength) && acceptsRanges(resp.Header) {
+				// 大文件才值得多连接：关掉这份整包响应，改走分片并发。
+				info.ranges = true
+				_ = resp.Body.Close()
+				return info, nil
+			}
+			// 小文件 / 不支持 Range / 长度未知：这份 200 响应体就是完整内容，
+			// 留给单线程路径直接流式写盘（不再发第二个请求）。
+			info.reuse = resp
+			return info, nil
+
 		case http.StatusPartialContent:
+			// 没带 Range 却回了 206（少见）：按 Content-Range 的语义处理，
+			// 看不懂就当长度未知的单线程下载。
 			start, _, total, ok := parseContentRange(resp.Header.Get("Content-Range"))
 			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 			_ = resp.Body.Close()
-			if !ok || start != 0 || total <= 0 {
-				// 区间语义看不懂或长度未知：退回单线程整包下载。
+			if !ok || start != 0 || total < 0 {
 				return info, nil
 			}
 			info.total = total
 			info.ranges = true
 			return info, nil
 
-		case http.StatusOK:
-			info.total = resp.ContentLength
-			// 服务器忽略了 Range：这份 200 响应体就是完整内容，留给单线程路径复用。
-			info.reuse = resp
-			return info, nil
-
-		case http.StatusRequestedRangeNotSatisfiable:
-			_, _, total, ok := parseContentRange(resp.Header.Get("Content-Range"))
-			_ = resp.Body.Close()
-			if ok && total == 0 {
-				// 空文件：bytes=0-0 越界，总长度 0。
-				info.total = 0
-				info.ranges = true
-				return info, nil
-			}
-			return nil, permanentError{fmt.Errorf("服务器返回 HTTP 416（无法获取文件长度）")}
-
 		default:
 			code := resp.StatusCode
 			_ = resp.Body.Close()
 			if isRetryableStatus(code) {
-				lastErr = fmt.Errorf("HTTP %d", code)
+				lastErr = httpStatusError(code)
 				continue
 			}
-			return nil, permanentError{fmt.Errorf("HTTP %d", code)}
+			// 4xx 之类的永久错误不再重试（对齐 HMCL FetchTask：404 直接
+			// FileNotFoundException，不会对同一个地址再试）。
+			return nil, permanentError{httpStatusError(code)}
 		}
 	}
 	if lastErr == nil {
 		lastErr = errors.New("未知错误")
 	}
-	return nil, fmt.Errorf("探测资源失败（尝试 %d 次）: %w", attempts, lastErr)
+	return nil, fmt.Errorf("请求资源失败（尝试 %d 次）: %w", attempts, lastErr)
+}
+
+// canChunk 判断这么大的文件值不值得多线程分片。
+//
+// 取向对齐 HMCL：单连接流式下载是默认路径，只有大文件才值得多连接。阈值取
+// 2 * ChunkSize（默认 2MiB 分片 → 4MiB 以上）：比它小的文件切片后只有 1~2 片，
+// 多出来的请求、暂存文件与 sidecar 落盘都不划算；Settings.Enabled 为 false 时
+// 一律单流。
+func (e *engine) canChunk(total int64) bool {
+	if !e.settings.Enabled || total <= 0 {
+		return false
+	}
+	return total >= 2*e.settings.ChunkSize
+}
+
+// acceptsRanges 判断服务器是否声明支持 Range（Accept-Ranges: bytes）。
+func acceptsRanges(h http.Header) bool {
+	return strings.EqualFold(strings.TrimSpace(h.Get("Accept-Ranges")), "bytes")
 }
 
 // downloadChunked 按 ChunkSize 切片并发下载，再用 WriteAt 写到 .part 的对应偏移。
@@ -545,7 +656,7 @@ func (e *engine) fetchChunk(ctx context.Context, rawURL string, c *chunk, f *os.
 	attempt := 0
 	for attempt < attempts {
 		if attempt > 0 {
-			if err := sleepCtx(ctx, backoffFor(attempt)); err != nil {
+			if err := sleepCtx(ctx, retryDelay); err != nil {
 				return err
 			}
 		}
@@ -566,13 +677,9 @@ func (e *engine) fetchChunk(ctx context.Context, rawURL string, c *chunk, f *os.
 			lastErr = err
 		}
 
-		req, err := e.newRequest(ctx, rawURL)
-		if err != nil {
-			return err
-		}
-		req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", off, c.end-1))
-
-		resp, err := e.client.Do(req)
+		resp, err := e.do(ctx, rawURL, func(req *http.Request) {
+			req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", off, c.end-1))
+		})
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -585,7 +692,7 @@ func (e *engine) fetchChunk(ctx context.Context, rawURL string, c *chunk, f *os.
 		case http.StatusPartialContent:
 			// 继续往下校验 Content-Range 并复制。
 		case http.StatusOK:
-			// 探测时支持 Range、真正取分片时又忽略：不能把整包数据写到中间偏移上。
+			// 首请求说支持 Range、真正取分片时又忽略：不能把整包数据写到中间偏移上。
 			_ = resp.Body.Close()
 			return errRangeIgnored
 		default:
@@ -596,10 +703,10 @@ func (e *engine) fetchChunk(ctx context.Context, rawURL string, c *chunk, f *os.
 				return errResourceChanged
 			}
 			if isRetryableStatus(code) {
-				retryable(fmt.Errorf("HTTP %d", code))
+				retryable(httpStatusError(code))
 				continue
 			}
-			return permanentError{fmt.Errorf("HTTP %d", code)}
+			return permanentError{httpStatusError(code)}
 		}
 
 		start, _, gotTotal, ok := parseContentRange(resp.Header.Get("Content-Range"))
@@ -634,9 +741,12 @@ func (e *engine) fetchChunk(ctx context.Context, rawURL string, c *chunk, f *os.
 	return fmt.Errorf("分片 %d-%d 重试 %d 次后仍失败: %w", c.start, c.end-1, attempts, lastErr)
 }
 
-// downloadSingle 在服务器不支持 Range（或长度未知）时回退单线程整包下载。
+// downloadSingle 用单连接整包流式下载（对齐 HMCL FileDownloadTask 的默认路径）。
+//
+// 首请求（open）已经把那份 200 响应留在 pr.reuse 里时直接复用，不再发第二个请求；
+// 服务器不支持 Range、长度未知、关闭多线程、或者分片路径降级时都走这里。
 func (e *engine) downloadSingle(ctx context.Context, rawURL, dest string, pr *probeInfo, p *progress) error {
-	partPath, _ := stagingPaths(dest)
+	partPath, sidePath := stagingPaths(dest)
 	f, err := os.OpenFile(partPath, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o644)
 	if err != nil {
 		return fmt.Errorf("打开暂存文件 %s 失败: %w", partPath, err)
@@ -647,6 +757,10 @@ func (e *engine) downloadSingle(ctx context.Context, rawURL, dest string, pr *pr
 			_ = f.Close()
 		}
 	}()
+	// 单流下载会把 .part 清空重写，上一次分片下载留下的 sidecar 就不再描述这份内容了：
+	// 必须一并删掉，否则下次分片续传会按过期的分片进度跳过其实还没写的区间。
+	// （用户中途把「多线程」开关切来切去时就会碰到这种组合。）
+	_ = os.Remove(sidePath)
 
 	p.setTotal(pr.total)
 	reuse := pr.takeReuse()
@@ -657,10 +771,10 @@ func (e *engine) downloadSingle(ctx context.Context, rawURL, dest string, pr *pr
 
 	for attempt := 0; attempt < attempts; attempt++ {
 		if attempt > 0 {
-			if err := sleepCtx(ctx, backoffFor(attempt)); err != nil {
+			if err := sleepCtx(ctx, retryDelay); err != nil {
 				return err
 			}
-			// 没有 Range 支持就没法在分片内续传，只能从头再来。
+			// 单流下载没法在文件内续传，只能从头再来。
 			if terr := f.Truncate(0); terr != nil {
 				return fmt.Errorf("清空暂存文件失败: %w", terr)
 			}
@@ -670,11 +784,8 @@ func (e *engine) downloadSingle(ctx context.Context, rawURL, dest string, pr *pr
 		resp := reuse
 		reuse = nil
 		if resp == nil {
-			req, rerr := e.newRequest(ctx, rawURL)
-			if rerr != nil {
-				return rerr
-			}
-			resp, rerr = e.client.Do(req)
+			var rerr error
+			resp, rerr = e.do(ctx, rawURL, nil)
 			if rerr != nil {
 				if ctx.Err() != nil {
 					return ctx.Err()
@@ -688,10 +799,10 @@ func (e *engine) downloadSingle(ctx context.Context, rawURL, dest string, pr *pr
 			code := resp.StatusCode
 			_ = resp.Body.Close()
 			if isRetryableStatus(code) {
-				lastErr = fmt.Errorf("HTTP %d", code)
+				lastErr = httpStatusError(code)
 				continue
 			}
-			return permanentError{fmt.Errorf("HTTP %d", code)}
+			return permanentError{httpStatusError(code)}
 		}
 
 		written, cerr := copyToFile(resp.Body, f, 0, p, buf)
@@ -706,9 +817,10 @@ func (e *engine) downloadSingle(ctx context.Context, rawURL, dest string, pr *pr
 			lastErr = cerr
 			continue
 		}
-		// 服务器给了 Content-Length 就得下满，少了说明连接被截断。
+		// 服务器给了 Content-Length 就得下满，少了说明连接被截断
+		// （对齐 HMCL FetchTask 的 "Unexpected file size" 校验）。
 		if pr.total >= 0 && written != pr.total {
-			lastErr = fmt.Errorf("连接提前结束：还差 %d 字节", pr.total-written)
+			lastErr = fmt.Errorf("文件长度不符：期望 %d 字节，实际收到 %d 字节", pr.total, written)
 			continue
 		}
 		if err := f.Close(); err != nil {
@@ -805,13 +917,13 @@ func copyToFile(body io.Reader, f *os.File, off int64, p *progress, buf []byte) 
 	}
 }
 
-// errRangeIgnored 表示服务器在探测时支持 Range，真正取分片时却返回了 200
+// errRangeIgnored 表示服务器在首请求里声明支持 Range，真正取分片时却返回了 200
 // （整包响应）。这时不能把整包数据写到中间偏移，要让上层退回单线程整包下载。
 var errRangeIgnored = errors.New("服务器忽略了 Range 请求")
 
 // errResourceChanged 表示下载过程中远程资源的大小发生了变化（典型场景：镜像
-// 节点之间缓存不一致，探测和分片请求落到了不同版本的文件）。这时已下载的
-// 分片不可信，上层会清空暂存并重新探测后再下一遍。
+// 节点之间缓存不一致，首请求和分片请求落到了不同版本的文件）。这时已下载的
+// 分片不可信，上层会清空暂存并重新请求后再下一遍。
 var errResourceChanged = errors.New("远程资源已变化")
 
 // permanentError 标记重试没有意义的错误（写盘失败、4xx 等）。
@@ -827,23 +939,20 @@ func isPermanent(err error) bool {
 }
 
 // isRetryableStatus 判断 HTTP 状态码是否值得重试（限流与 5xx）。
+//
+// 对齐 HMCL FetchTask：4xx 直接当 FileNotFoundException（「不会再试这个地址」），
+// 5xx 与其它非 2xx 当 ResponseCodeException（重试）；429 也按可重试处理。
 func isRetryableStatus(code int) bool {
 	return code == http.StatusTooManyRequests || (code >= 500 && code < 600)
 }
 
-// backoffFor 返回第 attempt 次重试前的退避时长（attempt 从 1 开始）。
-func backoffFor(attempt int) time.Duration {
-	if attempt < 1 {
-		return 0
+// httpStatusError 构造带状态文本的 HTTP 错误（如「HTTP 404 Not Found」）：
+// 只写状态码时用户看不出 404 与 403 的区别，加上标准状态文本更好读。
+func httpStatusError(code int) error {
+	if text := http.StatusText(code); text != "" {
+		return fmt.Errorf("HTTP %d %s", code, text)
 	}
-	d := retryBackoffBase
-	for i := 1; i < attempt; i++ {
-		d *= 2
-		if d >= retryBackoffMax {
-			return retryBackoffMax
-		}
-	}
-	return min(d, retryBackoffMax)
+	return fmt.Errorf("HTTP %d", code)
 }
 
 // sleepCtx 等待 d，期间 ctx 取消会立刻返回。

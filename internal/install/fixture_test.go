@@ -31,6 +31,9 @@ const (
 
 	// 现代格式原生库解压出来的文件。
 	modernNativesEntryName = "modern-native.dll"
+
+	// 纯 natives 库（1.7.10 的 lwjgl-platform 那种）解压出来的文件。
+	pureNativesEntryName = "pure-native.dll"
 )
 
 // zipEntry 是构造测试用 zip 的一条内容。
@@ -60,8 +63,9 @@ func buildZip(t *testing.T, entries []zipEntry) []byte {
 }
 
 // fixture 是一套最小可用的原版安装数据：一个通用库、一个带 natives 映射的老式库、
-// 一个 classifiers 键的老式原生库、一个现代格式（1.19+）原生库、两个被 rules 排除的
-// 异平台库，两个资源对象，一个客户端 jar。
+// 一个 classifiers 键的老式原生库、一个纯 natives 库（没有 artifact，只有 classifiers
+// 与 natives 映射）、一个现代格式（1.19+）原生库、两个被 rules 排除的异平台库，
+// 两个资源对象，一个客户端 jar。
 type fixture struct {
 	gameDir string
 	fetcher *fakeFetcher
@@ -101,6 +105,14 @@ type fixture struct {
 	libPathClassifierNativeZip  string
 	urlClassifierNativeArtifact string
 	urlClassifierNativeZip      string
+
+	// 纯 natives 库（没有 artifact，只有 downloads.classifiers + natives 映射）：
+	// 1.7.10 的 org.lwjgl.lwjgl:lwjgl-platform:2.9.1 就是这个形状。按 Maven 坐标猜出来
+	// 的 artifact 地址根本不存在（官方与镜像都是 404），所以不能去请求它。
+	pureNativesZip        []byte
+	libPathPureNatives    string
+	urlPureNatives        string
+	urlPureNativesFakeJar string
 
 	// 供断言使用的 URL。
 	urlCommonLib  string
@@ -187,6 +199,17 @@ func newFixture(t *testing.T) *fixture {
 	f.urlClassifierNativeZip = DefaultLibraryBase + f.libPathClassifierNativeZip
 	f.fetcher.set(f.urlClassifierNativeArtifact, f.classifierNativeArtifact)
 	f.fetcher.set(f.urlClassifierNativeZip, f.classifierNativeZip)
+
+	// —— 纯 natives 库：只有 classifiers + natives 映射，没有 artifact ——
+	f.pureNativesZip = buildZip(t, []zipEntry{
+		{nativesMetaName, "Manifest-Version: 1.0"},
+		{pureNativesEntryName, "pure-native-bytes"},
+	})
+	f.libPathPureNatives = "org/lwjgl/lwjgl/lwjgl-platform/2.9.1/lwjgl-platform-2.9.1-" + f.classifier + ".jar"
+	f.urlPureNatives = DefaultLibraryBase + f.libPathPureNatives
+	// 假 artifact 地址：如果安装器按 Maven 坐标硬猜就会请求它（真实世界里是 404）。
+	f.urlPureNativesFakeJar = DefaultLibraryBase + "org/lwjgl/lwjgl/lwjgl-platform/2.9.1/lwjgl-platform-2.9.1.jar"
+	f.fetcher.set(f.urlPureNatives, f.pureNativesZip)
 
 	// —— 资源索引与资源对象 ——
 	objects := map[string]assetObject{}
@@ -289,6 +312,22 @@ func newFixture(t *testing.T) *fixture {
 			},
 		},
 		{
+			// 纯 natives 库：没有 downloads.artifact，只有 natives 映射与 classifiers。
+			// libraries 阶段必须跳过它（按 Maven 坐标猜出来的 jar 并不存在，会 404），
+			// 由 natives 阶段按当前平台的分类器下载并解压。
+			Name:    "org.lwjgl.lwjgl:lwjgl-platform:2.9.1",
+			Natives: map[string]string{f.hostOS: f.classifier},
+			Downloads: libraryDownloads{Classifiers: map[string]downloadInfo{
+				f.classifier: {
+					Path: f.libPathPureNatives,
+					URL:  f.urlPureNatives,
+					SHA1: sha1HexOf(f.pureNativesZip),
+					Size: int64(len(f.pureNativesZip)),
+				},
+			}},
+			Extract: &extractRules{Exclude: []string{"META-INF/"}},
+		},
+		{
 			// 现代格式（1.19+）：没有 natives 字段，artifact 的分类器就是 natives-<平台>。
 			Name: "com.example:modern:1.0:natives-" + f.modernNativeOS,
 			Rules: []rule{{
@@ -377,6 +416,31 @@ func (f *fixture) setVersionJSON(t *testing.T, raw []byte) {
 			SHA1:        sha1HexOf(raw),
 		}},
 	}))
+}
+
+// useLibraries 用给定的库列表重造版本描述文件（客户端 jar 与当前资源索引照旧），
+// 方便测试自己控制依赖库的数量与内容。
+func (f *fixture) useLibraries(t *testing.T, libs []library) {
+	t.Helper()
+	v := versionJSON{
+		ID:        testVersionID,
+		Type:      "release",
+		MainClass: "net.minecraft.client.main.Main",
+		Assets:    testAssetIndexID,
+		AssetIndex: assetIndexInfo{
+			ID:   testAssetIndexID,
+			URL:  urlAssetIndex,
+			SHA1: sha1HexOf(f.assetIndex),
+			Size: int64(len(f.assetIndex)),
+		},
+		Libraries: libs,
+	}
+	v.Downloads.Client = downloadInfo{
+		URL:  urlClientJar,
+		SHA1: sha1HexOf(f.clientJar),
+		Size: int64(len(f.clientJar)),
+	}
+	f.setVersionJSON(t, mustMarshal(t, v))
 }
 
 // setAssetIndex 换掉资源索引内容，并同步更新版本描述文件里的 sha1。

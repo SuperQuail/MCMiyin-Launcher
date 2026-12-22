@@ -229,6 +229,10 @@ textarea {
   font-size: 12.5px;
   line-height: 1.75;
   color: var(--on-surface-variant);
+  /* 弹窗正文里会塞进后端错误原文 / 路径 / URL —— 没有空格的长串必须能断行，
+   * 否则会把卡片横向撑破。 */
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .sheet__actions {
