@@ -60,6 +60,7 @@
 go test ./internal/...              # 后端测试
 go vet ./...
 pnpm -C frontend test               # 前端测试（vitest）
+node scripts/check-conventions.mjs  # 开发约定静态检查（CI 的 conventions job 也跑这个）
 pnpm -C frontend build              # 前端产物（main.go embed 需要）
 # 构建 exe（产物 build/bin/MCMiyin-Launcher.exe，复制到 dist/）
 wails build -clean -skipbindings -platform windows/amd64 \

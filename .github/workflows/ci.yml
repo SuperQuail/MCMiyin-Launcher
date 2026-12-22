@@ -15,6 +15,23 @@ permissions:
   contents: read
 
 jobs:
+  # 开发约定静态检查（见 AGENTS.md 与 scripts/check-conventions.mjs）：
+  # 弹窗挂窗口级、页面样式不写 fixed、背景不加模糊、顶栏实色、默认筛选正式版等。
+  conventions:
+    name: 开发约定检查
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: 检查开发约定
+        run: node scripts/check-conventions.mjs
+
   # 后端：只跑 internal/... 里的纯 Go 包。
   # 根包 main.go 需要 Wails 与 embed frontend/dist，交给下面的 build job。
   backend:
