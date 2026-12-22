@@ -22,36 +22,7 @@ body {
   overflow: hidden;
 }
 
-/* 深空背景：优先使用战役美术资产，缺失时退回渐变 */
-.app-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 0;
-  background-color: #0c0a18;
-  background-image:
-    radial-gradient(1100px 620px at 12% -10%, rgba(59, 108, 224, 0.55), transparent 62%),
-    radial-gradient(900px 520px at 105% 12%, rgba(30, 110, 190, 0.5), transparent 58%),
-    radial-gradient(700px 500px at 60% 110%, rgba(50, 90, 200, 0.38), transparent 60%),
-    linear-gradient(165deg, #0b0918 0%, #171236 46%, #0a1024 100%);
-}
-
-.app-backdrop::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  backdrop-filter: blur(2px);
-}
-
-/* 壁纸层（可选，由设置决定） */
-.app-wallpaper {
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  background-size: cover;
-  background-position: center;
-  opacity: 0.5;
-  filter: saturate(1.05) blur(1px);
-}
+/* 背景层（.app-backdrop）由外壳的 app/shell.css 统一定义，这里不再保留旧的模糊规则。 */
 
 button {
   font: inherit;
