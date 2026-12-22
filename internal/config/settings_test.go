@@ -24,7 +24,7 @@ func TestDefault(t *testing.T) {
 	if s.Background != "random" {
 		t.Errorf("Background = %q，期望 random", s.Background)
 	}
-	if want := filepath.Join(dir, "minecraft"); s.GameDir != want {
+	if want := filepath.Join(filepath.Dir(dir), ".minecraft"); s.GameDir != want {
 		t.Errorf("GameDir = %q，期望 %q", s.GameDir, want)
 	}
 	if s.JavaPath != "" {
@@ -71,8 +71,8 @@ func TestDataDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DataDir() 出错: %v", err)
 	}
-	if base := filepath.Base(dir); base != "data" {
-		t.Errorf("DataDir() 末级目录 = %q，期望 data", base)
+	if base := filepath.Base(dir); base != ".miyin" {
+		t.Errorf("DataDir() 末级目录 = %q，期望 .miyin", base)
 	}
 	if !filepath.IsAbs(dir) {
 		t.Errorf("DataDir() = %q，期望绝对路径", dir)
@@ -82,7 +82,7 @@ func TestDataDir(t *testing.T) {
 	if err != nil {
 		t.Fatalf("os.Executable() 出错: %v", err)
 	}
-	if want := filepath.Join(filepath.Dir(exe), "data"); dir != want {
+	if want := filepath.Join(filepath.Dir(exe), ".miyin"); dir != want {
 		t.Errorf("DataDir() = %q，期望 %q", dir, want)
 	}
 
@@ -140,7 +140,7 @@ func TestLoadMissingFieldsKeepDefaults(t *testing.T) {
 	if got.MaxMemoryMB != 2048 {
 		t.Errorf("MaxMemoryMB = %d，期望缺省 2048", got.MaxMemoryMB)
 	}
-	if want := filepath.Join(dir, "minecraft"); got.GameDir != want {
+	if want := filepath.Join(filepath.Dir(dir), ".minecraft"); got.GameDir != want {
 		t.Errorf("GameDir = %q，期望缺省 %q", got.GameDir, want)
 	}
 	if got.Network.ProxyMode != "auto" {
@@ -292,7 +292,7 @@ func TestSaveNormalizesBeforeWriting(t *testing.T) {
 	if got.Background != "random" {
 		t.Errorf("Background = %q，期望回退 random", got.Background)
 	}
-	if want := filepath.Join(dir, "minecraft"); got.GameDir != want {
+	if want := filepath.Join(filepath.Dir(dir), ".minecraft"); got.GameDir != want {
 		t.Errorf("GameDir = %q，期望回退 %q", got.GameDir, want)
 	}
 	if got.MaxMemoryMB != 2048 {
@@ -426,10 +426,10 @@ func TestNormalize(t *testing.T) {
 			},
 		},
 		{
-			name: "空 GameDir 补成 <dataDir>/minecraft",
+			name: "空 GameDir 补成 <dataDir 同级>/.minecraft",
 			in:   Settings{GameDir: ""},
 			check: func(t *testing.T, got Settings) {
-				if want := filepath.Join(dir, "minecraft"); got.GameDir != want {
+				if want := filepath.Join(filepath.Dir(dir), ".minecraft"); got.GameDir != want {
 					t.Errorf("GameDir = %q，期望 %q", got.GameDir, want)
 				}
 			},

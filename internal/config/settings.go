@@ -54,9 +54,9 @@ const (
 	defaultBackground  = BackgroundRandom
 	defaultProxyMode   = ProxyAuto
 	defaultMaxMemoryMB = 2048
-	dataDirName        = "data"
+	dataDirName        = ".miyin"
 	settingsFileName   = "settings.json"
-	gameDirName        = "minecraft"
+	gameDirName        = ".minecraft"
 )
 
 // Network 是网络相关设置。
@@ -100,7 +100,9 @@ type Settings struct {
 	Network Network `json:"network"`
 }
 
-// DataDir 返回便携版数据目录：可执行文件同目录下的 data/，不存在则创建。
+// DataDir 返回启动器设置目录：可执行文件同目录下的隐藏文件夹 .miyin/，
+// 不存在则创建，并在 Windows 上标记为隐藏。设置以 JSON 存放在其中
+// （settings.json、accounts.json 等）。
 //
 // 返回的是绝对路径。若可执行文件路径无法解析（极罕见），返回错误。
 func DataDir() (string, error) {
@@ -110,9 +112,16 @@ func DataDir() (string, error) {
 	}
 	dir := filepath.Join(filepath.Dir(exe), dataDirName)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", fmt.Errorf("config: 创建数据目录 %q 失败: %w", dir, err)
+		return "", fmt.Errorf("config: 创建设置目录 %q 失败: %w", dir, err)
 	}
+	// 隐藏属性只是锦上添花：设不上不影响使用。
+	_ = hidePath(dir)
 	return dir, nil
+}
+
+// defaultGameDir 返回默认游戏目录：设置目录同级的 .minecraft/（与 HMCL 一致）。
+func defaultGameDir(dataDir string) string {
+	return filepath.Join(filepath.Dir(dataDir), gameDirName)
 }
 
 // SettingsPath 返回配置文件路径 <dataDir>/settings.json。
@@ -122,13 +131,13 @@ func SettingsPath(dataDir string) string {
 
 // Default 返回以 dataDir 为基准的默认配置。
 //
-// dataDir 只用于推导 GameDir（<dataDir>/minecraft），其它字段与目录无关。
+// dataDir 只用于推导 GameDir（<dataDir 同级>/.minecraft），其它字段与目录无关。
 func Default(dataDir string) Settings {
 	return Settings{
 		Theme:            defaultTheme,
 		CustomCursor:     true,
 		Background:       defaultBackground,
-		GameDir:          filepath.Join(dataDir, gameDirName),
+		GameDir:          defaultGameDir(dataDir),
 		JavaPath:         "",
 		MaxMemoryMB:      defaultMaxMemoryMB,
 		JVMArgs:          []string{},
@@ -164,7 +173,7 @@ func (s *Settings) Normalize(dataDir string) {
 	s.CustomBackground = strings.TrimSpace(s.CustomBackground)
 
 	if strings.TrimSpace(s.GameDir) == "" {
-		s.GameDir = filepath.Join(dataDir, gameDirName)
+		s.GameDir = defaultGameDir(dataDir)
 	}
 	s.GameDir = filepath.Clean(s.GameDir)
 

@@ -20,7 +20,7 @@
 
 /* ---------- 背景层 ---------- */
 
-/* 背景池里的图片（含自定义）：铺满 + 一点模糊；上面再压一层暗化保证文字可读 */
+/* 背景池里的图片（含自定义）：铺满、保持清晰；上面再压一层很轻的暗化保证面板可读 */
 .app-backdrop {
   position: absolute;
   inset: 0;
@@ -28,9 +28,8 @@
   background-color: var(--surface);
   background-size: cover;
   background-position: center;
-  filter: blur(2px) saturate(1.05);
-  /* 模糊会让四周漏出底色，放大一点点把它盖掉 */
-  transform: scale(1.03);
+  /* 背景图保持清晰，不做模糊 */
+  filter: none;
   pointer-events: none;
 }
 
