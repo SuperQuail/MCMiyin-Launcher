@@ -74,7 +74,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.4
-          "$(go env GOPATH)in" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          Join-Path (go env GOPATH) 'bin' | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: 前端产物
         shell: pwsh
         run: |

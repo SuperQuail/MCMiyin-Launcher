@@ -8,7 +8,6 @@ Example record:
     type: feat
     scope: cache
     packages:
-  go@github.com/SuperQuail/MCMiyin-Launcher: minor
       npm@my-package: minor
     ---
 

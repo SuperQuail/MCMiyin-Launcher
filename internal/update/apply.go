@@ -286,12 +286,47 @@ func validateStaged(staged Staged) error {
 	return nil
 }
 
+// winDir 返回 Windows 路径的目录部分。
+//
+// 不直接用 filepath.Dir：脚本永远按 Windows 规则生成，在 Linux 上跑测试时
+// 也要把 `\` 当分隔符（否则 `C:\Game\Launcher\x.exe` 会被判成没有目录）。
+func winDir(path string) string {
+	index := strings.LastIndexAny(path, `\/`)
+	if index < 0 {
+		return "."
+	}
+	if index == 0 {
+		return path[:1]
+	}
+	return path[:index]
+}
+
+// winBase 返回 Windows 路径的文件名部分（同样不依赖宿主系统的分隔符）。
+func winBase(path string) string {
+	index := strings.LastIndexAny(path, `\/`)
+	if index < 0 {
+		return path
+	}
+	return path[index+1:]
+}
+
+// winJoin 用 Windows 分隔符拼目录与文件名。
+func winJoin(dir, name string) string {
+	if dir == "" || dir == "." {
+		return name
+	}
+	if strings.HasSuffix(dir, `\`) || strings.HasSuffix(dir, "/") {
+		return dir + name
+	}
+	return dir + `\` + name
+}
+
 // buildScript 生成替换脚本的内容。
 func buildScript(staged Staged, currentExe string) (string, error) {
 	if strings.TrimSpace(currentExe) == "" {
 		return "", errors.New("无法获取程序所在目录")
 	}
-	installDir := filepath.Dir(currentExe)
+	installDir := winDir(currentExe)
 
 	lines := []string{
 		"@echo off",
@@ -316,11 +351,11 @@ func buildScript(staged Staged, currentExe string) (string, error) {
 
 	// 同步更新包附带的文档等文件。
 	for _, extra := range staged.Extras {
-		name := filepath.Base(extra)
+		name := winBase(extra)
 		if name == "" || name == "." {
 			continue
 		}
-		lines = append(lines, fmt.Sprintf(`copy /y "%s" "%s" >nul 2>&1`, extra, filepath.Join(installDir, name)))
+		lines = append(lines, fmt.Sprintf(`copy /y "%s" "%s" >nul 2>&1`, extra, winJoin(installDir, name)))
 	}
 
 	lines = append(lines,

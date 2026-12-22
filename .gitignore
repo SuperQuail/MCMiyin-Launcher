@@ -22,3 +22,6 @@ Thumbs.db
 
 # Alma 快照（本地）
 /.alma-snapshots/
+
+# Wails 生成的运行时（项目直接用 window.runtime，不需要）
+/frontend/wailsjs/
