@@ -11,7 +11,13 @@
  */
 
 import { createDemoApi } from "./demo";
-import { normalizeSettings, type LauncherApi, type Settings } from "./types";
+import {
+  normalizeSettings,
+  type DownloadTask,
+  type InstallProgress,
+  type LauncherApi,
+  type Settings,
+} from "./types";
 
 /** Wails v2 注入到页面里的两个全局对象。 */
 interface WailsGlobals {
@@ -44,6 +50,10 @@ export function detectWails(): boolean {
 /** 事件名（后端 `runtime.EventsEmit` 用的是同一批名字）。 */
 export const UPDATE_LOG_EVENT = "update:log";
 export const UPDATE_PROGRESS_EVENT = "update:progress";
+export const INSTALL_PROGRESS_EVENT = "install:progress";
+export const INSTALL_DONE_EVENT = "install:done";
+export const INSTALL_ERROR_EVENT = "install:error";
+export const DOWNLOAD_UPDATE_EVENT = "download:update";
 
 /** 桌面后端：所有调用都转到 `window.go.main.App`。 */
 function createDesktopApi(): LauncherApi {
@@ -125,11 +135,72 @@ function createDesktopApi(): LauncherApi {
 
     selectAccount: (id) => call<void>("SelectAccount", id),
 
+    listGameVersions: () => call("ListGameVersions"),
+
+    installVersion: (versionId) => call<void>("InstallVersion", versionId),
+
+    listDownloads: () => call("ListDownloads"),
+
+    // 保存对话框：后端取消时返回空串，这里统一成「一定是字符串」
+    async pickDownloadFile(defaultName: string): Promise<string> {
+      const value = await call<string>("PickDownloadFile", defaultName);
+      return typeof value === "string" ? value : "";
+    },
+
+    addCustomDownload: (url, dest) => call<DownloadTask>("AddCustomDownload", url, dest),
+
+    pauseDownload: (id) => call<void>("PauseDownload", id),
+
+    resumeDownload: (id) => call<void>("ResumeDownload", id),
+
+    redownloadDownload: (id) => call<void>("RedownloadDownload", id),
+
+    cancelDownload: (id) => call<void>("CancelDownload", id),
+
+    removeDownload: (id) => call<void>("RemoveDownload", id),
+
     onUpdateLog: eventChannel<string>(UPDATE_LOG_EVENT, (payload) => String(payload ?? "")),
 
     onUpdateProgress: eventChannel(UPDATE_PROGRESS_EVENT, (payload) => {
       const value = (payload ?? {}) as { done?: number; total?: number };
       return { done: Number(value.done ?? 0), total: Number(value.total ?? 0) };
+    }),
+
+    onInstallProgress: eventChannel<InstallProgress>(INSTALL_PROGRESS_EVENT, (payload) => {
+      const value = (payload ?? {}) as Partial<InstallProgress>;
+      return {
+        version: String(value.version ?? ""),
+        stage: String(value.stage ?? ""),
+        message: String(value.message ?? ""),
+        done: Number(value.done ?? 0),
+        total: Number(value.total ?? 0),
+      };
+    }),
+
+    onInstallDone: eventChannel(INSTALL_DONE_EVENT, (payload) => {
+      const value = (payload ?? {}) as { version?: unknown };
+      return { version: String(value.version ?? "") };
+    }),
+
+    onInstallError: eventChannel(INSTALL_ERROR_EVENT, (payload) => {
+      const value = (payload ?? {}) as { version?: unknown; error?: unknown };
+      return { version: String(value.version ?? ""), error: String(value.error ?? "") };
+    }),
+
+    onDownloadUpdate: eventChannel<DownloadTask>(DOWNLOAD_UPDATE_EVENT, (payload) => {
+      const value = (payload ?? {}) as Partial<DownloadTask>;
+      return {
+        id: String(value.id ?? ""),
+        url: String(value.url ?? ""),
+        destination: String(value.destination ?? ""),
+        name: String(value.name ?? ""),
+        kind: String(value.kind ?? ""),
+        status: (value.status ?? "pending") as DownloadTask["status"],
+        done: Number(value.done ?? 0),
+        total: Number(value.total ?? 0),
+        error: value.error === undefined ? undefined : String(value.error),
+        created_at: Number(value.created_at ?? 0),
+      };
     }),
 
     windowMinimise() {

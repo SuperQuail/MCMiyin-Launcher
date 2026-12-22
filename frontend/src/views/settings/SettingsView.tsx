@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 
 import { formatBytes, formatDate, MIYIN, plainNotes } from "../../api/art";
 import { openExternal } from "../../api/bridge";
@@ -6,6 +6,8 @@ import type { ProxyMode } from "../../api/types";
 import { useAppState } from "../../state/AppState";
 import { Button, Checkbox, Disclosure, Field, Progress, Select } from "../../ui";
 import { BackgroundPicker } from "./BackgroundPicker";
+import { DownloadSection } from "./DownloadSection";
+import { SettingGroup, SettingRow } from "./rows";
 import "./settings.css";
 
 /** 仓库地址（关于分区里的链接）。 */
@@ -18,34 +20,12 @@ const PROXY_OPTIONS: { value: ProxyMode; label: string; hint: string }[] = [
   { value: "manual", label: "手动指定", hint: "手动填写地址" },
 ];
 
-/** 一行设置项：左边标题 + 副标题，右边控件（对齐 HMCL `SettingItem`）。 */
-function SettingRow({ title, sub, children }: { title: string; sub?: ReactNode; children: ReactNode }) {
-  return (
-    <div className="set-item">
-      <div className="set-item__text">
-        <span className="set-item__title">{title}</span>
-        {sub && <span className="set-item__sub">{sub}</span>}
-      </div>
-      <div className="set-item__ctl">{children}</div>
-    </div>
-  );
-}
-
-/** 一组设置的容器：小标题 + 玻璃列表框。 */
-function SettingGroup({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="set-group">
-      <h3 className="set-group__title">{title}</h3>
-      {children}
-    </section>
-  );
-}
-
 /**
  * 启动器设置页（对齐 HMCL `SettingsPage`）：**纵向分组列表** ——
  * 分组小标题 + 每行左侧标题/副标题、右侧控件或开关。
  *
- * 四个分组：更新（检查 / 下载 / 安装 + 预发行开关 + 代理与镜像）、
+ * 五个分组：更新（检查 / 下载 / 安装 + 预发行开关 + 代理与镜像）、
+ * 下载（多线程下载器 + 自定义链接 + 任务列表）、
  * 外观（自定义指针 + 背景缩略图网格）、游戏（目录 / Java / 内存）、关于。
  * 界面**固定夜间调色**，所以这里没有主题选项。所有改动都直接落 `SaveSettings`；
  * 文本输入在失焦或回车时提交。
@@ -228,6 +208,9 @@ export function SettingsView() {
           )}
         </div>
       </SettingGroup>
+
+      {/* ================= 下载 ================= */}
+      <DownloadSection />
 
       {/* ================= 外观 ================= */}
       <SettingGroup title="外观">

@@ -1,14 +1,18 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { BACKGROUND_POOL, pickRandomBackgroundId, backgroundUrl, BACKGROUND_POOL_SIZE } from "./art";
 import { compareVersions, createDemoApi, DEMO_RELEASES, selectLatestRelease } from "./demo";
+import { fileNameFromPath, fileNameFromUrl, isHttpUrl } from "./download";
 import {
   BACKGROUND_CUSTOM,
   BACKGROUND_RANDOM,
   BACKGROUND_POOL_IDS,
+  DEFAULT_DOWNLOAD_SETTINGS,
   defaultSettings,
   normalizeBackground,
+  normalizeDownload,
   normalizeSettings,
+  type DownloadTask,
 } from "./types";
 
 describe("版本比较", () => {
@@ -191,5 +195,203 @@ describe("设置兜底", () => {
   it("null / 非对象一律退回缺省设置", () => {
     expect(normalizeSettings(null).theme).toBe("dark");
     expect(normalizeSettings(undefined).network.use_mirrors).toBe(true);
+  });
+});
+
+describe("下载设置归一化", () => {
+  it("缺省值与 Go 侧一致", () => {
+    const download = defaultSettings().download;
+    expect(download).toEqual(DEFAULT_DOWNLOAD_SETTINGS);
+    expect(download).toEqual({ enabled: true, threads: 8, chunk_size: 2 * 1024 * 1024, retries: 3 });
+  });
+
+  it("越界钳制，认不出来的值回退缺省值", () => {
+    expect(normalizeDownload({ threads: 999 }).threads).toBe(32);
+    expect(normalizeDownload({ threads: 0 }).threads).toBe(1);
+    expect(normalizeDownload({ chunk_size: 1 }).chunk_size).toBe(256 * 1024);
+    expect(normalizeDownload({ chunk_size: 1024 * 1024 * 1024 }).chunk_size).toBe(32 * 1024 * 1024);
+    expect(normalizeDownload({ retries: -5 }).retries).toBe(0);
+    expect(normalizeDownload({ retries: 99 }).retries).toBe(10);
+    expect(normalizeDownload({ threads: "abc" }).threads).toBe(8);
+    expect(normalizeDownload({ enabled: false }).enabled).toBe(false);
+    expect(normalizeDownload(undefined)).toEqual(DEFAULT_DOWNLOAD_SETTINGS);
+  });
+
+  it("整份设置里缺 download 时补缺省值，坏值不往下传", () => {
+    expect(normalizeSettings({}).download).toEqual(DEFAULT_DOWNLOAD_SETTINGS);
+    expect(normalizeSettings({ download: { threads: 64, retries: 42 } }).download).toMatchObject({
+      threads: 32,
+      retries: 10,
+    });
+    expect(normalizeSettings(null).download).toEqual(DEFAULT_DOWNLOAD_SETTINGS);
+  });
+});
+
+describe("下载链接助手", () => {
+  it("只认 http / https", () => {
+    expect(isHttpUrl("https://example.com/file.zip")).toBe(true);
+    expect(isHttpUrl("  http://example.com/a ")).toBe(true);
+    expect(isHttpUrl("ftp://example.com/file.zip")).toBe(false);
+    expect(isHttpUrl("file:///C:/file.zip")).toBe(false);
+    expect(isHttpUrl("example.com/file.zip")).toBe(false);
+    expect(isHttpUrl("")).toBe(false);
+  });
+
+  it("从链接推断文件名，拿不到就用兜底名", () => {
+    expect(fileNameFromUrl("https://example.com/path/file.zip")).toBe("file.zip");
+    expect(fileNameFromUrl("https://example.com/a/b%20c.jar?token=1")).toBe("b c.jar");
+    expect(fileNameFromUrl("https://example.com/dir/")).toBe("download.bin");
+    expect(fileNameFromUrl("https://example.com/dir/", "custom.bin")).toBe("custom.bin");
+    expect(fileNameFromUrl("not a url", "custom.bin")).toBe("custom.bin");
+  });
+
+  it("从本地路径里取文件名", () => {
+    expect(fileNameFromPath("C:\\Users\\demo\\Downloads\\file.zip")).toBe("file.zip");
+    expect(fileNameFromPath("/home/demo/file.zip")).toBe("file.zip");
+    expect(fileNameFromPath("")).toBe("");
+  });
+});
+
+describe("演示后端：版本清单与安装", () => {
+  it("版本清单里有正式版 / 快照 / 旧版", async () => {
+    const api = createDemoApi();
+    const manifest = await api.listGameVersions();
+
+    expect(manifest.versions.length).toBeGreaterThan(0);
+    expect(manifest.versions.some((item) => item.type === "release")).toBe(true);
+    expect(manifest.versions.some((item) => item.type === "snapshot")).toBe(true);
+    expect(manifest.versions.some((item) => item.type === "old_beta")).toBe(true);
+    expect(manifest.latest.release).toBeTruthy();
+    expect(manifest.latest.snapshot).toBeTruthy();
+  });
+
+  it("安装：阶段依次推进，完成后推 install:done 并把版本记进实例列表", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = createDemoApi();
+      const stages: string[] = [];
+      const totals: number[] = [];
+      let doneVersion = "";
+
+      api.onInstallProgress((progress) => {
+        stages.push(progress.stage);
+        totals.push(progress.total);
+      });
+      api.onInstallDone((event) => {
+        doneVersion = event.version;
+      });
+
+      await api.installVersion("1.21.4");
+      // 第一帧立刻推出去，界面不用等定时器
+      expect(stages[0]).toBe("manifest");
+
+      // 同一时间只允许一个安装任务
+      await expect(api.installVersion("1.20.1")).rejects.toThrow();
+
+      await vi.advanceTimersByTimeAsync(5000);
+
+      expect(stages).toContain("client");
+      expect(stages).toContain("libraries");
+      expect(stages).toContain("assets");
+      expect(stages[stages.length - 1]).toBe("done");
+      // 有 total 为 0 的阶段（进度条走不确定态）
+      expect(totals.some((total) => total === 0)).toBe(true);
+      expect(totals.some((total) => total > 0)).toBe(true);
+      expect(doneVersion).toBe("1.21.4");
+
+      const instances = await api.listInstances();
+      expect(instances.some((item) => item.id === "vanilla-1.21.4")).toBe(true);
+
+      // 装完之后又能开下一个任务
+      await expect(api.installVersion("1.20.1")).resolves.toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("演示后端：下载任务", () => {
+  /** 取当前任务表里某个 id 的那一条。 */
+  async function taskOf(api: ReturnType<typeof createDemoApi>, id: string): Promise<DownloadTask> {
+    const list = await api.listDownloads();
+    const task = list.find((item) => item.id === id);
+    if (!task) throw new Error("任务不存在：" + id);
+    return task;
+  }
+
+  it("自定义链接：文件名从链接推，保存路径来自对话框", async () => {
+    const api = createDemoApi();
+    const dest = await api.pickDownloadFile("file.zip");
+    expect(dest).toContain("file.zip");
+
+    const task = await api.addCustomDownload("https://example.com/files/file.zip", dest);
+    expect(task.name).toBe("file.zip");
+    expect(task.destination).toBe(dest);
+    expect(task.status).toBe("running");
+    expect(task.total).toBeGreaterThan(0);
+    expect((await api.listDownloads()).map((item) => item.id)).toContain(task.id);
+  });
+
+  it("暂停 / 继续 / 重新下载 / 取消 / 移除的状态流转", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = createDemoApi();
+      const seen: string[] = [];
+      api.onDownloadUpdate((task) => seen.push(task.status));
+
+      const created = await api.addCustomDownload(
+        "https://example.com/files/pack.zip",
+        "C:\\Users\\demo\\Downloads\\pack.zip",
+      );
+      // pending → running 都会推一次
+      expect(seen.slice(0, 2)).toEqual(["pending", "running"]);
+
+      await vi.advanceTimersByTimeAsync(140 * 3);
+      const progressed = await taskOf(api, created.id);
+      expect(progressed.done).toBeGreaterThan(0);
+      expect(progressed.done).toBeLessThan(progressed.total);
+
+      // 暂停之后不再前进
+      await api.pauseDownload(created.id);
+      const paused = await taskOf(api, created.id);
+      expect(paused.status).toBe("paused");
+      await vi.advanceTimersByTimeAsync(140 * 5);
+      expect((await taskOf(api, created.id)).done).toBe(paused.done);
+
+      // 继续：接着走
+      await api.resumeDownload(created.id);
+      expect((await taskOf(api, created.id)).status).toBe("running");
+      await vi.advanceTimersByTimeAsync(140 * 3);
+      expect((await taskOf(api, created.id)).done).toBeGreaterThan(paused.done);
+
+      // 重新下载：归零重来
+      await api.redownloadDownload(created.id);
+      const restarted = await taskOf(api, created.id);
+      expect(restarted.done).toBe(0);
+      expect(restarted.status).toBe("running");
+
+      // 取消：停在原处
+      await api.cancelDownload(created.id);
+      const canceled = await taskOf(api, created.id);
+      expect(canceled.status).toBe("canceled");
+      await vi.advanceTimersByTimeAsync(140 * 5);
+      expect((await taskOf(api, created.id)).done).toBe(canceled.done);
+
+      // 取消之后还能重新下载跑到完成
+      await api.redownloadDownload(created.id);
+      await vi.advanceTimersByTimeAsync(140 * 40);
+      const completed = await taskOf(api, created.id);
+      expect(completed.status).toBe("completed");
+      expect(completed.done).toBe(completed.total);
+
+      // 移除
+      await api.removeDownload(created.id);
+      expect((await api.listDownloads()).some((item) => item.id === created.id)).toBe(false);
+
+      // 找不到的任务要报错
+      await expect(api.pauseDownload("nope")).rejects.toThrow();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

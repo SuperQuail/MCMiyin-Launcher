@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"mime"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,7 +16,9 @@ import (
 
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/auth"
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/config"
+	"github.com/SuperQuail/MCMiyin-Launcher/internal/download"
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/game"
+	"github.com/SuperQuail/MCMiyin-Launcher/internal/install"
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/update"
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/version"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -30,6 +34,12 @@ type App struct {
 	dataDir  string
 	settings config.Settings
 	staged   *update.Staged
+
+	downloader *download.Manager
+	installer  *install.Installer
+
+	installingMu sync.Mutex
+	installing   string
 }
 
 // NewApp 构造应用对象，供 main.go 在 wails.Run 前调用。
@@ -59,6 +69,77 @@ func (a *App) startup(ctx context.Context) {
 	a.mu.Lock()
 	a.settings = settings
 	a.mu.Unlock()
+
+	// 多线程下载器与安装流水线。
+	dl := download.NewManager(dataDir, downloadSettings(settings.Download))
+	dl.SetEvents(download.Events{OnUpdate: func(task download.Task) {
+		a.emit("download:update", task)
+	}})
+	dl.SetProxy(proxyFunc(settings.Network))
+
+	a.mu.Lock()
+	a.downloader = dl
+	a.installer = install.NewInstaller(settings.GameDir, dl, install.Options{UseMirrors: settings.Network.UseMirrors})
+	a.mu.Unlock()
+}
+
+// emit 向前端发送事件；窗口还没就绪时直接忽略。
+func (a *App) emit(name string, payload any) {
+	if a.ctx == nil {
+		return
+	}
+	runtime.EventsEmit(a.ctx, name, payload)
+}
+
+// baseCtx 返回后台任务使用的上下文（窗口就绪前退到 Background）。
+func (a *App) baseCtx() context.Context {
+	if a.ctx != nil {
+		return a.ctx
+	}
+	return context.Background()
+}
+
+// downloadSettings 把配置里的下载设置转成下载器使用的形式。
+func downloadSettings(d config.Download) download.Settings {
+	return download.Settings{
+		Enabled:   d.Enabled,
+		Threads:   d.Threads,
+		ChunkSize: d.ChunkSize,
+		Retries:   d.Retries,
+	}.Normalized()
+}
+
+// proxyFunc 把网络代理设置转成 net/http 使用的代理函数。
+func proxyFunc(n config.Network) func(*http.Request) (*url.URL, error) {
+	switch n.ProxyMode {
+	case config.ProxyOff:
+		return nil
+	case config.ProxyManual:
+		parsed, err := url.Parse(strings.TrimSpace(n.ProxyURL))
+		if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+			return http.ProxyFromEnvironment
+		}
+		return http.ProxyURL(parsed)
+	default:
+		return http.ProxyFromEnvironment
+	}
+}
+
+func (a *App) downloaderInstance() *download.Manager {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.downloader
+}
+
+func (a *App) installerInstance() *install.Installer {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.installer == nil {
+		return nil
+	}
+	// 拷贝一份使用，避免和设置更新竞态。
+	copied := *a.installer
+	return &copied
 }
 
 // ---------- 基础信息 ----------
@@ -87,6 +168,16 @@ func (a *App) SaveSettings(s config.Settings) error {
 		return err
 	}
 	a.settings = s
+	if a.downloader != nil {
+		a.downloader.SetSettings(downloadSettings(s.Download))
+		a.downloader.SetProxy(proxyFunc(s.Network))
+	}
+	if a.installer == nil {
+		a.installer = install.NewInstaller(s.GameDir, a.downloader, install.Options{UseMirrors: s.Network.UseMirrors})
+	} else {
+		a.installer.GameDir = s.GameDir
+		a.installer.Options = install.Options{UseMirrors: s.Network.UseMirrors}
+	}
 	return nil
 }
 
@@ -257,6 +348,157 @@ func (a *App) SelectAccount(id string) error {
 	}
 	a.syncSelectedAccount()
 	return nil
+}
+
+// ---------- 版本下载与安装 ----------
+
+// ListGameVersions 拉取 Minecraft 官方版本清单。
+func (a *App) ListGameVersions() (install.Manifest, error) {
+	ins := a.installerInstance()
+	if ins == nil {
+		return install.Manifest{}, errors.New("启动器尚未就绪")
+	}
+	return ins.ListVersions(a.baseCtx())
+}
+
+// InstallVersion 在后台安装指定原版版本，进度通过 install:progress / install:done / install:error 事件通知。
+func (a *App) InstallVersion(versionID string) error {
+	versionID = strings.TrimSpace(versionID)
+	if versionID == "" {
+		return errors.New("未指定要安装的版本")
+	}
+	ins := a.installerInstance()
+	if ins == nil {
+		return errors.New("启动器尚未就绪")
+	}
+
+	a.installingMu.Lock()
+	if a.installing != "" {
+		running := a.installing
+		a.installingMu.Unlock()
+		return fmt.Errorf("正在安装 %s，请等待完成", running)
+	}
+	a.installing = versionID
+	a.installingMu.Unlock()
+
+	ctx := a.baseCtx()
+	go func() {
+		defer func() {
+			a.installingMu.Lock()
+			a.installing = ""
+			a.installingMu.Unlock()
+		}()
+
+		err := ins.InstallVersion(ctx, versionID, func(progress install.StageProgress) {
+			a.emit("install:progress", progress)
+		})
+		if err != nil {
+			a.emit("install:error", map[string]string{
+				"version": versionID,
+				"error":   err.Error(),
+			})
+			return
+		}
+		a.emit("install:done", map[string]string{"version": versionID})
+	}()
+
+	return nil
+}
+
+// ---------- 多线程下载 ----------
+
+// ListDownloads 返回自定义链接下载任务列表。
+func (a *App) ListDownloads() []download.Task {
+	dl := a.downloaderInstance()
+	if dl == nil {
+		return []download.Task{}
+	}
+	return dl.List()
+}
+
+// PickDownloadFile 弹出保存对话框，返回用户选择的目标文件路径；取消时返回空字符串。
+func (a *App) PickDownloadFile(defaultName string) (string, error) {
+	if a.ctx == nil {
+		return "", errors.New("窗口尚未就绪")
+	}
+
+	name := sanitizeFileName(defaultName)
+	if name == "" {
+		name = "download.bin"
+	}
+	selected, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
+		Title:           "保存下载文件",
+		DefaultFilename: name,
+	})
+	if err != nil {
+		return "", err
+	}
+	return selected, nil
+}
+
+// AddCustomDownload 用内置多线程下载器下载自定义链接。
+func (a *App) AddCustomDownload(rawURL, dest string) (download.Task, error) {
+	dl := a.downloaderInstance()
+	if dl == nil {
+		return download.Task{}, errors.New("启动器尚未就绪")
+	}
+	return dl.AddCustom(strings.TrimSpace(rawURL), strings.TrimSpace(dest))
+}
+
+// PauseDownload 暂停下载任务（保留已下载分片，可恢复）。
+func (a *App) PauseDownload(id string) error {
+	dl := a.downloaderInstance()
+	if dl == nil {
+		return errors.New("启动器尚未就绪")
+	}
+	return dl.Pause(id)
+}
+
+// ResumeDownload 恢复已暂停的下载任务。
+func (a *App) ResumeDownload(id string) error {
+	dl := a.downloaderInstance()
+	if dl == nil {
+		return errors.New("启动器尚未就绪")
+	}
+	return dl.Resume(id)
+}
+
+// RedownloadDownload 清除已下载部分并重新下载。
+func (a *App) RedownloadDownload(id string) error {
+	dl := a.downloaderInstance()
+	if dl == nil {
+		return errors.New("启动器尚未就绪")
+	}
+	return dl.Redownload(id)
+}
+
+// CancelDownload 取消下载任务并清理未完成的临时文件。
+func (a *App) CancelDownload(id string) error {
+	dl := a.downloaderInstance()
+	if dl == nil {
+		return errors.New("启动器尚未就绪")
+	}
+	return dl.Cancel(id)
+}
+
+// RemoveDownload 从任务列表移除任务。
+func (a *App) RemoveDownload(id string) error {
+	dl := a.downloaderInstance()
+	if dl == nil {
+		return errors.New("启动器尚未就绪")
+	}
+	return dl.Remove(id)
+}
+
+// sanitizeFileName 把文件名里的非法字符替换掉。
+func sanitizeFileName(name string) string {
+	name = strings.TrimSpace(filepath.Base(strings.ReplaceAll(name, "\\", "/")))
+	if name == "." || name == ".." || name == "/" {
+		return ""
+	}
+	replacer := strings.NewReplacer("<", "_", ">", "_", ":", "_", "\"", "_", "|", "_", "?", "_", "*", "_")
+	name = replacer.Replace(name)
+	return strings.TrimSpace(name)
 }
 
 // ---------- 自定义背景 ----------

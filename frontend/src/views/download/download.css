@@ -135,3 +135,82 @@
   line-height: 1.7;
   color: var(--on-surface-variant);
 }
+
+/* ---------- 游戏 tab：筛选条 + 版本列表 ---------- */
+
+.dl-toolbar {
+  display: flex;
+  align-items: center;
+  align-self: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.dl-toolbar .sel {
+  width: 132px;
+}
+
+.dl-toolbar .btn {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  font-size: 12.5px;
+  letter-spacing: 0;
+}
+
+.dl-list__columns--game {
+  grid-template-columns: minmax(0, 1fr) 76px 112px 88px;
+}
+
+.dl-vers {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 4px 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.dl-ver {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 76px 112px 88px;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 18px;
+  font-size: 12.5px;
+  transition: background var(--duration) var(--ease);
+}
+
+.dl-ver + .dl-ver {
+  box-shadow: inset 0 1px 0 0 var(--glass-line);
+}
+
+.dl-ver:hover {
+  background: var(--glass-hover);
+}
+
+.dl-ver__id {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.dl-ver__type,
+.dl-ver__date {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--on-surface-variant);
+  font-variant-numeric: tabular-nums;
+}
+
+.dl-ver .btn {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  font-size: 12.5px;
+  letter-spacing: 0;
+}

@@ -19,6 +19,7 @@ import {
   FIXED_THEME,
   defaultSettings,
   type Account,
+  type DownloadTask,
   type Instance,
   type Settings,
   type Staged,
@@ -38,6 +39,20 @@ export interface UpdateState {
   logs: string[];
   checking: boolean;
   downloading: boolean;
+}
+
+/** 一次原版安装任务的状态（同一时间只允许一个在跑）。 */
+export interface InstallTask {
+  version: string;
+  /** manifest / version / client / libraries / assets / natives / done。 */
+  stage: string;
+  message: string;
+  done: number;
+  /** `<= 0` 表示总量未知（进度条走不确定态）。 */
+  total: number;
+  status: "running" | "completed" | "failed";
+  /** 失败原因（`status === "failed"` 时才有）。 */
+  error?: string;
 }
 
 /** 当前要画的背景（由设置 + 随机结果 + 自定义图片一起决定）。 */
@@ -81,6 +96,24 @@ export interface AppStateValue {
   addOfflineAccount: (name: string) => Promise<void>;
   removeAccount: (id: string) => Promise<void>;
   refresh: () => Promise<void>;
+
+  /** 下载任务（多线程下载器），后端推 `download:update` 时逐条更新。 */
+  downloads: DownloadTask[];
+  /** 打开保存对话框挑一个保存路径；取消返回空串。 */
+  pickDownloadFile: (defaultName: string) => Promise<string>;
+  addCustomDownload: (url: string, dest: string) => Promise<void>;
+  pauseDownload: (id: string) => Promise<void>;
+  resumeDownload: (id: string) => Promise<void>;
+  redownloadDownload: (id: string) => Promise<void>;
+  cancelDownload: (id: string) => Promise<void>;
+  removeDownload: (id: string) => Promise<void>;
+
+  /** 原版安装任务；没有装过时是 `null`。 */
+  install: InstallTask | null;
+  /** 开始安装某个版本（已有任务在跑时什么都不做）。 */
+  startInstall: (versionId: string) => Promise<void>;
+  /** 关掉已经结束（完成 / 失败）的安装记录。 */
+  acknowledgeInstall: () => void;
 
   update: UpdateState;
   checkUpdate: (silent?: boolean) => Promise<void>;
@@ -147,6 +180,16 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   /** 本次运行是否已经自动弹过更新提示：弹过就不再自动弹第二次。 */
   const promptedRef = useRef(false);
 
+  /** 多线程下载器的任务表（`download:update` 推过来时替换同 id / 追加新 id）。 */
+  const [downloads, setDownloads] = useState<DownloadTask[]>([]);
+  /** 原版安装任务；同一时间只允许一个在跑。 */
+  const [install, setInstall] = useState<InstallTask | null>(null);
+  const installRef = useRef<InstallTask | null>(null);
+  const applyInstall = useCallback((next: InstallTask | null) => {
+    installRef.current = next;
+    setInstall(next);
+  }, []);
+
   /** 设置的最新值：连续两次 patch 之间不能靠旧的闭包值。 */
   const settingsRef = useRef(settings);
   const applySettings = useCallback((next: Settings) => {
@@ -176,6 +219,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         // 界面固定夜间：不管谁改设置，写回去的永远是 dark
         theme: FIXED_THEME,
         network: { ...current.network, ...(patch.network ?? {}) },
+        download: { ...current.download, ...(patch.download ?? {}) },
       };
       await saveSettings(next);
     },
@@ -220,6 +264,170 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       notify("error", "读取实例 / 账号失败：" + errorText(error));
     }
   }, [notify]);
+
+  /** 下载任务的写入：同 id 替换，新 id 追加（后端推 `download:update` 与本地新建共用）。 */
+  const upsertDownload = useCallback((task: DownloadTask) => {
+    setDownloads((current) => {
+      const index = current.findIndex((item) => item.id === task.id);
+      if (index < 0) return [...current, task];
+      const next = [...current];
+      next[index] = task;
+      return next;
+    });
+  }, []);
+
+  // 下载任务：挂载时拉一次全量，之后只听 `download:update`
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      try {
+        const list = await api.listDownloads();
+        if (alive) setDownloads(list ?? []);
+      } catch (error) {
+        if (alive) notify("warning", "读取下载任务失败：" + errorText(error));
+      }
+    })();
+    const off = api.onDownloadUpdate((task) => upsertDownload(task));
+    return () => {
+      alive = false;
+      off();
+    };
+  }, [notify, upsertDownload]);
+
+  /** 下载任务操作的统一兜底：失败弹一句「XX失败：原因」。 */
+  const taskAction = useCallback(
+    async (label: string, run: () => Promise<void>) => {
+      try {
+        await run();
+      } catch (error) {
+        notify("error", label + "：" + errorText(error));
+      }
+    },
+    [notify],
+  );
+
+  const pickDownloadFile = useCallback((defaultName: string) => api.pickDownloadFile(defaultName), []);
+
+  const addCustomDownload = useCallback(
+    async (url: string, dest: string) => {
+      try {
+        upsertDownload(await api.addCustomDownload(url, dest));
+      } catch (error) {
+        notify("error", "添加下载失败：" + errorText(error));
+      }
+    },
+    [notify, upsertDownload],
+  );
+
+  const pauseDownload = useCallback(
+    (id: string) => taskAction("暂停下载失败", () => api.pauseDownload(id)),
+    [taskAction],
+  );
+
+  const resumeDownload = useCallback(
+    (id: string) => taskAction("继续下载失败", () => api.resumeDownload(id)),
+    [taskAction],
+  );
+
+  const redownloadDownload = useCallback(
+    (id: string) => taskAction("重新下载失败", () => api.redownloadDownload(id)),
+    [taskAction],
+  );
+
+  const cancelDownload = useCallback(
+    (id: string) => taskAction("取消下载失败", () => api.cancelDownload(id)),
+    [taskAction],
+  );
+
+  const removeDownload = useCallback(
+    async (id: string) => {
+      try {
+        await api.removeDownload(id);
+        // 后端没有「已移除」事件，本地直接从列表里去掉
+        setDownloads((current) => current.filter((item) => item.id !== id));
+      } catch (error) {
+        notify("error", "移除下载任务失败：" + errorText(error));
+      }
+    },
+    [notify],
+  );
+
+  // 安装事件：进度 / 完成 / 失败都由后端推过来（哪怕弹窗被关掉也在听）
+  useEffect(() => {
+    const offProgress = api.onInstallProgress((progress) => {
+      applyInstall({
+        version: progress.version,
+        stage: progress.stage,
+        message: progress.message,
+        done: progress.done,
+        total: progress.total,
+        status: "running",
+      });
+    });
+    const offDone = api.onInstallDone((event) => {
+      applyInstall({
+        version: event.version,
+        stage: "done",
+        message: "安装完成",
+        done: 0,
+        total: 0,
+        status: "completed",
+      });
+      notify("success", "安装完成");
+      // 装完就能在实例页看到：刷一遍实例与账号
+      void refresh();
+    });
+    const offError = api.onInstallError((event) => {
+      applyInstall({
+        version: event.version,
+        stage: "",
+        message: "",
+        done: 0,
+        total: 0,
+        status: "failed",
+        error: event.error,
+      });
+      notify("error", "安装失败：" + event.error);
+    });
+    return () => {
+      offProgress();
+      offDone();
+      offError();
+    };
+  }, [applyInstall, notify, refresh]);
+
+  const startInstall = useCallback(
+    async (versionId: string) => {
+      // 同一时间只允许一个安装任务在跑
+      if (installRef.current?.status === "running") return;
+      applyInstall({
+        version: versionId,
+        stage: "",
+        message: "",
+        done: 0,
+        total: 0,
+        status: "running",
+      });
+      try {
+        await api.installVersion(versionId);
+      } catch (error) {
+        const message = errorText(error);
+        applyInstall({
+          version: versionId,
+          stage: "",
+          message: "",
+          done: 0,
+          total: 0,
+          status: "failed",
+          error: message,
+        });
+        notify("error", "安装失败：" + message);
+      }
+    },
+    [applyInstall, notify],
+  );
+
+  const acknowledgeInstall = useCallback(() => applyInstall(null), [applyInstall]);
 
   // 首屏：版本、设置、实例、账号一起拉；设置决定指针，所以最后贴。
   useEffect(() => {
@@ -470,6 +678,17 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       addOfflineAccount,
       removeAccount,
       refresh,
+      downloads,
+      pickDownloadFile,
+      addCustomDownload,
+      pauseDownload,
+      resumeDownload,
+      redownloadDownload,
+      cancelDownload,
+      removeDownload,
+      install,
+      startInstall,
+      acknowledgeInstall,
       update: { check, staged, progress, logs, checking, downloading },
       checkUpdate,
       downloadUpdate,
@@ -501,6 +720,17 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       addOfflineAccount,
       removeAccount,
       refresh,
+      downloads,
+      pickDownloadFile,
+      addCustomDownload,
+      pauseDownload,
+      resumeDownload,
+      redownloadDownload,
+      cancelDownload,
+      removeDownload,
+      install,
+      startInstall,
+      acknowledgeInstall,
       check,
       staged,
       progress,

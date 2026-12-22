@@ -50,13 +50,21 @@ const (
 
 // 默认值集中在这里，Default 与 Normalize 共用，保证两处口径一致。
 const (
-	defaultTheme       = ThemeDark
-	defaultBackground  = BackgroundRandom
-	defaultProxyMode   = ProxyAuto
-	defaultMaxMemoryMB = 2048
-	dataDirName        = ".miyin"
-	settingsFileName   = "settings.json"
-	gameDirName        = ".minecraft"
+	defaultTheme           = ThemeDark
+	defaultBackground      = BackgroundRandom
+	defaultProxyMode       = ProxyAuto
+	defaultMaxMemoryMB     = 2048
+	dataDirName            = ".miyin"
+	settingsFileName       = "settings.json"
+	gameDirName            = ".minecraft"
+	defaultDownloadEnabled = true
+	defaultThreads         = 8
+	maxThreads             = 32
+	defaultChunkSize       = 2 << 20
+	minChunkSize           = 256 << 10
+	maxChunkSize           = 32 << 20
+	defaultRetries         = 3
+	maxRetries             = 10
 )
 
 // Network 是网络相关设置。
@@ -70,6 +78,18 @@ type Network struct {
 	// ReceivePrereleaseUpdates 是否接收预发行（alpha/beta）启动器更新，缺省 false ——
 	// 默认只接收正式版。
 	ReceivePrereleaseUpdates bool `json:"receive_prerelease_updates"`
+}
+
+// Download 是多线程下载器配置。
+type Download struct {
+	// Enabled 是否启用多线程下载器（默认 true）。
+	Enabled bool `json:"enabled"`
+	// Threads 并发线程数，缺省 8，范围 1..32。
+	Threads int `json:"threads"`
+	// ChunkSize 单个分片大小（字节），缺省 2 MiB，范围 256 KiB..32 MiB。
+	ChunkSize int64 `json:"chunk_size"`
+	// Retries 每个分片的重试次数，缺省 3，范围 0..10。
+	Retries int `json:"retries"`
 }
 
 // Settings 是启动器全局配置，对应 <dataDir>/settings.json。
@@ -98,6 +118,8 @@ type Settings struct {
 	SelectedAccount string `json:"selected_account"`
 	// Network 网络相关设置。
 	Network Network `json:"network"`
+	// Download 多线程下载器设置。
+	Download Download `json:"download"`
 }
 
 // DataDir 返回启动器设置目录：可执行文件同目录下的隐藏文件夹 .miyin/，
@@ -149,6 +171,12 @@ func Default(dataDir string) Settings {
 			UseMirrors:               true,
 			ReceivePrereleaseUpdates: false,
 		},
+		Download: Download{
+			Enabled:   defaultDownloadEnabled,
+			Threads:   defaultThreads,
+			ChunkSize: defaultChunkSize,
+			Retries:   defaultRetries,
+		},
 	}
 }
 
@@ -192,6 +220,28 @@ func (s *Settings) Normalize(dataDir string) {
 
 	s.Network.ProxyMode = normalizeEnum(s.Network.ProxyMode, defaultProxyMode, ProxyAuto, ProxyOff, ProxyManual)
 	s.Network.ProxyURL = strings.TrimSpace(s.Network.ProxyURL)
+
+	if s.Download.Threads <= 0 {
+		s.Download.Threads = defaultThreads
+	}
+	if s.Download.Threads > maxThreads {
+		s.Download.Threads = maxThreads
+	}
+	if s.Download.ChunkSize <= 0 {
+		s.Download.ChunkSize = defaultChunkSize
+	}
+	if s.Download.ChunkSize < minChunkSize {
+		s.Download.ChunkSize = minChunkSize
+	}
+	if s.Download.ChunkSize > maxChunkSize {
+		s.Download.ChunkSize = maxChunkSize
+	}
+	if s.Download.Retries < 0 {
+		s.Download.Retries = defaultRetries
+	}
+	if s.Download.Retries > maxRetries {
+		s.Download.Retries = maxRetries
+	}
 }
 
 // normalizeBackground 校验背景标识：内置固定值、带前缀的壁纸 / 旋律背景、

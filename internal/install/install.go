@@ -1,0 +1,358 @@
+// Package install 实现「原版 Minecraft 安装流水线」：拉取版本清单、下载并解析
+// 版本描述文件（version JSON）、下载客户端 jar 与依赖库、下载资源索引与资源对象、
+// 下载并解压 natives，最终在游戏目录里拼出与官方启动器 / HMCL 一致的
+// .minecraft 目录布局。
+//
+// 本包不含任何网络实现：所有下载都委托给 Fetcher 接口（由 internal/download 的
+// 多线程下载器实现），因此本包只依赖标准库，也便于用假 Fetcher 做单元测试。
+// 开启 Options.UseMirrors 时优先走 BMCLAPI 镜像，镜像失败自动回退官方 URL。
+//
+// 目录布局（GameDir 即 .minecraft）：
+//
+//	versions/<id>/<id>.json      版本描述文件
+//	versions/<id>/<id>.jar       客户端 jar
+//	versions/<id>/natives/       natives 解压目录
+//	versions/.manifest.json      版本清单缓存
+//	libraries/<maven path>       依赖库（含 natives 分类器包）
+//	assets/indexes/<id>.json     资源索引
+//	assets/objects/<xx>/<hash>   资源对象
+package install
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+// 阶段名常量，取值即 StageProgress.Stage。
+//
+// 一次成功的安装会依次经过：manifest → version → client → libraries →
+// natives → assets → done。
+const (
+	StageManifest  = "manifest"  // 拉取版本清单并定位目标版本
+	StageVersion   = "version"   // 下载并解析版本描述文件
+	StageClient    = "client"    // 下载客户端 jar
+	StageLibraries = "libraries" // 下载依赖库
+	StageNatives   = "natives"   // 下载并解压 natives
+	StageAssets    = "assets"    // 下载资源索引与资源对象
+	StageDone      = "done"      // 安装完成
+)
+
+// Fetcher 是下载器接口，由 internal/download 的下载管理器实现。
+//
+// Fetch 把 url 下载到本地文件 dest，sha1Hex 非空时校验文件 sha1（不匹配应返回
+// 错误），onProgress 会收到字节级进度（done/total）。本包不关心下载器内部是
+// 单线程还是多线程、是否断点续传，只依赖这三个契约：写进 dest、校验 sha1、
+// 响应 ctx 取消。
+type Fetcher interface {
+	Fetch(ctx context.Context, url, dest, sha1Hex string, onProgress func(done, total int64)) error
+}
+
+// Options 控制安装行为。
+type Options struct {
+	// UseMirrors 为 true 时优先使用 BMCLAPI 镜像下载，失败回退官方 URL。
+	UseMirrors bool
+}
+
+// StageProgress 是一次安装进度事件。
+//
+// Done / Total 表示「当前阶段已完成 / 计划完成的单位数」，单位随阶段而定：
+//   - manifest、version：单文件阶段，0/1 → 1/1；
+//   - client：单位是字节（Total 为 0 表示文件长度未知）；
+//   - libraries、natives、assets：单位是文件个数（库、natives 包、资源对象）。
+//
+// Message 会带上序号（如「下载依赖库 3/12」）表示正在处理第几个，
+// 而 Done 表示已经完成了几个。
+type StageProgress struct {
+	Version string `json:"version"`
+	Stage   string `json:"stage"`
+	Message string `json:"message"`
+	Done    int64  `json:"done"`
+	Total   int64  `json:"total"`
+}
+
+// Installer 是原版安装器：把 GameDir 指向 .minecraft，用 Fetcher 完成全部下载。
+type Installer struct {
+	// GameDir 游戏根目录（.minecraft）。
+	GameDir string
+	// Fetcher 下载器，不能为空。
+	Fetcher Fetcher
+	// Options 安装选项（目前只有镜像开关）。
+	Options Options
+}
+
+// NewInstaller 创建安装器。fetcher 由调用方注入（生产环境是 internal/download
+// 的下载管理器，测试里是假 Fetcher）。
+func NewInstaller(gameDir string, fetcher Fetcher, opts Options) *Installer {
+	return &Installer{GameDir: gameDir, Fetcher: fetcher, Options: opts}
+}
+
+// InstallVersion 安装指定版本的原版 Minecraft。
+//
+// 每一步都会调用 onProgress（onProgress 可以为 nil）。任意阶段 ctx 被取消
+// 都会立刻返回 ctx.Err()；其它错误带中文上下文，且已经下载完的文件会保留，
+// 再次调用即可续装。
+func (i *Installer) InstallVersion(ctx context.Context, versionID string, onProgress func(StageProgress)) error {
+	if err := i.check(); err != nil {
+		return err
+	}
+	id := strings.TrimSpace(versionID)
+	if id == "" {
+		return errors.New("install: 版本 id 不能为空")
+	}
+	if !validVersionID(id) {
+		return fmt.Errorf("install: 版本 id %q 含非法字符", versionID)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	p := &progressEmitter{version: id, fn: onProgress}
+
+	// 阶段 1：版本清单 —— 定位目标版本，顺便拿到版本 JSON 的 sha1。
+	p.emit(StageManifest, "拉取版本清单", 0, 1)
+	manifest, err := i.fetchManifest(ctx)
+	if err != nil {
+		return err
+	}
+	entry, ok := manifest.find(id)
+	if !ok {
+		return fmt.Errorf("install: 版本清单里找不到版本 %q，请检查版本号是否正确", id)
+	}
+	if entry.URL == "" {
+		return fmt.Errorf("install: 版本清单里 %q 缺少描述文件下载地址", id)
+	}
+	p.emit(StageManifest, "版本清单已就绪", 1, 1)
+
+	// 阶段 2：版本描述文件 —— 下载到 versions/<id>/<id>.json 再解析。
+	versionDir := filepath.Join(i.GameDir, "versions", entry.ID)
+	versionPath := filepath.Join(versionDir, entry.ID+".json")
+	p.emit(StageVersion, "下载版本描述文件", 0, 1)
+	if err := i.fetchWithFallback(ctx, entry.URL, versionPath, entry.SHA1, nil); err != nil {
+		return fmt.Errorf("install: 下载版本 %q 的描述文件失败: %w", entry.ID, err)
+	}
+	version, err := readVersionJSON(versionPath)
+	if err != nil {
+		return err
+	}
+	p.emit(StageVersion, "版本描述文件已就绪", 1, 1)
+
+	// 阶段 3：客户端 jar。
+	if err := i.downloadClient(ctx, p, entry.ID, version); err != nil {
+		return err
+	}
+	// 阶段 4：依赖库（按 rules 过滤）。
+	if err := i.downloadLibraries(ctx, p, version); err != nil {
+		return err
+	}
+	// 阶段 5：natives（下载分类器包并解压）。
+	if err := i.installNatives(ctx, p, entry.ID, version); err != nil {
+		return err
+	}
+	// 阶段 6：资源索引与资源对象。
+	if err := i.downloadAssets(ctx, p, version); err != nil {
+		return err
+	}
+	// 阶段 7：完成。
+	p.emit(StageDone, "安装完成", 1, 1)
+	return nil
+}
+
+// check 校验安装器的基本前提。
+func (i *Installer) check() error {
+	if i == nil {
+		return errors.New("install: 安装器为空")
+	}
+	if strings.TrimSpace(i.GameDir) == "" {
+		return errors.New("install: 未设置游戏目录")
+	}
+	if i.Fetcher == nil {
+		return errors.New("install: 未设置下载器（Fetcher 为空）")
+	}
+	return nil
+}
+
+// downloadClient 下载 <GameDir>/versions/<id>/<id>.jar。
+//
+// 客户端 jar 是单个大文件，因此这一阶段的 Done/Total 用字节数，
+// Fetcher 的字节进度会直接透传给调用方。
+func (i *Installer) downloadClient(ctx context.Context, p *progressEmitter, id string, v versionJSON) error {
+	dl := v.Downloads.Client
+	if dl.URL == "" {
+		return fmt.Errorf("install: 版本 %q 的描述文件里没有客户端下载地址", id)
+	}
+	dest := filepath.Join(i.GameDir, "versions", id, id+".jar")
+	p.emit(StageClient, "下载客户端 jar", 0, dl.Size)
+	var lastTotal int64
+	err := i.fetchWithFallback(ctx, dl.URL, dest, dl.SHA1, func(done, total int64) {
+		if total <= 0 {
+			total = dl.Size
+		}
+		lastTotal = total
+		p.emit(StageClient, "下载客户端 jar", done, total)
+	})
+	if err != nil {
+		return fmt.Errorf("install: 下载客户端 jar 失败: %w", err)
+	}
+	// 收尾用已知的文件大小：优先版本 JSON 里的 size，其次下载器报出来的大小，
+	// 都拿不到时才退回 1/1，免得进度条停在 0/0。
+	done, total := dl.Size, dl.Size
+	if total <= 0 && lastTotal > 0 {
+		done, total = lastTotal, lastTotal
+	}
+	if total <= 0 {
+		done, total = 1, 1
+	}
+	p.emit(StageClient, "客户端 jar 已就绪", done, total)
+	return nil
+}
+
+// downloadLibraries 按 rules 过滤后下载每个 downloads.artifact。
+func (i *Installer) downloadLibraries(ctx context.Context, p *progressEmitter, v versionJSON) error {
+	plan, err := i.libraryPlan(v)
+	if err != nil {
+		return err
+	}
+	total := int64(len(plan))
+	if total == 0 {
+		p.emit(StageLibraries, "无需下载依赖库", 0, 0)
+		return nil
+	}
+	for idx, item := range plan {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		p.emit(StageLibraries, fmt.Sprintf("下载依赖库 %d/%d", idx+1, total), int64(idx), total)
+		if err := i.fetchWithFallback(ctx, item.url, item.dest, item.sha1, nil); err != nil {
+			return fmt.Errorf("install: 下载依赖库 %s 失败: %w", item.lib.Name, err)
+		}
+	}
+	p.emit(StageLibraries, fmt.Sprintf("下载依赖库 %d/%d", total, total), total, total)
+	return nil
+}
+
+// libraryDownload 是一个待下载的依赖库。
+type libraryDownload struct {
+	lib  library
+	url  string
+	sha1 string
+	dest string
+}
+
+// libraryPlan 计算要下载的依赖库清单：
+// 先按 rules 过滤，再解析下载地址与本地路径。
+//
+// artifact.url 为空时用 name 生成 Maven 路径，走 libraries.minecraft.net；
+// downloads 里完全没有 artifact 的老版本库同样按 name 推导（官方启动器也是这样做的）。
+func (i *Installer) libraryPlan(v versionJSON) ([]libraryDownload, error) {
+	root := filepath.Join(i.GameDir, "libraries")
+	plan := make([]libraryDownload, 0, len(v.Libraries))
+	for _, lib := range v.Libraries {
+		if !rulesAllow(lib.Rules) {
+			continue
+		}
+		var rel, url, sha1 string
+		if art := lib.Downloads.Artifact; art != nil {
+			rel, url, sha1 = art.Path, art.URL, art.SHA1
+		}
+		if rel == "" {
+			rel = mavenPath(lib.Name)
+		}
+		if rel == "" {
+			// 既没有 artifact.path 也没有可用的 Maven 坐标：没什么可下载的。
+			continue
+		}
+		if url == "" {
+			url = DefaultLibraryBase + rel
+		}
+		dest, err := resolveUnder(root, rel)
+		if err != nil {
+			return nil, fmt.Errorf("install: 依赖库 %q 的路径 %q 非法: %w", lib.Name, rel, err)
+		}
+		plan = append(plan, libraryDownload{lib: lib, url: url, sha1: sha1, dest: dest})
+	}
+	return plan, nil
+}
+
+// downloadAssets 下载资源索引并逐个下载资源对象。
+func (i *Installer) downloadAssets(ctx context.Context, p *progressEmitter, v versionJSON) error {
+	idx := v.AssetIndex
+	if idx.ID == "" || idx.URL == "" {
+		// 极老的版本或快照可能没有资源索引，跳过而不是失败。
+		p.emit(StageAssets, "该版本没有资源索引，跳过", 0, 0)
+		return nil
+	}
+	indexPath, err := resolveUnder(filepath.Join(i.GameDir, "assets", "indexes"), idx.ID+".json")
+	if err != nil {
+		return fmt.Errorf("install: 资源索引 %q 的路径非法: %w", idx.ID, err)
+	}
+	p.emit(StageAssets, "下载资源索引", 0, 1)
+	if err := i.fetchWithFallback(ctx, idx.URL, indexPath, idx.SHA1, nil); err != nil {
+		return fmt.Errorf("install: 下载资源索引 %q 失败: %w", idx.ID, err)
+	}
+	index, err := readAssetIndex(indexPath)
+	if err != nil {
+		return err
+	}
+
+	// 同一个 hash 可能被多个资源名共用，去重后按 hash 排序，保证进度与顺序稳定。
+	hashes := make([]string, 0, len(index.Objects))
+	seen := make(map[string]struct{}, len(index.Objects))
+	for _, obj := range index.Objects {
+		if _, ok := seen[obj.Hash]; ok {
+			continue
+		}
+		seen[obj.Hash] = struct{}{}
+		hashes = append(hashes, obj.Hash)
+	}
+	sort.Strings(hashes)
+
+	total := int64(len(hashes))
+	if total == 0 {
+		p.emit(StageAssets, "资源索引里没有资源对象", 1, 1)
+		return nil
+	}
+	objectsRoot := filepath.Join(i.GameDir, "assets", "objects")
+	for n, hash := range hashes {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		p.emit(StageAssets, fmt.Sprintf("下载资源文件 %d/%d", n+1, total), int64(n), total)
+		if !validAssetHash(hash) {
+			return fmt.Errorf("install: 资源对象的 hash %q 非法", hash)
+		}
+		rel := hash[:2] + "/" + hash
+		dest, err := resolveUnder(objectsRoot, rel)
+		if err != nil {
+			return fmt.Errorf("install: 资源对象 %s 的路径非法: %w", hash, err)
+		}
+		url := DefaultAssetBase + rel
+		if err := i.fetchWithFallback(ctx, url, dest, hash, nil); err != nil {
+			return fmt.Errorf("install: 下载资源文件 %s 失败: %w", hash, err)
+		}
+	}
+	p.emit(StageAssets, fmt.Sprintf("下载资源文件 %d/%d", total, total), total, total)
+	return nil
+}
+
+// progressEmitter 把阶段进度转发给调用方；onProgress 为 nil 时全部丢弃。
+type progressEmitter struct {
+	version string
+	fn      func(StageProgress)
+}
+
+// emit 上报一次进度。
+func (e *progressEmitter) emit(stage, message string, done, total int64) {
+	if e == nil || e.fn == nil {
+		return
+	}
+	e.fn(StageProgress{
+		Version: e.version,
+		Stage:   stage,
+		Message: message,
+		Done:    done,
+		Total:   total,
+	})
+}

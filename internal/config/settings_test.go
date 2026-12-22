@@ -232,6 +232,12 @@ func TestSaveRoundTrip(t *testing.T) {
 			UseMirrors:               false,
 			ReceivePrereleaseUpdates: true,
 		},
+		Download: Download{
+			Enabled:   false,
+			Threads:   8,
+			ChunkSize: 2 << 20,
+			Retries:   0,
+		},
 	}
 
 	if err := Save(dir, want); err != nil {

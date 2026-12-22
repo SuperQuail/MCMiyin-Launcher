@@ -1,0 +1,108 @@
+package install
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+)
+
+// downloadInfo 是版本 JSON 里的一处下载描述（客户端、依赖库、分类器）。
+type downloadInfo struct {
+	Path string `json:"path"`
+	URL  string `json:"url"`
+	SHA1 string `json:"sha1"`
+	Size int64  `json:"size"`
+}
+
+// assetIndexInfo 是版本 JSON 里的 assetIndex 段。
+type assetIndexInfo struct {
+	ID        string `json:"id"`
+	URL       string `json:"url"`
+	SHA1      string `json:"sha1"`
+	Size      int64  `json:"size"`
+	TotalSize int64  `json:"totalSize"`
+}
+
+// library 是版本 JSON 里 libraries 数组的一项。
+type library struct {
+	Name      string            `json:"name"`
+	Downloads libraryDownloads  `json:"downloads"`
+	Natives   map[string]string `json:"natives"`
+	Rules     []rule            `json:"rules"`
+	Extract   *extractRules     `json:"extract"`
+}
+
+// libraryDownloads 是依赖库的下载信息。
+type libraryDownloads struct {
+	Artifact    *downloadInfo           `json:"artifact"`
+	Classifiers map[string]downloadInfo `json:"classifiers"`
+}
+
+// rule 是一条兼容性规则。
+type rule struct {
+	Action string  `json:"action"`
+	OS     *ruleOS `json:"os"`
+}
+
+// ruleOS 是规则里的操作系统条件。
+type ruleOS struct {
+	Name    string `json:"name"`    // windows / osx / linux
+	Arch    string `json:"arch"`    // x86 / x86_64
+	Version string `json:"version"` // 正则，当前未实现判定（忽略）
+}
+
+// extractRules 是 natives 包的解压排除规则。
+type extractRules struct {
+	Exclude []string `json:"exclude"`
+}
+
+// versionJSON 是版本描述文件里本包关心的字段子集。
+type versionJSON struct {
+	ID         string         `json:"id"`
+	Type       string         `json:"type"`
+	MainClass  string         `json:"mainClass"`
+	Assets     string         `json:"assets"`
+	AssetIndex assetIndexInfo `json:"assetIndex"`
+	Downloads  struct {
+		Client downloadInfo `json:"client"`
+	} `json:"downloads"`
+	Libraries []library `json:"libraries"`
+}
+
+// readVersionJSON 读取并解析版本描述文件。
+func readVersionJSON(path string) (versionJSON, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return versionJSON{}, fmt.Errorf("install: 读取版本描述文件 %q 失败: %w", path, err)
+	}
+	var v versionJSON
+	if err := json.Unmarshal(data, &v); err != nil {
+		return versionJSON{}, fmt.Errorf("install: 解析版本描述文件 %q 失败: %w", filepath.Base(path), err)
+	}
+	return v, nil
+}
+
+// assetIndexFile 是资源索引（assets/indexes/<id>.json）的结构。
+type assetIndexFile struct {
+	Objects map[string]assetObject `json:"objects"`
+}
+
+// assetObject 是资源索引里的一个资源对象。
+type assetObject struct {
+	Hash string `json:"hash"`
+	Size int64  `json:"size"`
+}
+
+// readAssetIndex 读取并解析资源索引。
+func readAssetIndex(path string) (assetIndexFile, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return assetIndexFile{}, fmt.Errorf("install: 读取资源索引 %q 失败: %w", path, err)
+	}
+	var idx assetIndexFile
+	if err := json.Unmarshal(data, &idx); err != nil {
+		return assetIndexFile{}, fmt.Errorf("install: 解析资源索引 %q 失败: %w", filepath.Base(path), err)
+	}
+	return idx, nil
+}

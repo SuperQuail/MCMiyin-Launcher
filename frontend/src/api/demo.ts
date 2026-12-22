@@ -6,10 +6,17 @@
  * 所以这里不碰网络、不写磁盘。
  */
 
+import { fileNameFromPath, fileNameFromUrl } from "./download";
 import {
   BACKGROUND_CUSTOM,
   defaultSettings,
   type Account,
+  type DownloadTask,
+  type GameManifest,
+  type GameVersion,
+  type InstallDone,
+  type InstallErrorEvent,
+  type InstallProgress,
   type Instance,
   type LauncherApi,
   type ReleaseInfo,
@@ -100,6 +107,68 @@ const DEMO_INSTANCES: Instance[] = [
     last_played: "2026-09-02T18:05:00Z",
   },
 ];
+
+/** 演示用的版本清单：正式版 / 快照 / 旧版（beta、alpha）都有。 */
+export const DEMO_GAME_VERSIONS: GameVersion[] = [
+  {
+    id: "1.21.4",
+    type: "release",
+    release_time: "2024-12-03T10:00:00Z",
+    url: "https://example.invalid/versions/1.21.4.json",
+  },
+  {
+    id: "1.21.3",
+    type: "release",
+    release_time: "2024-10-23T10:00:00Z",
+    url: "https://example.invalid/versions/1.21.3.json",
+  },
+  {
+    id: "24w46a",
+    type: "snapshot",
+    release_time: "2024-11-13T10:00:00Z",
+    url: "https://example.invalid/versions/24w46a.json",
+  },
+  {
+    id: "1.20.1",
+    type: "release",
+    release_time: "2023-06-12T10:00:00Z",
+    url: "https://example.invalid/versions/1.20.1.json",
+  },
+  {
+    id: "b1.7.3",
+    type: "old_beta",
+    release_time: "2011-07-08T10:00:00Z",
+    url: "https://example.invalid/versions/b1.7.3.json",
+  },
+  {
+    id: "a1.2.6",
+    type: "old_alpha",
+    release_time: "2010-12-02T10:00:00Z",
+    url: "https://example.invalid/versions/a1.2.6.json",
+  },
+];
+
+/** 演示里的版本清单头：最新正式版与最新快照。 */
+export const DEMO_GAME_MANIFEST: GameManifest = {
+  latest: { release: "1.21.4", snapshot: "24w46a" },
+  versions: DEMO_GAME_VERSIONS,
+};
+
+/** 演示安装走过的阶段；`total` 为 0 表示该阶段没有确定的量。 */
+export const DEMO_INSTALL_STAGES: { stage: string; message: string; total: number }[] = [
+  { stage: "manifest", message: "获取版本清单", total: 0 },
+  { stage: "version", message: "解析版本信息", total: 0 },
+  { stage: "client", message: "下载客户端", total: 12 * 1024 * 1024 },
+  { stage: "libraries", message: "下载依赖库", total: 36 * 1024 * 1024 },
+  { stage: "assets", message: "下载资源文件", total: 96 * 1024 * 1024 },
+  { stage: "natives", message: "解压本地库", total: 0 },
+];
+
+/** 每个阶段切成几帧推给前端。 */
+const INSTALL_STEPS_PER_STAGE = 4;
+/** 安装 / 下载的模拟速度（毫秒 / 帧）。 */
+const DEMO_INSTALL_TICK_MS = 90;
+const DEMO_DOWNLOAD_TICK_MS = 140;
 
 /** 把版本号切成 `核心号 + 预发行标识`；认不出来的一律当 0。 */
 function parseVersion(version: string): { core: [number, number, number]; pre: string[] } {
@@ -213,6 +282,10 @@ export function createDemoApi(): LauncherApi {
 
   const logHandlers = new Set<(message: string) => void>();
   const progressHandlers = new Set<(progress: UpdateProgress) => void>();
+  const installProgressHandlers = new Set<(progress: InstallProgress) => void>();
+  const installDoneHandlers = new Set<(event: InstallDone) => void>();
+  const installErrorHandlers = new Set<(event: InstallErrorEvent) => void>();
+  const downloadHandlers = new Set<(task: DownloadTask) => void>();
 
   function emitLog(message: string): void {
     for (const handler of logHandlers) handler(message);
@@ -222,8 +295,129 @@ export function createDemoApi(): LauncherApi {
     for (const handler of progressHandlers) handler(progress);
   }
 
+  function emitInstallProgress(progress: InstallProgress): void {
+    for (const handler of installProgressHandlers) handler(progress);
+  }
+
   function isSelected(account: Account): boolean {
     return account.id === settings.selected_account;
+  }
+
+  // ---------- 原版安装：定时器分阶段推进 ----------
+
+  /** 当前安装任务的定时器；为 `null` 表示没有任务在跑（同一时间只允许一个）。 */
+  let installTimer: ReturnType<typeof setInterval> | null = null;
+
+  function buildInstallTicks(): { stage: string; message: string; done: number; total: number }[] {
+    const ticks: { stage: string; message: string; done: number; total: number }[] = [];
+    for (const stage of DEMO_INSTALL_STAGES) {
+      for (let step = 1; step <= INSTALL_STEPS_PER_STAGE; step += 1) {
+        ticks.push({
+          stage: stage.stage,
+          message: stage.message,
+          done: stage.total > 0 ? Math.round((stage.total * step) / INSTALL_STEPS_PER_STAGE) : 0,
+          total: stage.total,
+        });
+      }
+    }
+    return ticks;
+  }
+
+  /** 安装收尾：把版本记进实例列表，再推 `install:done`（真实后端也是装完就能在实例页看到）。 */
+  function finishInstall(versionId: string): void {
+    const id = "vanilla-" + versionId;
+    if (!instances.some((item) => item.id === id)) {
+      instances = [
+        ...instances,
+        {
+          id,
+          name: versionId,
+          version: versionId,
+          loader: "vanilla",
+          path: "C:\\Users\\demo\\AppData\\Roaming\\.minecraft\\versions\\" + versionId,
+        },
+      ];
+    }
+    emitInstallProgress({ version: versionId, stage: "done", message: "安装完成", done: 0, total: 0 });
+    emitLog("（演示模式）安装完成 " + versionId);
+    const event: InstallDone = { version: versionId };
+    for (const handler of installDoneHandlers) handler(event);
+  }
+
+  function startInstall(versionId: string): void {
+    const ticks = buildInstallTicks();
+    let index = 0;
+    const emit = () => {
+      const tick = ticks[index];
+      emitInstallProgress({ version: versionId, ...tick });
+    };
+    // 先推第一帧：界面立刻有反馈，不用等第一个定时器周期
+    emit();
+    installTimer = setInterval(() => {
+      index += 1;
+      if (index >= ticks.length) {
+        if (installTimer !== null) clearInterval(installTimer);
+        installTimer = null;
+        finishInstall(versionId);
+        return;
+      }
+      emit();
+    }, DEMO_INSTALL_TICK_MS);
+  }
+
+  // ---------- 多线程下载器：内存里的任务表 + 定时器推进 ----------
+
+  interface DemoDownload {
+    task: DownloadTask;
+    timer: ReturnType<typeof setInterval> | null;
+  }
+
+  let downloads: DemoDownload[] = [];
+  let downloadSeq = 0;
+
+  function emitDownload(task: DownloadTask): void {
+    const payload: DownloadTask = { ...task };
+    for (const handler of downloadHandlers) handler(payload);
+  }
+
+  /** 按链接算一个稳定的总大小（4–12 MB），好让进度条有东西走。 */
+  function demoDownloadTotal(url: string): number {
+    let hash = 0;
+    for (let index = 0; index < url.length; index += 1) {
+      hash = (Math.imul(hash, 31) + url.charCodeAt(index)) >>> 0;
+    }
+    return 4 * 1024 * 1024 + (hash % 9) * 1024 * 1024;
+  }
+
+  function stopDownloadTimer(entry: DemoDownload): void {
+    if (entry.timer !== null) {
+      clearInterval(entry.timer);
+      entry.timer = null;
+    }
+  }
+
+  function stepDownload(entry: DemoDownload): void {
+    const task = entry.task;
+    const total = task.total > 0 ? task.total : 1;
+    const step = Math.max(1, Math.round(total / 16));
+    task.done = Math.min(total, task.done + step);
+    if (task.done >= total) {
+      task.status = "completed";
+      stopDownloadTimer(entry);
+      emitLog("（演示模式）下载完成 " + task.name);
+    }
+    emitDownload(task);
+  }
+
+  function startDownloadTimer(entry: DemoDownload): void {
+    stopDownloadTimer(entry);
+    entry.timer = setInterval(() => stepDownload(entry), DEMO_DOWNLOAD_TICK_MS);
+  }
+
+  function findDownload(id: string): DemoDownload {
+    const entry = downloads.find((item) => item.task.id === id);
+    if (!entry) throw new Error("下载任务不存在");
+    return entry;
   }
 
   return {
@@ -280,11 +474,11 @@ export function createDemoApi(): LauncherApi {
     },
 
     async getSettings() {
-      return { ...settings, network: { ...settings.network } };
+      return { ...settings, network: { ...settings.network }, download: { ...settings.download } };
     },
 
     async saveSettings(next: Settings) {
-      settings = { ...next, network: { ...next.network } };
+      settings = { ...next, network: { ...next.network }, download: { ...next.download } };
       accounts = accounts.map((account) => ({ ...account, selected: isSelected(account) }));
     },
 
@@ -342,6 +536,93 @@ export function createDemoApi(): LauncherApi {
       accounts = accounts.map((account) => ({ ...account, selected: isSelected(account) }));
     },
 
+    async listGameVersions(): Promise<GameManifest> {
+      emitLog("（演示模式）读取版本清单");
+      return {
+        latest: { ...DEMO_GAME_MANIFEST.latest },
+        versions: DEMO_GAME_MANIFEST.versions.map((item) => ({ ...item })),
+      };
+    },
+
+    async installVersion(versionId: string) {
+      if (installTimer !== null) throw new Error("已有安装任务进行中");
+      emitLog("（演示模式）开始安装 " + versionId);
+      startInstall(versionId);
+    },
+
+    async listDownloads() {
+      return downloads.map((entry) => ({ ...entry.task }));
+    },
+
+    async pickDownloadFile(defaultName: string) {
+      const name = defaultName.trim() || "download.bin";
+      emitLog("（演示模式）已选择保存位置");
+      return "C:\\Users\\demo\\Downloads\\" + name;
+    },
+
+    async addCustomDownload(url: string, dest: string) {
+      downloadSeq += 1;
+      const task: DownloadTask = {
+        id: "download-" + downloadSeq,
+        url,
+        destination: dest,
+        name: fileNameFromUrl(url, fileNameFromPath(dest) || "download.bin"),
+        kind: "custom",
+        status: "pending",
+        done: 0,
+        total: demoDownloadTotal(url),
+        created_at: Math.floor(Date.now() / 1000),
+      };
+      const entry: DemoDownload = { task, timer: null };
+      downloads = [...downloads, entry];
+      emitDownload(task);
+      task.status = "running";
+      emitDownload(task);
+      startDownloadTimer(entry);
+      emitLog("（演示模式）已添加下载任务 " + task.name);
+      return { ...task };
+    },
+
+    async pauseDownload(id: string) {
+      const entry = findDownload(id);
+      if (entry.task.status !== "running") return;
+      stopDownloadTimer(entry);
+      entry.task.status = "paused";
+      emitDownload(entry.task);
+    },
+
+    async resumeDownload(id: string) {
+      const entry = findDownload(id);
+      if (entry.task.status !== "paused") return;
+      entry.task.status = "running";
+      emitDownload(entry.task);
+      startDownloadTimer(entry);
+    },
+
+    async redownloadDownload(id: string) {
+      const entry = findDownload(id);
+      stopDownloadTimer(entry);
+      entry.task.done = 0;
+      entry.task.error = undefined;
+      entry.task.status = "running";
+      emitDownload(entry.task);
+      startDownloadTimer(entry);
+    },
+
+    async cancelDownload(id: string) {
+      const entry = findDownload(id);
+      if (entry.task.status === "completed") return;
+      stopDownloadTimer(entry);
+      entry.task.status = "canceled";
+      emitDownload(entry.task);
+    },
+
+    async removeDownload(id: string) {
+      const entry = findDownload(id);
+      stopDownloadTimer(entry);
+      downloads = downloads.filter((item) => item.task.id !== id);
+    },
+
     onUpdateLog(handler) {
       logHandlers.add(handler);
       return () => logHandlers.delete(handler);
@@ -350,6 +631,26 @@ export function createDemoApi(): LauncherApi {
     onUpdateProgress(handler) {
       progressHandlers.add(handler);
       return () => progressHandlers.delete(handler);
+    },
+
+    onInstallProgress(handler) {
+      installProgressHandlers.add(handler);
+      return () => installProgressHandlers.delete(handler);
+    },
+
+    onInstallDone(handler) {
+      installDoneHandlers.add(handler);
+      return () => installDoneHandlers.delete(handler);
+    },
+
+    onInstallError(handler) {
+      installErrorHandlers.add(handler);
+      return () => installErrorHandlers.delete(handler);
+    },
+
+    onDownloadUpdate(handler) {
+      downloadHandlers.add(handler);
+      return () => downloadHandlers.delete(handler);
     },
 
     // 演示模式没有窗口可管：这几个都是空操作，界面照常显示按钮。

@@ -111,6 +111,104 @@ export interface UpdateProgress {
   total: number;
 }
 
+/** 多线程下载器设置。 */
+export interface DownloadSettings {
+  /** 是否启用多线程下载。**默认开启**。 */
+  enabled: boolean;
+  /** 并发线程数，1–32。 */
+  threads: number;
+  /** 单个分片大小（字节），256 KiB–32 MiB。 */
+  chunk_size: number;
+  /** 每个分片的重试次数，0–10。 */
+  retries: number;
+}
+
+/** 下载设置的默认值（与 Go 侧 `internal/config/settings.go` 一致）。 */
+export const DEFAULT_DOWNLOAD_SETTINGS: DownloadSettings = {
+  enabled: true,
+  threads: 8,
+  chunk_size: 2 * 1024 * 1024,
+  retries: 3,
+};
+
+/** 线程数允许范围（与 Go 侧一致）。 */
+export const DOWNLOAD_THREADS_RANGE = { min: 1, max: 32 } as const;
+/** 分片大小允许范围，字节（与 Go 侧一致）。 */
+export const DOWNLOAD_CHUNK_RANGE = { min: 256 * 1024, max: 32 * 1024 * 1024 } as const;
+/** 重试次数允许范围（与 Go 侧一致）。 */
+export const DOWNLOAD_RETRIES_RANGE = { min: 0, max: 10 } as const;
+
+/** 「分片大小」的档位（字节）：256 KB … 16 MB。 */
+export const DOWNLOAD_CHUNK_SIZES: number[] = [
+  256 * 1024,
+  512 * 1024,
+  1024 * 1024,
+  2 * 1024 * 1024,
+  4 * 1024 * 1024,
+  8 * 1024 * 1024,
+  16 * 1024 * 1024,
+];
+
+/** 一个可安装的游戏版本（`ListGameVersions` 的条目）。 */
+export interface GameVersion {
+  id: string;
+  /** `release` / `snapshot` / `old_beta` / `old_alpha`。 */
+  type: string;
+  /** 发布时间，ISO 8601。 */
+  release_time: string;
+  url: string;
+}
+
+/** `ListGameVersions` 的结果。 */
+export interface GameManifest {
+  latest: { release: string; snapshot: string };
+  versions: GameVersion[];
+}
+
+/** `install:progress` 的载荷。 */
+export interface InstallProgress {
+  version: string;
+  /** manifest / version / client / libraries / assets / natives / done。 */
+  stage: string;
+  message: string;
+  /** 当前阶段的已完成量；`total <= 0` 表示不确定。 */
+  done: number;
+  total: number;
+}
+
+/** `install:done` 的载荷。 */
+export interface InstallDone {
+  version: string;
+}
+
+/** `install:error` 的载荷。 */
+export interface InstallErrorEvent {
+  version: string;
+  error: string;
+}
+
+/** 一个下载任务的状态。 */
+export type DownloadStatus = "pending" | "running" | "paused" | "completed" | "failed" | "canceled";
+
+/** 多线程下载器里的一个任务（`download:update` 的载荷）。 */
+export interface DownloadTask {
+  id: string;
+  url: string;
+  /** 保存到本地的完整路径。 */
+  destination: string;
+  /** 文件名（界面上显示的那一行）。 */
+  name: string;
+  /** 任务类别，如 `custom`。 */
+  kind: string;
+  status: DownloadStatus;
+  done: number;
+  /** 总字节数；`<= 0` 表示总大小未知。 */
+  total: number;
+  error?: string;
+  /** 创建时间（Unix 秒）。 */
+  created_at: number;
+}
+
 /** 网络与更新通道设置。 */
 export interface NetworkSettings {
   proxy_mode: ProxyMode;
@@ -137,12 +235,15 @@ export interface Settings {
   game_dir: string;
   java_path: string;
   max_memory_mb: number;
-  jvm_args: string;
+  /** 全局附加 JVM 参数（Go 侧是 `[]string`）。 */
+  jvm_args: string[];
   /** 选中实例的 id；没选时为空串。 */
   selected_instance: string;
   /** 选中账号的 id；没选时为空串。 */
   selected_account: string;
   network: NetworkSettings;
+  /** 多线程下载器设置。 */
+  download: DownloadSettings;
 }
 
 /** 一个游戏实例。 */
@@ -203,10 +304,35 @@ export interface LauncherApi {
   removeAccount(id: string): Promise<void>;
   selectAccount(id: string): Promise<void>;
 
+  /** 可安装的原版游戏版本清单。 */
+  listGameVersions(): Promise<GameManifest>;
+  /** 开始安装某个版本：立即返回，后台跑，进度走 `onInstallProgress`。 */
+  installVersion(versionId: string): Promise<void>;
+
+  /** 当前全部下载任务（多线程下载器）。 */
+  listDownloads(): Promise<DownloadTask[]>;
+  /** 打开保存对话框挑一个保存路径；用户取消返回空串。 */
+  pickDownloadFile(defaultName: string): Promise<string>;
+  /** 新建一个自定义链接下载任务。 */
+  addCustomDownload(url: string, dest: string): Promise<DownloadTask>;
+  pauseDownload(id: string): Promise<void>;
+  resumeDownload(id: string): Promise<void>;
+  redownloadDownload(id: string): Promise<void>;
+  cancelDownload(id: string): Promise<void>;
+  removeDownload(id: string): Promise<void>;
+
   /** 订阅更新日志；返回退订函数。 */
   onUpdateLog(handler: (message: string) => void): () => void;
   /** 订阅下载进度；返回退订函数。 */
   onUpdateProgress(handler: (progress: UpdateProgress) => void): () => void;
+  /** 订阅游戏安装进度；返回退订函数。 */
+  onInstallProgress(handler: (progress: InstallProgress) => void): () => void;
+  /** 订阅游戏安装完成；返回退订函数。 */
+  onInstallDone(handler: (event: InstallDone) => void): () => void;
+  /** 订阅游戏安装失败；返回退订函数。 */
+  onInstallError(handler: (event: InstallErrorEvent) => void): () => void;
+  /** 订阅下载任务变化；返回退订函数。 */
+  onDownloadUpdate(handler: (task: DownloadTask) => void): () => void;
 
   /** 窗口按钮（无边框窗口自己画标题栏）。演示模式下是空操作。 */
   windowMinimise(): void;
@@ -225,7 +351,7 @@ export function defaultSettings(): Settings {
     game_dir: "",
     java_path: "",
     max_memory_mb: 2048,
-    jvm_args: "",
+    jvm_args: [],
     selected_instance: "",
     selected_account: "",
     network: {
@@ -234,6 +360,7 @@ export function defaultSettings(): Settings {
       use_mirrors: true,
       receive_prerelease_updates: false,
     },
+    download: { ...DEFAULT_DOWNLOAD_SETTINGS },
   };
 }
 
@@ -241,7 +368,10 @@ export function defaultSettings(): Settings {
 export function normalizeSettings(raw: unknown): Settings {
   const base = defaultSettings();
   if (!raw || typeof raw !== "object") return base;
-  const value = raw as Partial<Settings> & { network?: Partial<NetworkSettings> };
+  const value = raw as Partial<Settings> & {
+    network?: Partial<NetworkSettings>;
+    download?: Partial<DownloadSettings>;
+  };
   return {
     // 界面固定夜间：后端哪怕存了 light 也拉回 dark
     theme: FIXED_THEME,
@@ -251,7 +381,9 @@ export function normalizeSettings(raw: unknown): Settings {
     game_dir: value.game_dir ?? base.game_dir,
     java_path: value.java_path ?? base.java_path,
     max_memory_mb: value.max_memory_mb ?? base.max_memory_mb,
-    jvm_args: value.jvm_args ?? base.jvm_args,
+    jvm_args: Array.isArray(value.jvm_args)
+      ? value.jvm_args.filter((item): item is string => typeof item === "string")
+      : base.jvm_args,
     selected_instance: value.selected_instance ?? base.selected_instance,
     selected_account: value.selected_account ?? base.selected_account,
     network: {
@@ -261,11 +393,45 @@ export function normalizeSettings(raw: unknown): Settings {
       receive_prerelease_updates:
         value.network?.receive_prerelease_updates ?? base.network.receive_prerelease_updates,
     },
+    download: normalizeDownload(value.download),
   };
 }
 
 function normalizeProxyMode(mode: unknown): ProxyMode {
   return mode === "off" || mode === "manual" || mode === "auto" ? mode : "auto";
+}
+
+/** 把一个可能缺失 / 非法的整数值收进 `[min, max]`；认不出来就用缺省值。 */
+function clampInt(value: unknown, fallback: number, min: number, max: number): number {
+  const parsed = typeof value === "number" ? value : Number.parseInt(String(value ?? ""), 10);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(parsed)));
+}
+
+/** 多线程下载器设置归一化：缺失走缺省值，越界钳制（与 Go 侧 `Normalize` 口径一致）。 */
+export function normalizeDownload(raw: unknown): DownloadSettings {
+  const value = (raw ?? {}) as Partial<DownloadSettings>;
+  return {
+    enabled: typeof value.enabled === "boolean" ? value.enabled : DEFAULT_DOWNLOAD_SETTINGS.enabled,
+    threads: clampInt(
+      value.threads,
+      DEFAULT_DOWNLOAD_SETTINGS.threads,
+      DOWNLOAD_THREADS_RANGE.min,
+      DOWNLOAD_THREADS_RANGE.max,
+    ),
+    chunk_size: clampInt(
+      value.chunk_size,
+      DEFAULT_DOWNLOAD_SETTINGS.chunk_size,
+      DOWNLOAD_CHUNK_RANGE.min,
+      DOWNLOAD_CHUNK_RANGE.max,
+    ),
+    retries: clampInt(
+      value.retries,
+      DEFAULT_DOWNLOAD_SETTINGS.retries,
+      DOWNLOAD_RETRIES_RANGE.min,
+      DOWNLOAD_RETRIES_RANGE.max,
+    ),
+  };
 }
 
 /** `melody-<数字>`：Go 侧按前缀 + 纯数字放行，这里同样宽松。 */
