@@ -1,0 +1,146 @@
+/* 实例设置页：实例头 + 顶部横向页签 + 内容面板 */
+
+.inst-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 18px;
+}
+
+.inst-head__icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: var(--radius-md);
+  background: var(--glass-input);
+  box-shadow: var(--glass-highlight-soft);
+}
+
+.inst-head__icon img {
+  width: 30px;
+  height: 30px;
+  object-fit: contain;
+}
+
+.inst-head__text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.inst-head__name {
+  font-size: 16px;
+  font-weight: 600;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.inst-head__meta {
+  font-size: 12px;
+  color: var(--on-surface-variant);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* ---------- 顶部横向页签（控件层的 Choice 横过来放） ---------- */
+
+.tabs .choice {
+  gap: 0;
+}
+
+.tabs .choice__options {
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px;
+  border: none;
+  border-radius: var(--radius-glass);
+  background: var(--glass-bg);
+  box-shadow: var(--glass-highlight-soft);
+  backdrop-filter: var(--glass-blur-soft);
+  -webkit-backdrop-filter: var(--glass-blur-soft);
+}
+
+.tabs .choice__option {
+  min-width: 0;
+  flex-direction: row;
+  align-items: center;
+  padding: 6px 14px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--on-surface-variant);
+  font-size: 12.5px;
+  transition:
+    background var(--duration) var(--ease),
+    color var(--duration) var(--ease),
+    border-color var(--duration) var(--ease);
+}
+
+.tabs .choice__option:hover {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--surface-3) 70%, transparent);
+  color: var(--on-surface);
+}
+
+.tabs .choice__option--on,
+.tabs .choice__option--on:hover {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--accent-soft) 82%, transparent);
+  color: var(--accent);
+}
+
+.tabs .choice__text {
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.tabs .choice__option--on .choice__text {
+  font-weight: 600;
+}
+
+/* ---------- 游戏设置：左右两列的属性表 ---------- */
+
+.inst-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.kv {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr);
+  gap: 8px 16px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.kv dt {
+  color: var(--on-surface-variant);
+  font-size: 12.5px;
+}
+
+.kv dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.kv__path {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+  color: var(--on-surface-variant);
+}
+
+/* 装饰类空状态图：HMCL 的图标是方图，压小一点更像图标而不是插画 */
+.empty__art--sm {
+  width: 88px;
+  height: 88px;
+  border-radius: 0;
+  background: none;
+}

@@ -30,12 +30,9 @@ func main() {
 		OnStartup: app.startup,
 		Bind:      []interface{}{app},
 		Windows: &windows.Options{
-			WebviewIsTransparent: false,
-			WindowIsTranslucent:  false,
+			WebviewIsTransparent:              false,
+			WindowIsTranslucent:               false,
 			DisableFramelessWindowDecorations: true,
-			SingleInstanceLock: &windows.SingleInstanceLock{
-				UniqueId: "6a1f0e0c-6f56-4f5e-9a2a-6d0d7f1a3c11",
-			},
 		},
 	})
 	if err != nil {

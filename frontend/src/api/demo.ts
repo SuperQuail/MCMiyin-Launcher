@@ -7,6 +7,7 @@
  */
 
 import {
+  BACKGROUND_CUSTOM,
   defaultSettings,
   type Account,
   type Instance,
@@ -20,6 +21,16 @@ import {
 
 /** 演示用的当前版本号 —— 故意低于演示里的发行版本，好让更新气泡有东西可看。 */
 export const DEMO_VERSION = "0.1.0";
+
+/**
+ * 演示模式没有系统文件选择框，也就没有 data URL 可给：
+ * 挑自定义背景时直接回一张**内置图片的地址**，前端拿到的形态与真实后端一致
+ * （一个能塞进 `background-image` 的字符串）。
+ */
+export const DEMO_CUSTOM_BACKGROUND = "/backgrounds/miyin-smile.jpg";
+
+/** 演示里「已经把图片复制到这里」的那条假路径（真实后端存的是数据目录下的真实文件）。 */
+const DEMO_CUSTOM_BACKGROUND_PATH = "C:\\Users\\demo\\AppData\\Roaming\\miyin\\data\\backgrounds\\custom.jpg";
 
 /** 演示用的发行列表：一个正式版 + 一个预发行版，用来验证「默认只收正式版」。 */
 export const DEMO_RELEASES: ReleaseInfo[] = [
@@ -197,6 +208,9 @@ export function createDemoApi(): LauncherApi {
     },
   ];
 
+  /** 演示里的自定义背景（图片地址）；没挑过就是空串。 */
+  let customBackground = "";
+
   const logHandlers = new Set<(message: string) => void>();
   const progressHandlers = new Set<(progress: UpdateProgress) => void>();
 
@@ -246,7 +260,7 @@ export function createDemoApi(): LauncherApi {
           emitProgress({ done, total });
           if (step >= steps) {
             clearInterval(timer);
-            emitLog("（演示模式）下载完成，已解压到暂存目录");
+            emitLog("（演示模式）下载完成");
             resolve({
               version: release.version,
               archive: "C:\\Users\\demo\\AppData\\Local\\Temp\\Miyin\\update.zip",
@@ -262,7 +276,7 @@ export function createDemoApi(): LauncherApi {
     },
 
     async applyUpdate() {
-      emitLog("（演示模式）重启并安装更新 —— 这里会退出并替换可执行文件");
+      emitLog("（演示模式）重启并安装更新");
     },
 
     async getSettings() {
@@ -272,6 +286,22 @@ export function createDemoApi(): LauncherApi {
     async saveSettings(next: Settings) {
       settings = { ...next, network: { ...next.network } };
       accounts = accounts.map((account) => ({ ...account, selected: isSelected(account) }));
+    },
+
+    async pickCustomBackground() {
+      emitLog("（演示模式）已选择自定义背景");
+      customBackground = DEMO_CUSTOM_BACKGROUND;
+      // 真实后端在这一步会把 background 设成 custom 并把复制后的路径写进配置
+      settings = {
+        ...settings,
+        background: BACKGROUND_CUSTOM,
+        custom_background: DEMO_CUSTOM_BACKGROUND_PATH,
+      };
+      return customBackground;
+    },
+
+    async loadCustomBackground() {
+      return customBackground;
     },
 
     async listInstances() {
@@ -286,7 +316,7 @@ export function createDemoApi(): LauncherApi {
       const trimmed = name.trim();
       if (!trimmed) throw new Error("账号名不能为空");
       if (accounts.some((account) => account.type === "offline" && account.name === trimmed)) {
-        throw new Error("已经有同名账号了");
+        throw new Error("账号名已存在");
       }
       const account: Account = {
         id: "offline:" + trimmed.toLowerCase(),
@@ -307,7 +337,7 @@ export function createDemoApi(): LauncherApi {
     },
 
     async selectAccount(id) {
-      if (!accounts.some((account) => account.id === id)) throw new Error("找不到这个账号");
+      if (!accounts.some((account) => account.id === id)) throw new Error("账号不存在");
       settings = { ...settings, selected_account: id };
       accounts = accounts.map((account) => ({ ...account, selected: isSelected(account) }));
     },

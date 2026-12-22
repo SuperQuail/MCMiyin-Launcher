@@ -1,137 +1,114 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
-import { BACKGROUNDS, formatBytes, formatDate, MIYIN } from "../../api/art";
+import { formatBytes, formatDate, MIYIN, plainNotes } from "../../api/art";
 import { openExternal } from "../../api/bridge";
-import type { NetworkSettings, ProxyMode } from "../../api/types";
+import type { ProxyMode } from "../../api/types";
 import { useAppState } from "../../state/AppState";
-import { Button, Checkbox, Choice, Disclosure, Field, Progress } from "../../ui";
+import { Button, Checkbox, Disclosure, Field, Progress, Select } from "../../ui";
+import { BackgroundPicker } from "./BackgroundPicker";
 import "./settings.css";
 
 /** 仓库地址（关于分区里的链接）。 */
 const REPO_URL = "https://github.com/SuperQuail/MCMiyin-Launcher";
 
-/** 代理模式的三档（顺序就是界面上从左到右）。 */
+/** 代理模式的三档。 */
 const PROXY_OPTIONS: { value: ProxyMode; label: string; hint: string }[] = [
-  { value: "auto", label: "自动", hint: "环境变量 → 系统代理 → 直连" },
-  { value: "off", label: "不使用", hint: "一律直连" },
-  { value: "manual", label: "手动指定", hint: "填一个代理地址" },
+  { value: "auto", label: "自动", hint: "系统代理优先" },
+  { value: "off", label: "不使用", hint: "直接连接" },
+  { value: "manual", label: "手动指定", hint: "手动填写地址" },
 ];
 
-/** 一个分区卡片。 */
-function Panel({
-  title,
-  extra,
-  children,
-}: {
-  title: string;
-  extra?: ReactNode;
-  children: ReactNode;
-}) {
+/** 一行设置项：左边标题 + 副标题，右边控件（对齐 HMCL `SettingItem`）。 */
+function SettingRow({ title, sub, children }: { title: string; sub?: ReactNode; children: ReactNode }) {
   return (
-    <section className="panel card set-panel">
-      <header className="panel__head">
-        <h4 className="panel__title">{title}</h4>
-        {extra}
-      </header>
+    <div className="set-item">
+      <div className="set-item__text">
+        <span className="set-item__title">{title}</span>
+        {sub && <span className="set-item__sub">{sub}</span>}
+      </div>
+      <div className="set-item__ctl">{children}</div>
+    </div>
+  );
+}
+
+/** 一组设置的容器：小标题 + 玻璃列表框。 */
+function SettingGroup({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="set-group">
+      <h3 className="set-group__title">{title}</h3>
       {children}
     </section>
   );
 }
 
 /**
- * 启动器设置页。
+ * 启动器设置页（对齐 HMCL `SettingsPage`）：**纵向分组列表** ——
+ * 分组小标题 + 每行左侧标题/副标题、右侧控件或开关。
  *
- * 四个分区：**更新**（检查 / 下载 / 安装 + 预发行开关 + 代理与镜像）、
- * **外观**（主题 / 自定义指针 / 背景）、**游戏**（目录 / Java / 内存）、**关于**。
- * 所有写入都走 `SaveSettings`；指针开关与主题是点了立刻生效，不等落盘。
+ * 四个分组：更新（检查 / 下载 / 安装 + 预发行开关 + 代理与镜像）、
+ * 外观（自定义指针 + 背景缩略图网格）、游戏（目录 / Java / 内存）、关于。
+ * 界面**固定夜间调色**，所以这里没有主题选项。所有改动都直接落 `SaveSettings`；
+ * 文本输入在失焦或回车时提交。
  */
 export function SettingsView() {
   const app = useAppState();
   const { check, staged, progress, logs, checking, downloading } = app.update;
   const latest = check?.latest ?? null;
-  const notes = (latest?.notes ?? "").trim();
+  const notes = plainNotes(latest?.notes);
+  const percent = progress && progress.total > 0 ? Math.min(100, (progress.done / progress.total) * 100) : null;
 
-  // ---------- 网络与更新通道（草稿 + 显式保存） ----------
-  const savedNetwork = app.settings.network;
-  const [network, setNetwork] = useState<NetworkSettings>(savedNetwork);
-  useEffect(() => {
-    setNetwork(savedNetwork);
-  }, [savedNetwork]);
-  const networkDirty = useMemo(
-    () => JSON.stringify(network) !== JSON.stringify(savedNetwork),
-    [network, savedNetwork],
-  );
-
-  async function saveNetwork(): Promise<void> {
-    await app.patchSettings({ network });
-    app.notify("success", "更新与网络设置已保存");
-  }
-
-  async function checkNow(): Promise<void> {
-    // 有未保存的改动先落盘：否则「接收预发行版本」刚勾上，检查用的还是旧值
-    if (networkDirty) await saveNetwork();
-    await app.checkUpdate();
-  }
-
-  // ---------- 游戏设置（草稿 + 显式保存） ----------
+  // ---------- 文本输入：本地草稿，失焦 / 回车时提交 ----------
+  const [proxyUrl, setProxyUrl] = useState(app.settings.network.proxy_url ?? "");
   const [gameDir, setGameDir] = useState(app.settings.game_dir);
   const [javaPath, setJavaPath] = useState(app.settings.java_path);
   const [memory, setMemory] = useState(String(app.settings.max_memory_mb));
+
   useEffect(() => {
+    setProxyUrl(app.settings.network.proxy_url ?? "");
     setGameDir(app.settings.game_dir);
     setJavaPath(app.settings.java_path);
     setMemory(String(app.settings.max_memory_mb));
-  }, [app.settings.game_dir, app.settings.java_path, app.settings.max_memory_mb]);
+  }, [
+    app.settings.network.proxy_url,
+    app.settings.game_dir,
+    app.settings.java_path,
+    app.settings.max_memory_mb,
+  ]);
 
   const memoryNumber = Number.parseInt(memory, 10);
   const memoryValid = Number.isFinite(memoryNumber) && memoryNumber >= 256 && memoryNumber <= 65536;
-  const gameDirty =
-    gameDir !== app.settings.game_dir ||
-    javaPath !== app.settings.java_path ||
-    memoryNumber !== app.settings.max_memory_mb;
 
-  async function saveGame(): Promise<void> {
-    if (!memoryValid) return;
-    await app.patchSettings({
-      game_dir: gameDir.trim(),
-      java_path: javaPath.trim(),
-      max_memory_mb: memoryNumber,
-    });
-    app.notify("success", "游戏设置已保存");
+  function commitProxyUrl(): void {
+    if (proxyUrl === (app.settings.network.proxy_url ?? "")) return;
+    void app.patchSettings({ network: { ...app.settings.network, proxy_url: proxyUrl.trim() } });
   }
 
-  const percent = progress && progress.total > 0 ? Math.min(100, (progress.done / progress.total) * 100) : null;
+  function commitGameDir(): void {
+    if (gameDir.trim() === app.settings.game_dir) return;
+    void app.patchSettings({ game_dir: gameDir.trim() });
+  }
+
+  function commitJavaPath(): void {
+    if (javaPath.trim() === app.settings.java_path) return;
+    void app.patchSettings({ java_path: javaPath.trim() });
+  }
+
+  function commitMemory(): void {
+    if (!memoryValid || memoryNumber === app.settings.max_memory_mb) return;
+    void app.patchSettings({ max_memory_mb: memoryNumber });
+  }
 
   return (
     <div className="page settings">
       {/* ================= 更新 ================= */}
-      <Panel title="更新" extra={<span className="set-version">当前版本 {app.version || "…"}</span>}>
-        <p className="set-note">
-          启动时会<strong>自动检查</strong>一次更新；发现新版本后首页会弹更新气泡。
-          默认只接收正式版，预发行版本需要在下面手动打开。
-        </p>
-
-        <div className="set-row">
-          <Button variant="tonal" loading={checking} onClick={() => void checkNow()}>
-            {checking ? "检查中…" : "检查更新"}
-          </Button>
-          <Button onClick={() => openExternal(latest?.html_url || REPO_URL + "/releases")}>打开发行页面</Button>
-          <span className="set-hint">
-            {check?.via ? "通道：" + check.via : "还没检查过"}
-          </span>
-        </div>
-
-        {check?.error && <p className="set-warn">检查失败：{check.error}</p>}
-        {check && !check.error && !check.available && <p className="set-ok">已经是最新版本。</p>}
-
+      <SettingGroup title="更新">
         {latest && check?.available && (
-          <div className="release">
-            <div className="release__head">
+          <section className="release card">
+            <header className="release__head">
               <span className="release__version">{latest.version}</span>
               {latest.prerelease && <span className="tag tag--warn">预发行</span>}
               <span className="release__date">{formatDate(latest.published_at)}</span>
-            </div>
-
+            </header>
             {notes && <p className="release__notes">{notes}</p>}
 
             {(downloading || progress) && (
@@ -140,13 +117,13 @@ export function SettingsView() {
                 detail={
                   progress && progress.total > 0
                     ? formatBytes(progress.done) + " / " + formatBytes(progress.total)
-                    : "已连接"
+                    : "下载中"
                 }
                 value={percent}
               />
             )}
 
-            <div className="set-row">
+            <div className="row-actions">
               <Button
                 variant="primary"
                 disabled={downloading}
@@ -155,173 +132,196 @@ export function SettingsView() {
                 {downloading ? "下载中…" : staged ? "重新下载" : "下载更新"}
               </Button>
               <Button variant="primary" disabled={!staged} onClick={() => void app.applyUpdate()}>
-                安装并重启
+                重启安装
               </Button>
               {staged && <span className="set-hint">已就绪：{staged.version}</span>}
             </div>
-          </div>
+          </section>
         )}
 
-        {logs.length > 0 && (
-          <Disclosure title={"更新日志（" + logs.length + " 行）"}>
-            <div className="set-log">
-              {logs.map((line, index) => (
-                <p key={index} className="set-log__line">
-                  {line}
-                </p>
-              ))}
-            </div>
-          </Disclosure>
-        )}
+        <div className="set-list card">
+          <SettingRow
+            title="当前版本"
+            sub={
+              check?.error
+                ? "检查失败：" + check.error
+                : check && !check.available
+                  ? "已是最新版本"
+                  : undefined
+            }
+          >
+            <span className="set-version">{app.version ? "v" + app.version : "…"}</span>
+            <Button variant="tonal" loading={checking} onClick={() => void app.checkUpdate()}>
+              {checking ? "检查中…" : "检查更新"}
+            </Button>
+            <Button onClick={() => openExternal(latest?.html_url || REPO_URL + "/releases")}>
+              发行页面
+            </Button>
+          </SettingRow>
 
-        <hr className="set-divider" />
+          <SettingRow title="接收预发行版本" sub="将预发行版本纳入更新检查">
+            <Checkbox
+              checked={app.settings.network.receive_prerelease_updates}
+              onChange={(checked) =>
+                void app.patchSettings({
+                  network: { ...app.settings.network, receive_prerelease_updates: checked },
+                })
+              }
+            >
+              启用
+            </Checkbox>
+          </SettingRow>
 
-        <h5 className="set-sub">网络与更新通道</h5>
-
-        <Choice
-          label="代理"
-          value={network.proxy_mode}
-          options={PROXY_OPTIONS}
-          onChange={(value) => setNetwork({ ...network, proxy_mode: value })}
-        />
-
-        {network.proxy_mode === "manual" && (
-          <Field label="代理地址" hint="例：http://127.0.0.1:7897">
-            <input
-              type="text"
-              placeholder="http://127.0.0.1:7897"
-              value={network.proxy_url ?? ""}
-              onChange={(event) => setNetwork({ ...network, proxy_url: event.target.value })}
+          <SettingRow title="代理">
+            <Select
+              value={app.settings.network.proxy_mode}
+              options={PROXY_OPTIONS}
+              ariaLabel="代理模式"
+              onChange={(value) =>
+                void app.patchSettings({
+                  network: { ...app.settings.network, proxy_mode: value as ProxyMode },
+                })
+              }
             />
-          </Field>
-        )}
+          </SettingRow>
 
-        <div className="set-switches">
-          <Checkbox
-            checked={network.use_mirrors}
-            onChange={(checked) => setNetwork({ ...network, use_mirrors: checked })}
-          >
-            下载时自动尝试 GitHub 镜像加速（中国大陆网络推荐）
-          </Checkbox>
-          <Checkbox
-            checked={network.receive_prerelease_updates}
-            onChange={(checked) => setNetwork({ ...network, receive_prerelease_updates: checked })}
-          >
-            接收预发行版本（alpha / beta）
-          </Checkbox>
-        </div>
+          {app.settings.network.proxy_mode === "manual" && (
+            <SettingRow title="代理地址">
+              <Field>
+                <input
+                  type="text"
+                  placeholder="http://127.0.0.1:7897"
+                  value={proxyUrl}
+                  onChange={(event) => setProxyUrl(event.target.value)}
+                  onBlur={commitProxyUrl}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") commitProxyUrl();
+                  }}
+                />
+              </Field>
+            </SettingRow>
+          )}
 
-        <div className="set-row">
-          <Button variant="primary" disabled={!networkDirty} onClick={() => void saveNetwork()}>
-            保存更新设置
-          </Button>
-          {networkDirty && <span className="set-hint set-hint--dirty">有未保存的改动</span>}
+          <SettingRow title="GitHub 镜像加速" sub="下载更新时使用镜像源">
+            <Checkbox
+              checked={app.settings.network.use_mirrors}
+              onChange={(checked) =>
+                void app.patchSettings({ network: { ...app.settings.network, use_mirrors: checked } })
+              }
+            >
+              启用
+            </Checkbox>
+          </SettingRow>
+
+          {logs.length > 0 && (
+            <div className="set-item set-item--stack">
+              <Disclosure title="更新日志">
+                <div className="set-log">
+                  {logs.map((line, index) => (
+                    <p key={index} className="set-log__line">
+                      {line}
+                    </p>
+                  ))}
+                </div>
+              </Disclosure>
+            </div>
+          )}
         </div>
-      </Panel>
+      </SettingGroup>
 
       {/* ================= 外观 ================= */}
-      <Panel title="外观">
-        <Choice
-          label="主题"
-          value={app.theme.mode}
-          options={[
-            { value: "light", label: "浅色", hint: "日间配色" },
-            { value: "dark", label: "深色", hint: "默认，夜间护眼" },
-          ]}
-          onChange={(value) => void app.setThemeMode(value)}
-        />
-
-        <div className="set-switches">
-          <Checkbox
-            checked={app.settings.custom_cursor}
-            onChange={(checked) => void app.setCustomCursor(checked)}
-          >
-            启动器内使用自定义鼠标指针（弥音指针会立刻生效）
-          </Checkbox>
-        </div>
-
-        <h5 className="set-sub">背景</h5>
-        <div className="bgpick" role="group" aria-label="背景">
-          {BACKGROUNDS.map((item) => (
-            <button
-              key={item.id}
-              className={"bgpick__item" + (app.settings.background === item.id ? " bgpick__item--on" : "")}
-              type="button"
-              aria-pressed={app.settings.background === item.id}
-              style={{ backgroundImage: "url(" + item.url + ")" }}
-              title={item.label}
-              onClick={() => void app.patchSettings({ background: item.id })}
+      <SettingGroup title="外观">
+        <div className="set-list card">
+          <SettingRow title="自定义鼠标指针" sub="关闭后恢复系统指针">
+            <Checkbox
+              checked={app.settings.custom_cursor}
+              onChange={(checked) => void app.setCustomCursor(checked)}
             >
-              <span className="bgpick__label">{item.label}</span>
-            </button>
-          ))}
+              启用
+            </Checkbox>
+          </SettingRow>
+
+          <div className="set-item set-item--stack">
+            <div className="set-item__text">
+              <span className="set-item__title">背景</span>
+            </div>
+            <BackgroundPicker />
+          </div>
         </div>
-      </Panel>
+      </SettingGroup>
 
       {/* ================= 游戏 ================= */}
-      <Panel title="游戏">
-        <Field label="游戏目录" hint="存放 versions / mods / saves 的 .minecraft 目录" wide>
-          <input
-            type="text"
-            placeholder="C:\\Users\\you\\AppData\\Roaming\\.minecraft"
-            value={gameDir}
-            onChange={(event) => setGameDir(event.target.value)}
-          />
-        </Field>
-        <Field label="Java 路径" hint="留空则由启动器自动探测可用 Java" wide>
-          <input
-            type="text"
-            placeholder="C:\\Program Files\\Java\\jdk-21\\bin\\javaw.exe"
-            value={javaPath}
-            onChange={(event) => setJavaPath(event.target.value)}
-          />
-        </Field>
-        <Field
-          label="最大内存（MB）"
-          hint={memoryValid ? "分配给游戏的最大堆内存，建议不超过物理内存的一半" : "填一个 256–65536 之间的整数"}
-          invalid={!memoryValid}
-          wide
-        >
-          <input
-            type="number"
-            min={256}
-            max={65536}
-            step={256}
-            value={memory}
-            onChange={(event) => setMemory(event.target.value)}
-          />
-        </Field>
+      <SettingGroup title="游戏">
+        <div className="set-list card">
+          <SettingRow title="游戏目录">
+            <Field>
+              <input
+                type="text"
+                placeholder="C:\\Users\\you\\AppData\\Roaming\\.minecraft"
+                value={gameDir}
+                onChange={(event) => setGameDir(event.target.value)}
+                onBlur={commitGameDir}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") commitGameDir();
+                }}
+              />
+            </Field>
+          </SettingRow>
 
-        <div className="set-row">
-          <Button variant="primary" disabled={!gameDirty || !memoryValid} onClick={() => void saveGame()}>
-            保存游戏设置
-          </Button>
-          {gameDirty && <span className="set-hint set-hint--dirty">有未保存的改动</span>}
+          <SettingRow title="Java 路径" sub="留空则自动探测">
+            <Field>
+              <input
+                type="text"
+                placeholder="C:\\Program Files\\Java\\jdk-21\\bin\\javaw.exe"
+                value={javaPath}
+                onChange={(event) => setJavaPath(event.target.value)}
+                onBlur={commitJavaPath}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") commitJavaPath();
+                }}
+              />
+            </Field>
+          </SettingRow>
+
+          <SettingRow
+            title="最大内存"
+            sub={memoryValid ? "单位：MB" : "取值范围 256–65536"}
+          >
+            <Field invalid={!memoryValid}>
+              <input
+                type="number"
+                min={256}
+                max={65536}
+                step={256}
+                value={memory}
+                onChange={(event) => setMemory(event.target.value)}
+                onBlur={commitMemory}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") commitMemory();
+                }}
+              />
+            </Field>
+          </SettingRow>
         </div>
-      </Panel>
+      </SettingGroup>
 
       {/* ================= 关于 ================= */}
-      <Panel title="关于">
-        <div className="about">
+      <SettingGroup title="关于">
+        <section className="about card">
           <img className="about__art" src={MIYIN.portrait} alt="弥音" />
           <div className="about__text">
-            <h5 className="about__name">弥音启动器</h5>
+            <h4 className="about__name">弥音启动器</h4>
             <p className="about__line">版本号：{app.version || "…"}</p>
-            <p className="about__line">
-              后端：{app.desktop ? "Wails v2（Go）" : "浏览器演示模式（内置演示数据）"}
-            </p>
-            <p className="about__note">
-              界面控件与设计令牌来自 HSCL，美术资产来自弥音与 HMCL 项目。
-              本启动器与 Mojang / Microsoft 无关。
-            </p>
-            <div className="set-row">
+            <p className="about__line">后端：{app.desktop ? "Wails v2" : "浏览器演示模式"}</p>
+            <p className="about__note">本启动器与 Mojang / Microsoft 无关。</p>
+            <div className="row-actions">
               <Button variant="outline" onClick={() => openExternal(REPO_URL)}>
-                打开仓库页面
+                打开仓库
               </Button>
             </div>
           </div>
-        </div>
-      </Panel>
+        </section>
+      </SettingGroup>
     </div>
   );
 }

@@ -1,8 +1,11 @@
 /* ============================================================
- * 启动器外壳（对齐 HMCL 的版式）
+ * 启动器外壳（对齐 HMCL 的版式 + 高透明液态玻璃质感）
  *
- * 结构：自绘标题栏 → 左侧导航栏（灰底） → 中间内容区 → 右下角悬浮启动区。
- * 颜色全部走 tokens.css 的令牌，浅/深两套主题自动跟着走。
+ * 结构：自绘标题栏 → 左侧导航栏 → 中间内容区 → 右下角悬浮启动区。
+ * 玻璃面板一律「无描边 + 半透明 + 模糊」（见 styles/glass.css 与 tokens.css 的 `--glass-*`）。
+ *
+ * 页面上的按钮一律是控件层的 `Button`，这里只负责它们的外形与排布 ——
+ * 外层 `.xxx` 负责方块/卡片外形，`.xxx > .btn` 把控件拉成那一块的尺寸。
  * ============================================================ */
 
 .app {
@@ -15,7 +18,9 @@
   color: var(--on-surface);
 }
 
-/* 背景图（设置里可换）：压得很淡，只当一层氛围 —— 内容要能读得清 */
+/* ---------- 背景层 ---------- */
+
+/* 背景池里的图片（含自定义）：铺满 + 一点模糊；上面再压一层暗化保证文字可读 */
 .app-backdrop {
   position: absolute;
   inset: 0;
@@ -23,13 +28,63 @@
   background-color: var(--surface);
   background-size: cover;
   background-position: center;
-  opacity: 0.22;
-  filter: saturate(1.05);
+  filter: blur(2px) saturate(1.05);
+  /* 模糊会让四周漏出底色，放大一点点把它盖掉 */
+  transform: scale(1.03);
   pointer-events: none;
 }
 
-[data-theme="dark"] .app-backdrop {
+.app-backdrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  /* base.css 给这层加了个 backdrop-filter，这里要的是纯暗化，不再二次模糊 */
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: var(--backdrop-veil);
+}
+
+/* 弥音背景：纯 CSS 渐变 + 弥音立绘（不用任何图片文件） */
+.app-backdrop--miyin {
+  filter: none;
+  transform: none;
+  overflow: hidden;
+  background-image:
+    radial-gradient(
+      900px 580px at 10% -12%,
+      color-mix(in srgb, var(--accent) 46%, transparent),
+      transparent 62%
+    ),
+    radial-gradient(
+      720px 520px at 104% 6%,
+      color-mix(in srgb, var(--accent) 26%, transparent),
+      transparent 58%
+    ),
+    linear-gradient(
+      165deg,
+      color-mix(in srgb, var(--accent-soft) 66%, var(--surface)) 0%,
+      var(--surface) 58%,
+      color-mix(in srgb, var(--accent-softer) 74%, var(--surface)) 100%
+    );
+}
+
+/* 渐变本身够暗了，暗化层轻一点 */
+.app-backdrop--miyin::after {
+  background: linear-gradient(180deg, rgba(6, 9, 16, 0.12) 0%, rgba(6, 9, 16, 0.32) 100%);
+}
+
+.app-backdrop__art {
+  position: absolute;
+  right: 3%;
+  bottom: -10%;
+  width: 520px;
+  height: 520px;
+  object-fit: contain;
   opacity: 0.18;
+  filter: saturate(0.95);
+  /* 立绘自带白底：径向遮罩把边缘揉开，免得出现方块 */
+  -webkit-mask-image: radial-gradient(circle at 50% 48%, #000 30%, transparent 68%);
+  mask-image: radial-gradient(circle at 50% 48%, #000 30%, transparent 68%);
 }
 
 /* ---------- 标题栏（同时是窗口拖动区） ---------- */
@@ -43,7 +98,11 @@
   gap: 10px;
   height: var(--header-height);
   padding-left: 14px;
-  background: var(--topbar);
+  /* 截图里那条蓝色半透明玻璃 */
+  background: var(--topbar-glass);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-highlight-soft);
   color: #fff;
   user-select: none;
 }
@@ -59,6 +118,7 @@
   font-size: 14px;
   font-weight: 600;
   letter-spacing: 0.2px;
+  text-shadow: 0 1px 2px rgba(8, 12, 24, 0.35);
 }
 
 .titlebar__sep {
@@ -67,7 +127,8 @@
 
 .titlebar__view {
   font-size: 13px;
-  opacity: 0.85;
+  opacity: 0.88;
+  text-shadow: 0 1px 2px rgba(8, 12, 24, 0.3);
 }
 
 /* 窗口按钮：无边框窗口自己画，靠 `--wails-draggable: no-drag` 让它们能点 */
@@ -78,24 +139,33 @@
   height: 100%;
 }
 
-.winctl__btn {
-  display: grid;
-  place-items: center;
+.winctl__slot {
+  display: flex;
+  height: 100%;
+}
+
+.winctl__slot > .btn {
   width: 46px;
   height: 100%;
+  padding: 0;
+  gap: 0;
+  border-radius: 0;
   color: inherit;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   transition: background 120ms var(--ease);
 }
 
-.winctl__btn:hover {
+.winctl__slot > .btn.btn-text:not(:disabled):hover {
   background: rgba(255, 255, 255, 0.16);
 }
 
-.winctl__btn--close:hover {
+.winctl__slot--close > .btn.btn-text:not(:disabled):hover {
   background: #d64545;
 }
 
-.winctl__btn svg {
+.winctl__slot > .btn svg {
   width: 12px;
   height: 12px;
   fill: none;
@@ -115,13 +185,16 @@
   display: flex;
 }
 
+/* 左侧栏：半透明灰蓝玻璃，背景图从底下透出来 */
 .nav {
   flex: none;
   width: 220px;
   display: flex;
   flex-direction: column;
-  background: var(--rail);
-  border-right: 1px solid color-mix(in srgb, var(--outline) 55%, transparent);
+  background: var(--glass-rail);
+  backdrop-filter: blur(16px) saturate(1.25);
+  -webkit-backdrop-filter: blur(16px) saturate(1.25);
+  box-shadow: 1px 0 0 0 var(--glass-edge), var(--glass-shadow);
 }
 
 .nav__scroll {
@@ -140,53 +213,71 @@
   gap: 2px;
 }
 
-/* 分类标题：HMCL 用小号大写字母 */
+/* 分类标题：小号大写淡色 + 下面一条细分隔线（对齐 HMCL 截图） */
 .nav__title {
-  margin: 0 0 6px 8px;
+  margin: 0 0 8px 4px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--glass-line);
   font-size: 11px;
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
-  color: var(--on-surface-variant);
+  color: color-mix(in srgb, var(--on-surface) 52%, transparent);
 }
 
-/* 账号卡 / 实例卡 */
+/* 账号卡 / 实例卡：外层是玻璃卡片，里面的按钮透明 */
 .nav__card {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
   margin-bottom: 6px;
-  padding: 8px 10px;
-  border: 1px solid color-mix(in srgb, var(--outline) 50%, transparent);
-  border-radius: var(--radius-md);
-  background: var(--surface-1);
-  text-align: left;
+  border-radius: var(--radius-glass);
+  background: var(--glass-input);
+  box-shadow: var(--glass-highlight-soft);
   transition:
-    border-color var(--duration) var(--ease),
-    background var(--duration) var(--ease);
+    background var(--duration) var(--ease),
+    box-shadow var(--duration) var(--ease);
 }
 
 .nav__card:hover {
-  border-color: var(--accent);
+  background: var(--glass-hover);
+  box-shadow: var(--glass-shadow-hover), var(--glass-highlight-soft);
 }
 
 .nav__card--on {
-  border-color: var(--accent);
-  background: var(--accent-softer);
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 62%, transparent);
 }
 
+.nav__card > .btn {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  height: auto;
+  padding: 8px 10px;
+  border-radius: inherit;
+  font-size: 13px;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--on-surface);
+  text-align: left;
+}
+
+.nav__card > .btn.btn-text:not(:disabled):hover {
+  background: transparent;
+}
+
+/* 头像：HMCL 截图里是**方形**图，不是圆的 */
 .nav__avatar {
   flex: none;
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 38px;
+  height: 38px;
   overflow: hidden;
-  border-radius: 50%;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: 14px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--accent) 34%, transparent);
+  color: #fff;
+  font-size: 15px;
   font-weight: 700;
 }
 
@@ -200,15 +291,15 @@
   flex: none;
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
+  width: 38px;
+  height: 38px;
+  border-radius: 2px;
+  background: var(--glass-input);
 }
 
 .nav__instance-icon img {
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   object-fit: contain;
 }
 
@@ -236,27 +327,45 @@
   color: var(--on-surface-variant);
 }
 
-/* 普通导航条目 */
+/* 普通导航条目：图标在左、文字在右，整行 hover 时半透明高亮 */
 .nav__item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 9px 10px;
-  border-radius: var(--radius-sm);
-  font-size: 13px;
-  color: var(--on-surface);
-  text-align: left;
-  transition: background var(--duration) var(--ease);
+  border-radius: 8px;
+  transition:
+    background var(--duration) var(--ease),
+    box-shadow var(--duration) var(--ease);
 }
 
 .nav__item:hover {
-  background: color-mix(in srgb, var(--on-surface) 8%, transparent);
+  background: var(--glass-hover);
 }
 
 .nav__item--on {
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 62%, transparent);
+}
+
+.nav__item > .btn {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  height: auto;
+  padding: 9px 10px;
+  border-radius: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--on-surface);
+  text-align: left;
+}
+
+.nav__item > .btn.btn-text:not(:disabled):hover {
+  background: transparent;
+}
+
+.nav__item--on > .btn {
+  color: #fff;
   font-weight: 600;
 }
 
@@ -272,7 +381,7 @@
   align-items: center;
   gap: 8px;
   padding: 10px 14px;
-  border-top: 1px solid color-mix(in srgb, var(--outline) 50%, transparent);
+  border-top: 1px solid var(--glass-line);
   font-size: 11.5px;
   color: var(--on-surface-variant);
 }
@@ -281,7 +390,7 @@
   width: 16px;
   height: 16px;
   object-fit: contain;
-  opacity: 0.8;
+  opacity: 0.85;
 }
 
 .nav__version {
@@ -327,6 +436,50 @@
   max-width: 1040px;
 }
 
+/* 页头：标题 + 副标题 + 右上操作（实例页 / 下载页共用） */
+.page-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.page-head__title {
+  margin: 0;
+  font-size: 19px;
+}
+
+.page-head__sub {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--on-surface-variant);
+  overflow-wrap: anywhere;
+}
+
+.page-head__actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* 一排操作按钮：紧凑一点（HMCL 的按钮是 32px 高的小圆角） */
+.row-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.page-head__actions .btn,
+.row-actions .btn,
+.empty__actions .btn {
+  height: 34px;
+  padding: 0 14px;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  letter-spacing: 0;
+}
+
 /* ---------- 右下角悬浮启动区 ---------- */
 
 .launch {
@@ -340,36 +493,58 @@
   gap: 8px;
 }
 
+/* 分裂式蓝色大按钮：左边「启动游戏」、右边下拉箭头，中间一条细分隔线（对齐 HMCL 截图） */
 .launch__bar {
   display: flex;
   align-items: stretch;
-  gap: 8px;
+  gap: 0;
+  overflow: hidden;
+  border-radius: var(--radius-glass);
+  background: var(--launch-blue);
+  box-shadow: var(--glass-shadow-hover), inset 0 1px 0 0 rgba(255, 255, 255, 0.24);
+  backdrop-filter: var(--glass-blur-soft);
+  -webkit-backdrop-filter: var(--glass-blur-soft);
 }
 
 .launch__go {
   display: flex;
+}
+
+.launch__go > .btn {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  min-width: 212px;
+  height: 56px;
+  padding: 0 22px;
+  border-radius: 0;
+  font-size: 14px;
+  letter-spacing: 0.2px;
+  color: #fff;
+  /* 略带透明的蓝（背景图能透一点点出来）+ 顶部高光 */
+  background: color-mix(in srgb, var(--launch-blue) 92%, transparent);
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.22);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.launch__go > .btn.btn-primary:not(:disabled):hover {
+  background: var(--launch-blue-hover);
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.26);
+}
+
+.launch__go > .btn.btn-primary:not(:disabled):active {
+  background: var(--launch-blue-pressed);
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, 0.2);
+  transform: none;
+}
+
+.launch__go-text {
+  display: flex;
   flex-direction: column;
   align-items: flex-start;
-  justify-content: center;
   gap: 2px;
-  min-width: 208px;
-  padding: 10px 24px;
-  border-radius: var(--radius-lg);
-  background: var(--accent);
-  color: var(--on-accent);
-  box-shadow: var(--shadow-2);
-  transition:
-    background var(--duration) var(--ease),
-    transform var(--duration) var(--ease);
-}
-
-.launch__go:hover {
-  background: var(--accent-hover);
-}
-
-.launch__go:active {
-  background: var(--accent-pressed);
-  transform: translateY(1px);
+  min-width: 0;
 }
 
 .launch__go-title {
@@ -384,23 +559,31 @@
   white-space: nowrap;
   text-overflow: ellipsis;
   font-size: 11.5px;
+  font-weight: 500;
   opacity: 0.88;
 }
 
 .launch__more {
-  display: grid;
-  place-items: center;
-  width: 46px;
-  border: 1px solid var(--outline);
-  border-radius: var(--radius-lg);
-  background: var(--surface-1);
-  color: var(--on-surface);
-  box-shadow: var(--shadow-1);
+  display: flex;
+  border-left: 1px solid rgba(255, 255, 255, 0.24);
 }
 
-.launch__more:hover {
-  border-color: var(--accent);
-  color: var(--accent);
+.launch__more > .btn {
+  width: 40px;
+  height: 56px;
+  min-height: 0;
+  padding: 0;
+  border-radius: 0;
+  color: #fff;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.launch__more > .btn.btn-outline:not(:disabled):hover {
+  background: rgba(255, 255, 255, 0.16);
+  box-shadow: none;
 }
 
 .launch__menu {
@@ -408,23 +591,30 @@
   padding: 6px;
   min-width: 176px;
   list-style: none;
-  border: 1px solid color-mix(in srgb, var(--outline) 60%, transparent);
-  border-radius: var(--radius-md);
-  background: var(--surface-1);
-  box-shadow: var(--shadow-2);
+  border: none;
+  border-radius: var(--radius-glass);
+  background: var(--glass-bg-strong);
+  box-shadow: var(--glass-shadow-pop), var(--glass-highlight);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
 }
 
-.launch__menu-item {
+.launch__menu-item > .btn {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
   width: 100%;
+  height: auto;
   padding: 8px 10px;
   border-radius: var(--radius-sm);
   font-size: 13px;
-  text-align: left;
+  font-weight: 400;
+  letter-spacing: 0;
   color: var(--on-surface);
 }
 
-.launch__menu-item:hover {
-  background: var(--surface-2);
+.launch__menu-item > .btn.btn-text:not(:disabled):hover {
+  background: var(--glass-tint);
 }
 
 /* 提示叠在右下角 —— 启动区也在那一块，往上挪一点免得盖住 */
@@ -456,7 +646,7 @@
   gap: 4px;
   padding: 1px 8px;
   border-radius: var(--radius-pill);
-  background: var(--surface-3);
+  background: color-mix(in srgb, var(--surface-3) 78%, transparent);
   color: var(--on-surface-variant);
   font-size: 11px;
   font-weight: 600;
@@ -466,16 +656,16 @@
 
 .tag--demo,
 .tag--warn {
-  background: var(--warning-soft);
+  background: color-mix(in srgb, var(--warning-soft) 82%, transparent);
   color: var(--warning);
 }
 
 .tag--accent {
-  background: var(--accent-soft);
+  background: color-mix(in srgb, var(--accent-soft) 82%, transparent);
   color: var(--accent);
 }
 
-/* 空状态（实例页 / 账号页共用） */
+/* 空状态（实例页 / 账号页 / 实例设置共用） */
 .empty {
   display: flex;
   flex-direction: column;
@@ -483,6 +673,7 @@
   gap: 10px;
   padding: 36px 24px;
   text-align: center;
+  border-radius: var(--radius-lg);
 }
 
 .empty__art {

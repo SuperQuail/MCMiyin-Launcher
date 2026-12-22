@@ -21,8 +21,8 @@ func TestDefault(t *testing.T) {
 	if !s.CustomCursor {
 		t.Error("CustomCursor 缺省应为 true")
 	}
-	if s.Background != "miyin" {
-		t.Errorf("Background = %q，期望 miyin", s.Background)
+	if s.Background != "random" {
+		t.Errorf("Background = %q，期望 random", s.Background)
 	}
 	if want := filepath.Join(dir, "minecraft"); s.GameDir != want {
 		t.Errorf("GameDir = %q，期望 %q", s.GameDir, want)
@@ -134,8 +134,8 @@ func TestLoadMissingFieldsKeepDefaults(t *testing.T) {
 	if got.Network.ReceivePrereleaseUpdates {
 		t.Error("receive_prerelease_updates 缺字段时应保留默认 false")
 	}
-	if got.Background != "miyin" {
-		t.Errorf("Background = %q，期望缺省 miyin", got.Background)
+	if got.Background != "random" {
+		t.Errorf("Background = %q，期望缺省 random", got.Background)
 	}
 	if got.MaxMemoryMB != 2048 {
 		t.Errorf("MaxMemoryMB = %d，期望缺省 2048", got.MaxMemoryMB)
@@ -289,8 +289,8 @@ func TestSaveNormalizesBeforeWriting(t *testing.T) {
 	if got.Theme != "dark" {
 		t.Errorf("Theme = %q，期望回退 dark", got.Theme)
 	}
-	if got.Background != "miyin" {
-		t.Errorf("Background = %q，期望回退 miyin", got.Background)
+	if got.Background != "random" {
+		t.Errorf("Background = %q，期望回退 random", got.Background)
 	}
 	if want := filepath.Join(dir, "minecraft"); got.GameDir != want {
 		t.Errorf("GameDir = %q，期望回退 %q", got.GameDir, want)
@@ -420,8 +420,8 @@ func TestNormalize(t *testing.T) {
 			name: "非法背景回退 miyin",
 			in:   Settings{Background: "nonexistent"},
 			check: func(t *testing.T, got Settings) {
-				if got.Background != "miyin" {
-					t.Errorf("Background = %q，期望 miyin", got.Background)
+				if got.Background != "random" {
+					t.Errorf("Background = %q，期望 random", got.Background)
 				}
 			},
 		},

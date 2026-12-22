@@ -9,9 +9,14 @@ import {
   type ReactNode,
 } from "react";
 
+import { backgroundUrl, pickRandomBackgroundId } from "../api/art";
 import { api, isDesktop } from "../api/bridge";
 import { setCustomCursorEnabled } from "../api/customCursor";
 import {
+  BACKGROUND_CUSTOM,
+  BACKGROUND_MIYIN,
+  BACKGROUND_RANDOM,
+  FIXED_THEME,
   defaultSettings,
   type Account,
   type Instance,
@@ -19,13 +24,11 @@ import {
   type Staged,
   type UpdateCheck,
   type UpdateProgress,
-  type ThemeMode,
 } from "../api/types";
 import { useNotify, type Notify, type NotifyApi } from "./useNotify";
-import { useTheme, type ThemeApi } from "./useTheme";
 
 /** 页面标识。 */
-export type ViewId = "home" | "instances" | "download" | "accounts" | "settings";
+export type ViewId = "home" | "instance" | "instances" | "download" | "accounts" | "settings";
 
 /** 更新相关的状态与动作。 */
 export interface UpdateState {
@@ -37,6 +40,18 @@ export interface UpdateState {
   downloading: boolean;
 }
 
+/** 当前要画的背景（由设置 + 随机结果 + 自定义图片一起决定）。 */
+export interface BackgroundState {
+  /** 设置里选的值：`random` / 具体项 id / `miyin` / `custom`。 */
+  setting: string;
+  /** 实际显示的那一张：`random` 时是随机挑出来的池内 id。 */
+  shown: string;
+  /** 显示用的图片地址；`null` 表示画「弥音渐变 + 立绘」。 */
+  url: string | null;
+  /** 自定义背景的 data URL（挑过图才有）—— 设置页的「自定义」缩略图要用。 */
+  custom: string | null;
+}
+
 export interface AppStateValue {
   /** 后端数据是否已就绪（首屏拉取完成）。 */
   ready: boolean;
@@ -46,11 +61,16 @@ export interface AppStateValue {
   version: string;
 
   settings: Settings;
-  theme: ThemeApi;
   /** 合并式修改设置：先落界面，再存后端；失败弹 toast。 */
   patchSettings: (patch: Partial<Settings>) => Promise<void>;
-  setThemeMode: (mode: ThemeMode) => Promise<void>;
   setCustomCursor: (enabled: boolean) => Promise<void>;
+
+  /** 当前背景（`random` 的情况下是本次启动随机到的那一张）。 */
+  background: BackgroundState;
+  /** 「换一张」：从背景池里随机换一张，**只当次生效**，不写配置。 */
+  rerollBackground: () => void;
+  /** 挑一张自定义背景（弹后端文件选择框）；用户取消时什么都不做。 */
+  pickCustomBackground: () => Promise<void>;
 
   instances: Instance[];
   accounts: Account[];
@@ -92,7 +112,6 @@ const LOG_LIMIT = 300;
  * 换后端的成本只落在 `api/bridge.ts` 里。
  */
 export function AppStateProvider({ children }: { children: ReactNode }) {
-  const theme = useTheme();
   const notifyApi = useNotify();
   const { notify } = notifyApi;
 
@@ -101,6 +120,16 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const [settings, setSettingsState] = useState<Settings>(defaultSettings);
   const [instances, setInstances] = useState<Instance[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
+
+  /**
+   * `background === "random"` 时本次启动随机到的那一张。
+   *
+   * 用 `useState` 的惰性初值而不是 `useMemo`：随机只发生一次，
+   * 之后无论如何重渲染（切页、改设置、来提示）都不会再换 —— 除非用户按「换一张」。
+   */
+  const [randomBackground, setRandomBackground] = useState<string>(() => pickRandomBackgroundId());
+  /** 自定义背景的 data URL（后端 `LoadCustomBackground` / `PickCustomBackground` 给的）。 */
+  const [customImage, setCustomImage] = useState<string | null>(null);
 
   const [check, setCheck] = useState<UpdateCheck | null>(null);
   const [staged, setStaged] = useState<Staged | null>(null);
@@ -135,6 +164,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       const next: Settings = {
         ...current,
         ...patch,
+        // 界面固定夜间：不管谁改设置，写回去的永远是 dark
+        theme: FIXED_THEME,
         network: { ...current.network, ...(patch.network ?? {}) },
       };
       await saveSettings(next);
@@ -142,13 +173,25 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     [saveSettings],
   );
 
-  const setThemeMode = useCallback(
-    async (mode: ThemeMode) => {
-      theme.setTheme(mode);
-      await patchSettings({ theme: mode });
-    },
-    [patchSettings, theme],
-  );
+  /** 「换一张」：池里随机换一张，只改本次显示、不写配置。 */
+  const rerollBackground = useCallback(() => {
+    setRandomBackground((current) => pickRandomBackgroundId(current));
+  }, []);
+
+  /** 挑自定义背景：后端弹框 + 复制图片 + 落盘，我们拿回 data URL 直接显示。 */
+  const pickCustomBackground = useCallback(async () => {
+    try {
+      const url = await api.pickCustomBackground();
+      // 空串 = 用户在文件选择框里点了取消，什么都不改
+      if (!url) return;
+      setCustomImage(url);
+      // 后端已经把 background / custom_background 写进配置了，读回来对齐（也保住路径）
+      applySettings(await api.getSettings());
+      notify("success", "已设置自定义背景");
+    } catch (error) {
+      notify("error", "选择自定义背景失败：" + errorText(error));
+    }
+  }, [applySettings, notify]);
 
   const setCustomCursor = useCallback(
     async (enabled: boolean) => {
@@ -169,7 +212,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     }
   }, [notify]);
 
-  // 首屏：版本、设置、实例、账号一起拉；设置决定主题与指针，所以最后贴。
+  // 首屏：版本、设置、实例、账号一起拉；设置决定指针，所以最后贴。
   useEffect(() => {
     let alive = true;
     void (async () => {
@@ -179,7 +222,6 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         setVersion(loadedVersion ?? "");
         applySettings(loadedSettings);
         // 后端存的偏好优先于本机缓存：重装 / 换配置后界面要跟着走
-        theme.setTheme(loadedSettings.theme);
         setCustomCursorEnabled(loadedSettings.custom_cursor);
       } catch (error) {
         if (alive) notify("error", "读取启动器设置失败：" + errorText(error));
@@ -194,6 +236,23 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     // 只在挂载时跑一次
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // 设置里选的是「自定义背景」时，把后端存的那张图读出来（只读一次）
+  useEffect(() => {
+    if (!ready || settings.background !== BACKGROUND_CUSTOM || customImage) return;
+    let alive = true;
+    void (async () => {
+      try {
+        const url = await api.loadCustomBackground();
+        if (alive) setCustomImage(url || null);
+      } catch (error) {
+        if (alive) notify("warning", "读取自定义背景失败：" + errorText(error));
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [ready, settings.background, customImage, notify]);
 
   // 更新事件：日志与下载进度都由后端推过来
   useEffect(() => {
@@ -219,7 +278,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         }
         if (!silent) {
           if (result.available && result.latest) notify("success", "发现新版本 " + result.latest.version);
-          else notify("info", "已经是最新版本");
+          else notify("info", "已是最新版本");
         }
       } catch (error) {
         const message = errorText(error);
@@ -242,7 +301,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       const release = check?.latest ?? null;
       const target = targetVersion ?? release?.version;
       if (!target) {
-        notify("warning", "没有可下载的版本，先检查更新");
+        notify("warning", "没有可下载的版本");
         return;
       }
       setDownloading(true);
@@ -250,7 +309,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       try {
         const result = await api.downloadUpdate(target);
         setStaged(result);
-        notify("success", "更新 " + result.version + " 已下载完成，可以重启安装");
+        notify("success", "更新 " + result.version + " 下载完成");
       } catch (error) {
         notify("error", "下载更新失败：" + errorText(error));
       } finally {
@@ -263,7 +322,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const applyUpdate = useCallback(async () => {
     try {
       await api.applyUpdate();
-      notify("info", "正在重启并安装更新…");
+      notify("info", "正在重启安装");
     } catch (error) {
       notify("error", "安装更新失败：" + errorText(error));
     }
@@ -337,16 +396,51 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     [accounts, settings.selected_account],
   );
 
+  /**
+   * 真正要画的背景。
+   *
+   * - `random`：用本次启动随机到的 `randomBackground`（不随重渲染变）；
+   * - `custom`：用后端的自定义图片 data URL，读不到就退回弥音渐变；
+   * - `miyin`：`url` 为 `null`，交给外壳画 CSS 渐变 + 立绘；
+   * - 其余（池内具体项）：直接取那一张的地址，认不出来的也退回随机那一张。
+   */
+  const background = useMemo<BackgroundState>(() => {
+    const setting = settings.background;
+    if (setting === BACKGROUND_RANDOM) {
+      return {
+        setting,
+        shown: randomBackground,
+        url: backgroundUrl(randomBackground),
+        custom: customImage,
+      };
+    }
+    if (setting === BACKGROUND_CUSTOM) {
+      return { setting, shown: BACKGROUND_CUSTOM, url: customImage, custom: customImage };
+    }
+    if (setting === BACKGROUND_MIYIN) {
+      return { setting, shown: BACKGROUND_MIYIN, url: null, custom: customImage };
+    }
+    const url = backgroundUrl(setting);
+    if (url) return { setting, shown: setting, url, custom: customImage };
+    return {
+      setting,
+      shown: randomBackground,
+      url: backgroundUrl(randomBackground),
+      custom: customImage,
+    };
+  }, [settings.background, randomBackground, customImage]);
+
   const value = useMemo<AppStateValue>(
     () => ({
       ready,
       desktop: isDesktop,
       version,
       settings,
-      theme,
       patchSettings,
-      setThemeMode,
       setCustomCursor,
+      background,
+      rerollBackground,
+      pickCustomBackground,
       instances,
       accounts,
       selectedInstance,
@@ -370,10 +464,11 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       ready,
       version,
       settings,
-      theme,
       patchSettings,
-      setThemeMode,
       setCustomCursor,
+      background,
+      rerollBackground,
+      pickCustomBackground,
       instances,
       accounts,
       selectedInstance,

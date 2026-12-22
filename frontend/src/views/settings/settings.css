@@ -1,36 +1,107 @@
-/* 设置页：四个分区卡片（更新 / 外观 / 游戏 / 关于） */
+/* 设置页：纵向分组列表（对齐 HMCL SettingsPage 的 ComponentList / SettingItem） */
 
-.set-panel {
+.set-group {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
 }
 
-.set-version {
-  font-size: 12px;
-  color: var(--on-surface-variant);
-  font-variant-numeric: tabular-nums;
-}
-
-.set-note {
-  margin: 0;
-  font-size: 12.5px;
-  line-height: 1.7;
+.set-group__title {
+  margin: 0 0 0 4px;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
   color: var(--on-surface-variant);
 }
 
-.set-sub {
-  margin: 4px 0 0;
-  font-size: 13px;
+/* 一组的列表框 */
+.set-list {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+}
+
+/* 一行：左标题/副标题，右控件 */
+.set-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 16px;
+  transition: background var(--duration) var(--ease);
+}
+
+.set-item + .set-item {
+  border-top: 1px solid var(--glass-line);
+}
+
+.set-item:hover {
+  background: color-mix(in srgb, var(--surface-1) 22%, transparent);
+}
+
+.set-item--stack {
+  display: block;
+}
+
+.set-item__text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.set-item__title {
+  font-size: 13.5px;
   font-weight: 600;
   color: var(--on-surface);
 }
 
-.set-row {
+.set-item__sub {
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--on-surface-variant);
+  overflow-wrap: anywhere;
+}
+
+/* 右侧控件槽：等宽输入、下拉、按钮排一行 */
+.set-item__ctl {
+  flex: none;
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 8px;
+  max-width: 62%;
+}
+
+.set-item__ctl .field {
+  width: 280px;
+  max-width: 46vw;
+  margin-bottom: 0;
+}
+
+.set-item__ctl .sel {
+  width: 200px;
+}
+
+.set-item__ctl .btn {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  font-size: 12.5px;
+  letter-spacing: 0;
+}
+
+.set-item__ctl .checkbox {
+  padding: 4px 2px;
+}
+
+.set-version {
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--on-surface-variant);
 }
 
 .set-hint {
@@ -38,35 +109,178 @@
   color: var(--on-surface-variant);
 }
 
-.set-hint--dirty {
-  color: var(--warning);
-  font-weight: 600;
-}
+/* ---------- 背景缩略图网格（外观 → 背景） ---------- */
 
-.set-ok {
-  margin: 0;
-  font-size: 12.5px;
-  color: var(--success);
-}
-
-.set-warn {
-  margin: 0;
-  font-size: 12.5px;
-  color: var(--danger);
-  overflow-wrap: anywhere;
-}
-
-.set-switches {
+.bgpick {
   display: flex;
   flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.bgpick__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
   gap: 10px;
 }
 
-.set-divider {
-  height: 1px;
-  margin: 4px 0;
-  border: 0;
-  background: color-mix(in srgb, var(--outline) 55%, transparent);
+/* 一格：外层方块，里面的控件层按钮透明铺满 */
+.bgpick__tile {
+  border-radius: var(--radius-glass);
+  background: var(--glass-input);
+  box-shadow: var(--glass-highlight-soft);
+  overflow: hidden;
+  transition:
+    background var(--duration) var(--ease),
+    box-shadow var(--duration) var(--ease),
+    transform var(--duration) var(--ease);
+}
+
+.bgpick__tile:hover {
+  background: var(--glass-hover);
+  box-shadow: var(--glass-shadow-hover), var(--glass-highlight);
+  transform: translateY(-1px);
+}
+
+.bgpick__tile--on {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  box-shadow:
+    0 0 0 2px var(--accent),
+    var(--glass-shadow-hover);
+}
+
+.bgpick__tile > .btn {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 0;
+  width: 100%;
+  height: auto;
+  padding: 0;
+  border-radius: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--on-surface);
+  text-align: left;
+}
+
+.bgpick__tile > .btn.btn-text:not(:disabled):hover {
+  background: transparent;
+}
+
+/* 缩略图：16:9 的封面，图铺满裁切 */
+.bgpick__shot {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background: rgba(0, 0, 0, 0.28);
+}
+
+.bgpick__image {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center;
+}
+
+/* 随机：四张池图拼成 2×2 */
+.bgpick__mosaic {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+}
+
+.bgpick__mosaic > span {
+  background-size: cover;
+  background-position: center;
+}
+
+/* 弥音渐变：与 .app-backdrop--miyin 同一套配色 + 立绘 */
+.bgpick__gradient {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background-image:
+    radial-gradient(
+      120px 90px at 12% -10%,
+      color-mix(in srgb, var(--accent) 62%, transparent),
+      transparent 70%
+    ),
+    linear-gradient(
+      150deg,
+      color-mix(in srgb, var(--accent) 42%, var(--surface)) 0%,
+      var(--surface) 62%,
+      color-mix(in srgb, var(--accent-soft) 60%, var(--surface)) 100%
+    );
+}
+
+.bgpick__gradient img {
+  width: 62%;
+  height: 62%;
+  object-fit: contain;
+  opacity: 0.92;
+  -webkit-mask-image: radial-gradient(circle at 50% 48%, #000 34%, transparent 72%);
+  mask-image: radial-gradient(circle at 50% 48%, #000 34%, transparent 72%);
+}
+
+/* 自定义（还没选图）：一个加号 */
+.bgpick__plus {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 26px;
+  font-weight: 300;
+  line-height: 1;
+  color: var(--on-surface-variant);
+}
+
+.bgpick__label {
+  display: block;
+  padding: 6px 8px 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.bgpick__hint {
+  display: block;
+  padding: 1px 8px 7px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  color: var(--on-surface-variant);
+}
+
+.bgpick__foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.bgpick__foot .btn {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  font-size: 12.5px;
+  letter-spacing: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bgpick__tile:hover {
+    transform: none;
+  }
 }
 
 /* ---------- 检查更新的结果卡 ---------- */
@@ -76,9 +290,7 @@
   flex-direction: column;
   gap: 10px;
   padding: 14px 16px;
-  border: 1px solid color-mix(in srgb, var(--outline) 55%, transparent);
   border-radius: var(--radius-md);
-  background: var(--surface-2);
 }
 
 .release__head {
@@ -117,7 +329,7 @@
   overflow: auto;
   padding: 8px 10px;
   border-radius: var(--radius-sm);
-  background: var(--surface-3);
+  background: color-mix(in srgb, var(--surface-3) 70%, transparent);
   font-size: 11.5px;
   line-height: 1.6;
 }
@@ -130,57 +342,14 @@
   overflow-wrap: anywhere;
 }
 
-/* ---------- 背景选择 ---------- */
-
-.bgpick {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 10px;
-}
-
-.bgpick__item {
-  position: relative;
-  height: 84px;
-  overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--outline) 60%, transparent);
-  border-radius: var(--radius-md);
-  background-color: var(--surface-2);
-  background-size: cover;
-  background-position: center;
-  transition:
-    border-color var(--duration) var(--ease),
-    transform var(--duration) var(--ease);
-}
-
-.bgpick__item:hover {
-  border-color: var(--accent);
-  transform: translateY(-1px);
-}
-
-.bgpick__item--on {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent);
-}
-
-.bgpick__label {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  padding: 4px 8px;
-  background: rgba(8, 12, 22, 0.55);
-  color: #fff;
-  font-size: 11.5px;
-  font-weight: 600;
-  text-align: left;
-}
-
 /* ---------- 关于 ---------- */
 
 .about {
   display: flex;
   align-items: flex-start;
   gap: 20px;
+  padding: 18px 20px;
+  border-radius: var(--radius-md);
 }
 
 .about__art {
@@ -189,7 +358,7 @@
   height: 132px;
   object-fit: contain;
   border-radius: var(--radius-md);
-  background: var(--surface-2);
+  background: #ffffff;
 }
 
 .about__text {
@@ -214,14 +383,8 @@
 
 .about__note {
   margin: 6px 0 10px;
-  max-width: 560px;
+  max-width: 620px;
   font-size: 12px;
   line-height: 1.7;
   color: var(--on-surface-variant);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .bgpick__item:hover {
-    transform: none;
-  }
 }

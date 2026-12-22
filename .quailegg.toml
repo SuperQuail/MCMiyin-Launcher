@@ -27,7 +27,7 @@ fail_fast = true
 
 # 两边的包都只发布 GitHub Release 资产，不推 npm / Go 模块仓库。
 [publish]
-registries = []
+registries = ["go"]
 
 [[release.build]]
 name = "windows"
@@ -87,14 +87,14 @@ yaml = """
 """
 artifacts = ["MCMiyin-Launcher-*-win64.zip"]
 
-[packages."go@github.com/SuperQuail/MCMiyin-Launcher"]
-name = "github.com/SuperQuail/MCMiyin-Launcher"
-path = "."
-resolver = "go"
-publish = false
-
 [packages."npm@minecraft-miyin-launcher-ui"]
 name = "minecraft-miyin-launcher-ui"
 path = "frontend"
 resolver = "npm"
+publish = false
+
+[packages."go@github.com/SuperQuail/MCMiyin-Launcher"]
+name = "github.com/SuperQuail/MCMiyin-Launcher"
+path = "."
+resolver = "go"
 publish = false

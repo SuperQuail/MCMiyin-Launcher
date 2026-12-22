@@ -36,19 +36,19 @@ export function AccountsView() {
     <div className="page accounts">
       <header className="accounts__head">
         <h2 className="accounts__title">账号</h2>
-        <p className="accounts__sub">离线账号在本地生成 UUID，不需要联网。微软登录与外部登录后续接入。</p>
+        <p className="accounts__sub">离线账号在本地生成 UUID。</p>
       </header>
 
       <section className="card accounts__new">
         <Field
           label="新建离线账号"
-          hint={duplicated ? "已经有同名账号了，换一个名字" : "名字就是游戏内 ID（3–16 个字符）"}
+          hint={duplicated ? "账号名已存在" : "游戏内 ID，3–16 个字符"}
           invalid={duplicated}
           wide
         >
           <input
             type="text"
-            placeholder="比如 Miyin"
+            placeholder="Miyin"
             maxLength={16}
             value={name}
             onChange={(event) => setName(event.target.value)}
@@ -65,8 +65,8 @@ export function AccountsView() {
       {app.accounts.length === 0 ? (
         <div className="empty card">
           <img className="empty__art" src={MIYIN.cry} alt="弥音" />
-          <h3 className="empty__title">还没有账号</h3>
-          <p className="empty__text">在上面填个名字就能建一个离线账号，马上就能用来启动游戏。</p>
+          <h3 className="empty__title">暂无账号</h3>
+          <p className="empty__text">在上方创建离线账号。</p>
         </div>
       ) : (
         <ul className="accounts__list">
@@ -123,8 +123,7 @@ export function AccountsView() {
           }
         >
           <p className="sheet__text">
-            确定要删除离线账号 <strong>{pendingDelete.name}</strong> 吗？这个操作不会删掉存档，
-            但下次要用它就得重新创建（UUID 会变）。
+            删除离线账号 <strong>{pendingDelete.name}</strong>？存档不受影响，重新创建后 UUID 会变化。
           </p>
         </Sheet>
       )}

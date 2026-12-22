@@ -55,7 +55,7 @@ function createDesktopApi(): LauncherApi {
 
   async function call<T>(name: string, ...args: unknown[]): Promise<T> {
     const fn = binding()[name];
-    if (typeof fn !== "function") throw new Error("后端方法 " + name + " 不存在（app.go 里绑定了吗？）");
+    if (typeof fn !== "function") throw new Error("后端方法 " + name + " 不存在");
     return (await fn(...args)) as T;
   }
 
@@ -103,6 +103,17 @@ function createDesktopApi(): LauncherApi {
     },
 
     saveSettings: (settings) => call<void>("SaveSettings", settings),
+
+    // 自定义背景：后端弹文件选择框 + 复制图片 + 落盘，然后把 data URL 交回来
+    async pickCustomBackground(): Promise<string> {
+      const value = await call<string>("PickCustomBackground");
+      return typeof value === "string" ? value : "";
+    },
+
+    async loadCustomBackground(): Promise<string> {
+      const value = await call<string>("LoadCustomBackground");
+      return typeof value === "string" ? value : "";
+    },
 
     listInstances: () => call("ListInstances"),
 

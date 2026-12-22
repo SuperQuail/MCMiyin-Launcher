@@ -5,8 +5,49 @@
  * 只能靠约定对齐；改名时两边一起改。
  */
 
-/** 主题两档。 */
+/** 主题两档。界面**固定夜间**（`dark`），字段仍保留以对齐 Go 侧配置。 */
 export type ThemeMode = "light" | "dark";
+
+/** 界面固定使用的主题（不再有日/夜切换）。 */
+export const FIXED_THEME: ThemeMode = "dark";
+
+/** 背景标识：`random` —— 每次启动从背景池里随机挑一张。**默认值**。 */
+export const BACKGROUND_RANDOM = "random";
+/** 背景标识：`miyin` —— 纯 CSS 渐变 + 弥音立绘（不用图片文件）。 */
+export const BACKGROUND_MIYIN = "miyin";
+/** 背景标识：`custom` —— 用户自选的图片（路径记在 `custom_background`）。 */
+export const BACKGROUND_CUSTOM = "custom";
+
+/**
+ * 背景池里的固定项（与 Go 侧 `internal/config/settings.go` 的取值一一对应）：
+ * 3 张弥音插画 + 3 张 HMCL 壁纸 + 4 张「忘却的旋律」背景。
+ */
+export const BACKGROUND_POOL_IDS = [
+  "miyin-snow",
+  "miyin-mc",
+  "miyin-smile",
+  "wallpaper-2015",
+  "wallpaper-2016",
+  "wallpaper-2021",
+  "melody-1",
+  "melody-2",
+  "melody-3",
+  "melody-4",
+] as const;
+
+/** 一个背景池条目的标识。 */
+export type BackgroundPoolId = (typeof BACKGROUND_POOL_IDS)[number];
+
+/** `Settings.background` 允许的全部取值。 */
+export const BACKGROUND_IDS: string[] = [
+  BACKGROUND_RANDOM,
+  BACKGROUND_MIYIN,
+  BACKGROUND_CUSTOM,
+  ...BACKGROUND_POOL_IDS,
+];
+
+/** 默认背景标识（与 Go 侧的默认值保持一致）。 */
+export const DEFAULT_BACKGROUND = BACKGROUND_RANDOM;
 
 /** 代理模式：自动（环境变量 / 系统代理 / 直连依次尝试）、关闭、手动。 */
 export type ProxyMode = "auto" | "off" | "manual";
@@ -81,11 +122,18 @@ export interface NetworkSettings {
 
 /** 启动器设置（持久化在 Go 侧）。 */
 export interface Settings {
+  /** 界面主题。**固定 `dark`**（界面没有切换入口，保存时也一直写 `dark`）。 */
   theme: ThemeMode;
   /** 启动器内是否使用自定义鼠标指针。**默认开启**。 */
   custom_cursor: boolean;
-  /** 背景标识（`backdrop` 或壁纸文件名）。 */
+  /**
+   * 背景标识：`random`（默认，从背景池随机）| `miyin`（CSS 渐变 + 立绘）| `custom`（自定义图片）
+   * | 背景池里的具体项（`miyin-snow` / `miyin-mc` / `miyin-smile` /
+   * `wallpaper-2015` / `wallpaper-2016` / `wallpaper-2021` / `melody-1`~`melody-4`）。
+   */
   background: string;
+  /** 自定义背景图片的本地路径（`background === "custom"` 时使用）。 */
+  custom_background?: string;
   game_dir: string;
   java_path: string;
   max_memory_mb: number;
@@ -139,6 +187,16 @@ export interface LauncherApi {
   getSettings(): Promise<Settings>;
   saveSettings(settings: Settings): Promise<void>;
 
+  /**
+   * 打开文件选择框挑一张自定义背景。
+   *
+   * 后端会把图片复制进数据目录、把 `background` 设成 `custom` 并落盘，
+   * 然后把图片的 **data URL** 返回给前端直接显示；用户取消选择时返回空串。
+   */
+  pickCustomBackground(): Promise<string>;
+  /** 读取已经保存的自定义背景（data URL）；没设置过或文件丢了返回空串。 */
+  loadCustomBackground(): Promise<string>;
+
   listInstances(): Promise<Instance[]>;
   listAccounts(): Promise<Account[]>;
   addOfflineAccount(name: string): Promise<Account>;
@@ -160,9 +218,10 @@ export interface LauncherApi {
 /** 设置的默认值（后端字段缺失时的兜底）。 */
 export function defaultSettings(): Settings {
   return {
-    theme: "dark",
+    theme: FIXED_THEME,
     custom_cursor: true,
-    background: "backdrop",
+    background: DEFAULT_BACKGROUND,
+    custom_background: "",
     game_dir: "",
     java_path: "",
     max_memory_mb: 2048,
@@ -184,9 +243,11 @@ export function normalizeSettings(raw: unknown): Settings {
   if (!raw || typeof raw !== "object") return base;
   const value = raw as Partial<Settings> & { network?: Partial<NetworkSettings> };
   return {
-    theme: value.theme === "light" ? "light" : "dark",
+    // 界面固定夜间：后端哪怕存了 light 也拉回 dark
+    theme: FIXED_THEME,
     custom_cursor: value.custom_cursor ?? base.custom_cursor,
-    background: value.background ?? base.background,
+    background: normalizeBackground(value.background),
+    custom_background: value.custom_background ?? base.custom_background ?? "",
     game_dir: value.game_dir ?? base.game_dir,
     java_path: value.java_path ?? base.java_path,
     max_memory_mb: value.max_memory_mb ?? base.max_memory_mb,
@@ -205,4 +266,18 @@ export function normalizeSettings(raw: unknown): Settings {
 
 function normalizeProxyMode(mode: unknown): ProxyMode {
   return mode === "off" || mode === "manual" || mode === "auto" ? mode : "auto";
+}
+
+/** `melody-<数字>`：Go 侧按前缀 + 纯数字放行，这里同样宽松。 */
+const MELODY_ID = /^melody-\d+$/;
+
+/**
+ * 背景标识归一化：认不出来的值（旧版的 `backdrop`、手改坏的值等）一律回退到
+ * **默认的 `random`** —— 与 Go 侧 `normalizeBackground` 的口径一致。
+ */
+export function normalizeBackground(id: unknown): string {
+  if (typeof id !== "string") return DEFAULT_BACKGROUND;
+  const value = id.trim().toLowerCase();
+  if (BACKGROUND_IDS.includes(value) || MELODY_ID.test(value)) return value;
+  return DEFAULT_BACKGROUND;
 }

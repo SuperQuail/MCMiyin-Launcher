@@ -1,20 +1,20 @@
-import { DECOR, formatBytes, formatDate, MIYIN } from "../../api/art";
+import { DECOR, formatBytes, formatDate, MIYIN, plainNotes } from "../../api/art";
 import { useAppState, type ViewId } from "../../state/AppState";
 import { Button, Progress } from "../../ui";
 import { Icon, type IconName } from "../../app/icons";
 import "./home.css";
 
-/** 按钟点问个好（中文界面）。 */
+/** 按钟点问好。 */
 function greeting(): string {
   const hour = new Date().getHours();
-  if (hour < 6) return "夜深了";
+  if (hour < 6) return "凌晨好";
   if (hour < 11) return "早上好";
   if (hour < 14) return "中午好";
   if (hour < 18) return "下午好";
   return "晚上好";
 }
 
-/** 快捷入口卡片。 */
+/** 快捷入口卡片：外形是 `.quick` 的布局 CSS，控件是控件层的 `Button`。 */
 function QuickCard({
   icon,
   title,
@@ -27,22 +27,24 @@ function QuickCard({
   onClick: () => void;
 }) {
   return (
-    <button className="quick" type="button" onClick={onClick}>
-      <span className="quick__icon">
-        <Icon name={icon} />
-      </span>
-      <span className="quick__text">
-        <span className="quick__title">{title}</span>
-        <span className="quick__hint">{hint}</span>
-      </span>
-    </button>
+    <div className="quick">
+      <Button variant="text" onClick={onClick}>
+        <span className="quick__icon">
+          <Icon name={icon} />
+        </span>
+        <span className="quick__text">
+          <span className="quick__title">{title}</span>
+          <span className="quick__hint">{hint}</span>
+        </span>
+      </Button>
+    </div>
   );
 }
 
 /**
- * 首页（对齐 HMCL `MainPage`）。
+ * 首页（对齐 HMCL `MainPage`）：左上内容 + 右下角启动区（启动区在外壳里）。
  *
- * 顶部是更新气泡：发现新版本→下载→进度条（进度由后端 `update:progress` 推过来）→
+ * 顶部是更新气泡：发现新版本 → 下载 → 进度条（进度由后端 `update:progress` 推过来）→
  * 下载完成后由外壳弹「重启并安装」。中间是弥音看板娘与快捷入口。
  */
 export function HomeView({ onNavigate }: { onNavigate: (view: ViewId) => void }) {
@@ -51,7 +53,7 @@ export function HomeView({ onNavigate }: { onNavigate: (view: ViewId) => void })
   const latest = check?.latest ?? null;
   const showBubble = Boolean(check?.available && latest);
   const percent = progress && progress.total > 0 ? Math.min(100, (progress.done / progress.total) * 100) : null;
-  const notes = (latest?.notes ?? "").trim();
+  const notes = plainNotes(latest?.notes);
 
   return (
     <div className="page home">
@@ -65,7 +67,7 @@ export function HomeView({ onNavigate }: { onNavigate: (view: ViewId) => void })
               {latest.prerelease && <span className="tag tag--warn">预发行</span>}
             </h3>
             <p className="bubble__meta">
-              发布于 {formatDate(latest.published_at)} · 当前版本 {check?.current || app.version}
+              {formatDate(latest.published_at)} · 当前版本 {check?.current || app.version}
             </p>
             {notes && <p className="bubble__notes">{notes}</p>}
 
@@ -75,18 +77,18 @@ export function HomeView({ onNavigate }: { onNavigate: (view: ViewId) => void })
                 detail={
                   progress && progress.total > 0
                     ? formatBytes(progress.done) + " / " + formatBytes(progress.total)
-                    : "已连接"
+                    : "下载中"
                 }
                 value={percent}
               />
             ) : (
-              <div className="bubble__actions">
+              <div className="row-actions">
                 <Button variant="primary" disabled={downloading} onClick={() => void app.downloadUpdate(latest.version)}>
                   {staged ? "重新下载" : "下载更新"}
                 </Button>
                 {staged && (
                   <Button variant="tonal" onClick={() => void app.applyUpdate()}>
-                    重启并安装
+                    重启安装
                   </Button>
                 )}
                 <Button onClick={() => onNavigate("settings")}>更新设置</Button>
@@ -101,8 +103,8 @@ export function HomeView({ onNavigate }: { onNavigate: (view: ViewId) => void })
           <div className="bubble__body">
             <h3 className="bubble__title">检查更新失败</h3>
             <p className="bubble__meta">{check.error}</p>
-            <div className="bubble__actions">
-              <Button variant="tonal" disabled={checking} onClick={() => void app.checkUpdate()}>
+            <div className="row-actions">
+              <Button variant="tonal" loading={checking} onClick={() => void app.checkUpdate()}>
                 {checking ? "检查中…" : "重试"}
               </Button>
             </div>
@@ -121,8 +123,8 @@ export function HomeView({ onNavigate }: { onNavigate: (view: ViewId) => void })
           </h1>
           <p className="hero__text">
             {app.selectedInstance
-              ? "准备就绪，选中实例是「" + app.selectedInstance.name + "」。"
-              : "还没有选中实例 —— 去实例管理里新建一个，或者导入整合包。"}
+              ? "当前实例：" + app.selectedInstance.name
+              : "当前未选择实例"}
           </p>
 
           <div className="hero__quick">
@@ -130,28 +132,23 @@ export function HomeView({ onNavigate }: { onNavigate: (view: ViewId) => void })
               icon="plus"
               title="安装新游戏"
               hint="原版与加载器"
-              onClick={() => app.notify("info", "安装向导将在下一批接入")}
+              onClick={() => app.notify("info", "功能开发中")}
             />
             <QuickCard
               icon="instances"
               title="实例管理"
-              hint={app.instances.length + " 个实例"}
+              hint="本地实例"
               onClick={() => onNavigate("instances")}
             />
             <QuickCard
               icon="download"
               title="下载"
-              hint="游戏 / 整合包 / 模组"
+              hint="游戏与内容"
               onClick={() => onNavigate("download")}
             />
           </div>
         </div>
       </section>
-
-      {/* ---------- 更新通道说明 ---------- */}
-      <p className="home__footnote">
-        默认只接收正式版更新（预发行版本需要在「启动器设置 → 更新」里手动打开）。
-      </p>
     </div>
   );
 }

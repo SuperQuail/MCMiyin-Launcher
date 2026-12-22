@@ -25,11 +25,20 @@ const (
 )
 
 // 背景取值。
+//
+// random 表示从内置背景池随机挑一张；miyin / miyin-* 是弥音立绘与插画；
+// wallpaper-* 是 HMCL 自带壁纸；melody-* 是「忘却的旋律」启动器背景；
+// custom 表示用户自选的图片（路径记在 CustomBackground）。
 const (
+	BackgroundRandom        = "random"
 	BackgroundMiyin         = "miyin"
+	BackgroundMiyinSnow     = "miyin-snow"
+	BackgroundMiyinMC       = "miyin-mc"
+	BackgroundMiyinSmile    = "miyin-smile"
 	BackgroundWallpaper2015 = "wallpaper-2015"
 	BackgroundWallpaper2016 = "wallpaper-2016"
 	BackgroundWallpaper2021 = "wallpaper-2021"
+	BackgroundCustom        = "custom"
 )
 
 // 代理模式取值。
@@ -42,7 +51,7 @@ const (
 // 默认值集中在这里，Default 与 Normalize 共用，保证两处口径一致。
 const (
 	defaultTheme       = ThemeDark
-	defaultBackground  = BackgroundMiyin
+	defaultBackground  = BackgroundRandom
 	defaultProxyMode   = ProxyAuto
 	defaultMaxMemoryMB = 2048
 	dataDirName        = "data"
@@ -69,9 +78,11 @@ type Settings struct {
 	Theme string `json:"theme"`
 	// CustomCursor 是否在启动器内使用自定义鼠标指针，缺省 true。
 	CustomCursor bool `json:"custom_cursor"`
-	// Background 背景："miyin" | "wallpaper-2015" | "wallpaper-2016" |
-	// "wallpaper-2021"，缺省 "miyin"。
+	// Background 背景："random"（默认，随机背景池）| "miyin" | "miyin-snow" |
+	// "miyin-mc" | "miyin-smile" | "wallpaper-2015|2016|2021" | "melody-N" | "custom"。
 	Background string `json:"background"`
+	// CustomBackground 自定义背景图片的本地路径（Background == "custom" 时使用）。
+	CustomBackground string `json:"custom_background,omitempty"`
 	// GameDir 游戏根目录（其下应是 versions/、libraries/、assets/），
 	// 缺省 <dataDir>/minecraft。
 	GameDir string `json:"game_dir"`
@@ -149,8 +160,8 @@ func (s *Settings) Normalize(dataDir string) {
 
 	s.Theme = normalizeEnum(s.Theme, defaultTheme, ThemeDark, ThemeLight)
 
-	s.Background = normalizeEnum(s.Background, defaultBackground,
-		BackgroundMiyin, BackgroundWallpaper2015, BackgroundWallpaper2016, BackgroundWallpaper2021)
+	s.Background = normalizeBackground(s.Background)
+	s.CustomBackground = strings.TrimSpace(s.CustomBackground)
 
 	if strings.TrimSpace(s.GameDir) == "" {
 		s.GameDir = filepath.Join(dataDir, gameDirName)
@@ -172,6 +183,25 @@ func (s *Settings) Normalize(dataDir string) {
 
 	s.Network.ProxyMode = normalizeEnum(s.Network.ProxyMode, defaultProxyMode, ProxyAuto, ProxyOff, ProxyManual)
 	s.Network.ProxyURL = strings.TrimSpace(s.Network.ProxyURL)
+}
+
+// normalizeBackground 校验背景标识：内置固定值、带前缀的壁纸 / 旋律背景、
+// 以及 random / custom。认不出来就回退到默认（随机背景池）。
+func normalizeBackground(value string) string {
+	v := strings.ToLower(strings.TrimSpace(value))
+	switch v {
+	case BackgroundRandom, BackgroundMiyin, BackgroundMiyinSnow, BackgroundMiyinMC,
+		BackgroundMiyinSmile, BackgroundWallpaper2015, BackgroundWallpaper2016,
+		BackgroundWallpaper2021, BackgroundCustom:
+		return v
+	}
+	if strings.HasPrefix(v, "melody-") {
+		rest := strings.TrimPrefix(v, "melody-")
+		if rest != "" && strings.IndexFunc(rest, func(r rune) bool { return r < '0' || r > '9' }) < 0 {
+			return v
+		}
+	}
+	return defaultBackground
 }
 
 // normalizeEnum 去掉首尾空白并转小写；不在 allowed 里就退回 def。

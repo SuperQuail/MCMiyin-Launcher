@@ -1,5 +1,6 @@
 import { DECOR, loaderIcon, loaderLabel, MIYIN, TITLE_ICON } from "../api/art";
 import { useAppState, type ViewId } from "../state/AppState";
+import { Button } from "../ui";
 import { Icon, type IconName } from "./icons";
 
 /** 账号类型 → 中文名。 */
@@ -16,7 +17,12 @@ export function accountTypeLabel(type: string): string {
   }
 }
 
-/** 侧栏里的一条普通导航项（图标 + 文字）。 */
+/**
+ * 侧栏里的一条普通导航项（图标 + 文字）。
+ *
+ * 控件本身是控件层的 `Button`（text 变体），方块外形与选中态由外层
+ * `.nav__item` 的布局 CSS 给 —— 页面上不手写 `<button>`。
+ */
 function NavItem({
   icon,
   label,
@@ -29,23 +35,22 @@ function NavItem({
   onClick: () => void;
 }) {
   return (
-    <button
-      className={"nav__item" + (active ? " nav__item--on" : "")}
-      type="button"
-      aria-current={active ? "page" : undefined}
-      onClick={onClick}
-    >
-      <Icon name={icon} />
-      <span className="nav__label">{label}</span>
-    </button>
+    <div className={"nav__item" + (active ? " nav__item--on" : "")} aria-current={active ? "page" : undefined}>
+      <Button variant="text" onClick={onClick}>
+        <Icon name={icon} />
+        <span className="nav__label">{label}</span>
+      </Button>
+    </div>
   );
 }
 
 /**
  * 左侧导航栏（对齐 HMCL 的 `RootPage` 左栏）。
  *
- * 三组：**账号**（当前账号卡）、**实例**（当前实例卡 + 实例管理 + 下载）、
- * **设置**（启动器设置）。分类标题是小号大写字母的灰字，条目统一图标 + 文字。
+ * 三组，标题与 HMCL 截图一致：**账号**（当前账号卡）、**游戏**（当前实例卡 +
+ * 实例管理 + 下载）、**通用**（启动器设置）。分类标题是小号大写字母的淡灰字，
+ * 下面压一条细分隔线；账号卡与实例卡点进去分别是账号页与实例设置页
+ * （对应 HMCL 的 `AccountAdvancedListItem` / `GameAdvancedListItem`）。
  */
 export function Sidebar({ view, onNavigate }: { view: ViewId; onNavigate: (view: ViewId) => void }) {
   const app = useAppState();
@@ -58,51 +63,47 @@ export function Sidebar({ view, onNavigate }: { view: ViewId; onNavigate: (view:
       <div className="nav__scroll">
         <div className="nav__group">
           <h2 className="nav__title">账号</h2>
-          <button
-            className={"nav__card" + (view === "accounts" ? " nav__card--on" : "")}
-            type="button"
-            onClick={() => onNavigate("accounts")}
-          >
-            <span className="nav__avatar">
-              {account ? (
-                account.name.slice(0, 1).toUpperCase()
-              ) : (
-                <img src={MIYIN.chibi} alt="" aria-hidden="true" />
-              )}
-            </span>
-            <span className="nav__card-text">
-              <span className="nav__card-name">{account ? account.name : "未登录"}</span>
-              <span className="nav__card-sub">
-                {account ? accountTypeLabel(account.type) : "点击添加账号"}
+          <div className={"nav__card" + (view === "accounts" ? " nav__card--on" : "")}>
+            <Button variant="text" onClick={() => onNavigate("accounts")}>
+              <span className="nav__avatar">
+                {account ? (
+                  account.name.slice(0, 1).toUpperCase()
+                ) : (
+                  <img src={MIYIN.chibi} alt="" aria-hidden="true" />
+                )}
               </span>
-            </span>
-          </button>
+              <span className="nav__card-text">
+                <span className="nav__card-name">{account ? account.name : "未登录"}</span>
+                <span className="nav__card-sub">
+                  {account ? accountTypeLabel(account.type) : "添加账号"}
+                </span>
+              </span>
+            </Button>
+          </div>
         </div>
 
         <div className="nav__group">
-          <h2 className="nav__title">实例</h2>
-          <button
-            className={"nav__card" + (view === "instances" ? " nav__card--on" : "")}
-            type="button"
-            onClick={() => onNavigate("instances")}
-          >
-            <span className="nav__instance-icon">
-              <img
-                src={instanceIcon ?? DECOR.craftTable}
-                alt=""
-                aria-hidden="true"
-                onError={(event) => {
-                  event.currentTarget.src = DECOR.craftTable;
-                }}
-              />
-            </span>
-            <span className="nav__card-text">
-              <span className="nav__card-name">{instance ? instance.name : "还没有实例"}</span>
-              <span className="nav__card-sub">
-                {instance ? instance.version + " · " + loaderLabel(instance.loader) : "去实例管理里新建"}
+          <h2 className="nav__title">游戏</h2>
+          <div className={"nav__card" + (view === "instance" ? " nav__card--on" : "")}>
+            <Button variant="text" onClick={() => onNavigate("instance")}>
+              <span className="nav__instance-icon">
+                <img
+                  src={instanceIcon ?? DECOR.craftTable}
+                  alt=""
+                  aria-hidden="true"
+                  onError={(event) => {
+                    event.currentTarget.src = DECOR.craftTable;
+                  }}
+                />
               </span>
-            </span>
-          </button>
+              <span className="nav__card-text">
+                <span className="nav__card-name">{instance ? instance.name : "未选择实例"}</span>
+                <span className="nav__card-sub">
+                  {instance ? instance.version + " · " + loaderLabel(instance.loader) : "前往实例管理"}
+                </span>
+              </span>
+            </Button>
+          </div>
 
           <NavItem
             icon="instances"
@@ -114,7 +115,7 @@ export function Sidebar({ view, onNavigate }: { view: ViewId; onNavigate: (view:
         </div>
 
         <div className="nav__group">
-          <h2 className="nav__title">设置</h2>
+          <h2 className="nav__title">通用</h2>
           <NavItem
             icon="settings"
             label="启动器设置"

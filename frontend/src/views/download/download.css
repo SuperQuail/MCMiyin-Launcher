@@ -1,21 +1,4 @@
-/* 下载页：左侧分类 + 右侧占位空状态（对齐 HMCL DownloadPage） */
-
-.download__head {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.download__title {
-  margin: 0;
-  font-size: 19px;
-}
-
-.download__sub {
-  margin: 0;
-  font-size: 12.5px;
-  color: var(--on-surface-variant);
-}
+/* 下载页：左侧分类 tab + 右侧列表（对齐 HMCL DownloadPage） */
 
 .download__body {
   display: flex;
@@ -23,70 +6,130 @@
   gap: 16px;
 }
 
-.download__cats {
+/* ---------- 左侧分类：控件层的 Choice 竖过来摆 ---------- */
+
+.dtabs {
   flex: none;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  width: 148px;
-  padding: 6px;
-  border: 1px solid color-mix(in srgb, var(--outline) 50%, transparent);
-  border-radius: var(--radius-md);
-  background: var(--surface-1);
+  width: 168px;
 }
 
-.dcat {
-  display: flex;
+.dtabs .choice {
+  gap: 0;
+}
+
+.dtabs .choice__options {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  gap: 2px;
+  padding: 6px;
+  border: none;
+  border-radius: var(--radius-glass);
+  background: var(--glass-bg);
+  box-shadow: var(--glass-highlight-soft);
+  backdrop-filter: var(--glass-blur-soft);
+  -webkit-backdrop-filter: var(--glass-blur-soft);
+}
+
+.dtabs .choice__option {
+  min-width: 0;
+  flex-direction: row;
+  align-items: center;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--on-surface);
+  transition:
+    background var(--duration) var(--ease),
+    color var(--duration) var(--ease);
+}
+
+.dtabs .choice__option:hover {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--surface-3) 70%, transparent);
+}
+
+.dtabs .choice__option--on,
+.dtabs .choice__option--on:hover {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--accent-soft) 82%, transparent);
+  color: var(--accent);
+}
+
+.dtabs .choice__text {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.dtabs__label {
+  display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 10px;
-  border-radius: var(--radius-sm);
-  font-size: 13px;
-  color: var(--on-surface);
-  text-align: left;
-  transition: background var(--duration) var(--ease);
 }
 
-.dcat:hover {
-  background: var(--surface-2);
-}
+/* ---------- 右侧列表 ---------- */
 
-.dcat--on {
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-weight: 600;
-}
-
-.download__pane {
+.dl-list {
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  padding: 34px 26px;
-  text-align: center;
+  overflow: hidden;
 }
 
-.download__art {
-  width: 96px;
-  height: 96px;
-  object-fit: contain;
+.dl-list__head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 14px 18px 10px;
+  border-bottom: 1px solid var(--glass-line);
 }
 
-.download__pane-title {
+.dl-list__title {
   margin: 0;
-  font-size: 16px;
+  font-size: 15px;
 }
 
-.download__pane-hint {
-  margin: 0;
-  font-size: 12.5px;
+.dl-list__hint {
+  font-size: 12px;
   color: var(--on-surface-variant);
 }
 
-.download__pane-empty {
-  margin: 4px 0 14px;
+/* 列表表头（占位）：告诉用户这里将来是个列表 */
+.dl-list__columns {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) 96px minmax(0, 3fr);
+  gap: 12px;
+  padding: 8px 18px;
+  border-bottom: 1px solid var(--glass-line);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--on-surface-variant);
+}
+
+.dl-list__empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 30px 24px 34px;
+  text-align: center;
+}
+
+.dl-list__art {
+  width: 84px;
+  height: 84px;
+  object-fit: contain;
+}
+
+.dl-list__empty-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.dl-list__empty-text {
+  margin: 0 0 6px;
   max-width: 460px;
   font-size: 12.5px;
   line-height: 1.7;

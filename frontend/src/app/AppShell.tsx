@@ -1,11 +1,12 @@
 import { useLayoutEffect, useRef, useState } from "react";
 
-import { backgroundUrl, formatBytes } from "../api/art";
+import { formatBytes, MIYIN } from "../api/art";
 import { useAppState, type ViewId } from "../state/AppState";
 import { Button, Sheet, Toast } from "../ui";
 import { AccountsView } from "../views/accounts/AccountsView";
 import { DownloadView } from "../views/download/DownloadView";
 import { HomeView } from "../views/home/HomeView";
+import { InstanceView } from "../views/instance/InstanceView";
 import { InstancesView } from "../views/instances/InstancesView";
 import { SettingsView } from "../views/settings/SettingsView";
 import { LaunchPane } from "./LaunchPane";
@@ -22,7 +23,7 @@ import { VIEW_TITLES } from "./nav";
 export function AppShell() {
   const app = useAppState();
   const [view, setView] = useState<ViewId>("home");
-  /** 已经「稍后再说」过的那一个更新包（按 version+archive 认，重新下载会再问一次）。 */
+  /** 已经选过「稍后」的那一个更新包（按 version+archive 认，重新下载会再问一次）。 */
   const [dismissed, setDismissed] = useState<string | null>(null);
   const content = useRef<HTMLElement | null>(null);
 
@@ -36,8 +37,7 @@ export function AppShell() {
     return (
       <div className="boot">
         <div className="boot__spinner" aria-hidden="true" />
-        <p className="boot__title">正在准备启动器…</p>
-        <p className="boot__hint">正在读取设置与实例列表</p>
+        <p className="boot__title">正在启动…</p>
       </div>
     );
   }
@@ -45,16 +45,18 @@ export function AppShell() {
   const staged = app.update.staged;
   const stagedKey = staged ? staged.version + "|" + staged.archive : null;
   const showInstallSheet = staged !== null && stagedKey !== dismissed;
-  // 下载进度：设置页与首页各自有一份，这里只用来看有没有在跑
-  const downloading = app.update.downloading;
+  const backdropUrl = app.background.url;
 
   return (
     <div className="app">
-      <div
-        className="app-backdrop"
-        style={{ backgroundImage: "url(" + backgroundUrl(app.settings.background) + ")" }}
-        aria-hidden="true"
-      />
+      {/* 背景：背景池里的图片（含自定义），或者「弥音渐变 + 立绘」 */}
+      {backdropUrl ? (
+        <div className="app-backdrop" style={{ backgroundImage: "url(" + backdropUrl + ")" }} aria-hidden="true" />
+      ) : (
+        <div className="app-backdrop app-backdrop--miyin" aria-hidden="true">
+          <img className="app-backdrop__art" src={MIYIN.wink} alt="" />
+        </div>
+      )}
 
       <TitleBar title={VIEW_TITLES[view]} />
 
@@ -66,6 +68,7 @@ export function AppShell() {
             {/* 切页时淡入上移，免得页面像被「啪」地换掉 */}
             <div className="view" key={view}>
               {view === "home" && <HomeView onNavigate={go} />}
+              {view === "instance" && <InstanceView onNavigate={go} />}
               {view === "instances" && <InstancesView onNavigate={go} />}
               {view === "download" && <DownloadView />}
               {view === "accounts" && <AccountsView />}
@@ -95,23 +98,22 @@ export function AppShell() {
               <Button
                 onClick={() => {
                   setDismissed(stagedKey);
-                  app.notify("info", "更新包已留在暂存目录，稍后可在设置页安装");
+                  app.notify("info", "更新已暂存，可在设置页安装");
                 }}
               >
-                稍后再说
+                稍后
               </Button>
               <Button variant="primary" onClick={() => void app.applyUpdate()}>
-                重启并安装
+                重启安装
               </Button>
             </>
           }
         >
           <p className="sheet__text">
-            新版本 <strong>{staged.version}</strong> 已经下载完成
-            {staged.bytes ? "（" + formatBytes(staged.bytes) + "）" : ""}
-            。重启启动器后会替换当前版本，设置与实例都不受影响。
+            新版本 <strong>{staged.version}</strong> 已下载完成
+            {staged.bytes ? "（" + formatBytes(staged.bytes) + "）" : ""}。
           </p>
-          {!downloading && <p className="sheet__note">可执行文件：{staged.executable}</p>}
+          <p className="sheet__note">可执行文件：{staged.executable}</p>
         </Sheet>
       )}
     </div>

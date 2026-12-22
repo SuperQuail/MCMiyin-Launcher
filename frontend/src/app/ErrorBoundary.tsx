@@ -1,5 +1,7 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 
+import { Button } from "../ui";
+
 /**
  * 渲染兜底。
  *
@@ -26,17 +28,15 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
       <div className="boot-fail">
         <div className="boot-fail__card">
           <h1 className="boot-fail__title">界面出错了</h1>
-          <p className="boot-fail__text">
-            这是前端自己的问题，不是游戏或账号的问题。把下面这段文本复制下来反馈即可：
-          </p>
+          <p className="boot-fail__text">界面渲染失败，请复制以下信息用于反馈：</p>
           <pre className="boot-fail__reason">
             {error.message}
             {error.stack ? "\n\n" + error.stack : ""}
           </pre>
           <div>
-            <button className="btn btn-primary" type="button" onClick={() => window.location.reload()}>
+            <Button variant="primary" onClick={() => window.location.reload()}>
               重新加载
-            </button>
+            </Button>
           </div>
         </div>
       </div>

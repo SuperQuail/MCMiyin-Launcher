@@ -2,7 +2,7 @@ import { useState } from "react";
 
 import { DECOR } from "../../api/art";
 import { useAppState } from "../../state/AppState";
-import { Button } from "../../ui";
+import { Choice } from "../../ui";
 import { Icon, type IconName } from "../../app/icons";
 import "./download.css";
 
@@ -16,19 +16,19 @@ interface Category {
 
 /** 左侧分类（对齐 HMCL `DownloadPage` 的「游戏 / 内容」两组）。 */
 const CATEGORIES: Category[] = [
-  { id: "game", label: "游戏", icon: "game", art: DECOR.grass, hint: "原版与加载器（Forge / NeoForge / Fabric / Quilt / OptiFine）" },
-  { id: "pack", label: "整合包", icon: "pack", art: DECOR.chest, hint: "本地文件导入，或从远端列表安装" },
-  { id: "mod", label: "模组", icon: "mod", art: DECOR.furnace, hint: "按实例筛选、搜索并安装模组" },
-  { id: "resourcepack", label: "资源包", icon: "pack", art: DECOR.unknownPack, hint: "材质与资源包，装进选中实例" },
-  { id: "shader", label: "光影", icon: "shader", art: DECOR.command, hint: "需要 OptiFine 或 Iris 支持" },
-  { id: "world", label: "世界", icon: "world", art: DECOR.unknownServer, hint: "地图与存档下载" },
+  { id: "game", label: "游戏", icon: "game", art: DECOR.grass, hint: "原版与加载器" },
+  { id: "pack", label: "整合包", icon: "pack", art: DECOR.chest, hint: "整合包文件" },
+  { id: "mod", label: "模组", icon: "mod", art: DECOR.furnace, hint: "模组文件" },
+  { id: "resourcepack", label: "资源包", icon: "pack", art: DECOR.unknownPack, hint: "资源包文件" },
+  { id: "shader", label: "光影", icon: "shader", art: DECOR.command, hint: "光影包文件" },
+  { id: "world", label: "世界", icon: "world", art: DECOR.unknownServer, hint: "地图存档" },
 ];
 
 /**
- * 下载页（对齐 HMCL `DownloadPage`）。
+ * 下载页（对齐 HMCL `DownloadPage`）：**左侧分类 tab + 右侧列表**。
  *
- * 这一批只搭版式：左侧分类能切，右侧是占位空状态 —— 远端版本清单、镜像源、
- * 并发下载队列都在后面的里程碑里。
+ * 左侧 tab 用控件层的 `Choice`（原生 radio）横竖重排成导航栏，右侧是列表骨架 ——
+ * 远端版本清单、镜像源与下载队列都在后面的里程碑里，所以列表现在是空状态。
  */
 export function DownloadView() {
   const app = useAppState();
@@ -37,41 +37,52 @@ export function DownloadView() {
 
   return (
     <div className="page download">
-      <header className="download__head">
-        <h2 className="download__title">下载</h2>
-        <p className="download__sub">
-          {app.selectedInstance
-            ? "下载内容会装到选中实例「" + app.selectedInstance.name + "」"
-            : "还没有选中实例 —— 装内容前先去实例管理里选一个"}
-        </p>
+      <header className="page-head">
+        <div>
+          <h2 className="page-head__title">下载</h2>
+          <p className="page-head__sub">
+            {app.selectedInstance ? "目标实例：" + app.selectedInstance.name : "未选择实例"}
+          </p>
+        </div>
       </header>
 
       <div className="download__body">
-        <nav className="download__cats" aria-label="下载分类">
-          {CATEGORIES.map((item) => (
-            <button
-              key={item.id}
-              className={"dcat" + (item.id === active ? " dcat--on" : "")}
-              type="button"
-              aria-current={item.id === active ? "true" : undefined}
-              onClick={() => setActive(item.id)}
-            >
-              <Icon name={item.icon} />
-              <span>{item.label}</span>
-            </button>
-          ))}
-        </nav>
+        {/* 左侧分类 tab（横排的 Choice 竖过来摆，带图标） */}
+        <div className="dtabs">
+          <Choice
+            name="download-category"
+            value={active}
+            options={CATEGORIES.map((item) => ({
+              value: item.id,
+              label: (
+                <span className="dtabs__label">
+                  <Icon name={item.icon} />
+                  {item.label}
+                </span>
+              ),
+            }))}
+            onChange={setActive}
+          />
+        </div>
 
-        <section className="download__pane card">
-          <img className="download__art" src={category.art} alt="" aria-hidden="true" />
-          <h3 className="download__pane-title">{category.label}</h3>
-          <p className="download__pane-hint">{category.hint}</p>
-          <p className="download__pane-empty">
-            远端列表还没接入 —— 版本清单、镜像源与下载队列会在下一批上来。
-          </p>
-          <Button variant="tonal" onClick={() => app.notify("info", "「" + category.label + "」下载将在下一批接入")}>
-            敬请期待
-          </Button>
+        {/* 右侧列表 */}
+        <section className="dl-list card">
+          <header className="dl-list__head">
+            <h3 className="dl-list__title">{category.label}</h3>
+            <span className="dl-list__hint">{category.hint}</span>
+          </header>
+
+          <div className="dl-list__columns">
+            <span>名称</span>
+            <span>版本</span>
+            <span>说明</span>
+          </div>
+
+          <div className="dl-list__empty">
+            <img className="dl-list__art" src={category.art} alt="" aria-hidden="true" />
+            <p className="dl-list__empty-title">暂无内容</p>
+            <p className="dl-list__empty-text">远端下载源尚未接入。</p>
+          </div>
         </section>
       </div>
     </div>

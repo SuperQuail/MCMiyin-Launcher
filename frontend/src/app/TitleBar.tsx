@@ -1,7 +1,29 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 
 import { TITLE_ICON } from "../api/art";
 import { api } from "../api/bridge";
+import { Button } from "../ui";
+
+/** 一个窗口按钮：控件层是 `Button`，方块外形由外层 `.winctl__slot` 的布局 CSS 给。 */
+function WinButton({
+  title,
+  close = false,
+  onClick,
+  children,
+}: {
+  title: string;
+  close?: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <span className={"winctl__slot" + (close ? " winctl__slot--close" : "")}>
+      <Button variant="text" title={title} onClick={onClick}>
+        {children}
+      </Button>
+    </span>
+  );
+}
 
 /**
  * 自绘标题栏，同时是窗口的拖动区。
@@ -10,7 +32,8 @@ import { api } from "../api/bridge";
  * 得自己画。Wails v2 靠 CSS 变量 `--wails-draggable` 决定哪块能拖：
  * 整条标题栏是 `drag`，窗口按钮那几块改成 `no-drag`，否则按钮点不动。
  *
- * 浏览器演示模式下这几个窗口命令是空操作，按钮照常显示。
+ * 图标是弥音 Q 版（`/miyin/chibi.png`）—— 不用 HMCL 的 logo。
+ * 浏览器演示模式下窗口命令是空操作，按钮照常显示。
  */
 export function TitleBar({ title }: { title: string }) {
   const [maximised, setMaximised] = useState(false);
@@ -50,17 +73,12 @@ export function TitleBar({ title }: { title: string }) {
       <span className="titlebar__view">{title}</span>
 
       <div className="winctl" style={noDrag}>
-        <button className="winctl__btn" type="button" title="最小化" onClick={() => api.windowMinimise()}>
+        <WinButton title="最小化" onClick={() => api.windowMinimise()}>
           <svg viewBox="0 0 12 12" aria-hidden="true">
             <path d="M2.5 6h7" />
           </svg>
-        </button>
-        <button
-          className="winctl__btn"
-          type="button"
-          title={maximised ? "还原" : "最大化"}
-          onClick={toggleMaximise}
-        >
+        </WinButton>
+        <WinButton title={maximised ? "还原" : "最大化"} onClick={toggleMaximise}>
           {maximised ? (
             <svg viewBox="0 0 12 12" aria-hidden="true">
               <rect x="2.5" y="4.5" width="5" height="5" rx="1" />
@@ -71,18 +89,13 @@ export function TitleBar({ title }: { title: string }) {
               <rect x="2.5" y="2.5" width="7" height="7" rx="1.5" />
             </svg>
           )}
-        </button>
-        <button
-          className="winctl__btn winctl__btn--close"
-          type="button"
-          title="关闭"
-          onClick={() => api.windowQuit()}
-        >
+        </WinButton>
+        <WinButton title="关闭" close onClick={() => api.windowQuit()}>
           <svg viewBox="0 0 12 12" aria-hidden="true">
             <path d="M3 3l6 6" />
             <path d="M9 3l-6 6" />
           </svg>
-        </button>
+        </WinButton>
       </div>
     </header>
   );

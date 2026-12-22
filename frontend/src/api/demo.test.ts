@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 
+import { BACKGROUND_POOL, pickRandomBackgroundId, backgroundUrl, BACKGROUND_POOL_SIZE } from "./art";
 import { compareVersions, createDemoApi, DEMO_RELEASES, selectLatestRelease } from "./demo";
-import { defaultSettings, normalizeSettings } from "./types";
+import {
+  BACKGROUND_CUSTOM,
+  BACKGROUND_RANDOM,
+  BACKGROUND_POOL_IDS,
+  defaultSettings,
+  normalizeBackground,
+  normalizeSettings,
+} from "./types";
 
 describe("版本比较", () => {
   it("按数字比较，不按字符串比", () => {
@@ -39,12 +47,13 @@ describe("更新通道过滤", () => {
 });
 
 describe("演示后端", () => {
-  it("默认设置里：接收预发行是关的、自定义指针是开的", () => {
+  it("默认设置里：接收预发行是关的、自定义指针是开的、背景是随机", () => {
     const settings = defaultSettings();
     expect(settings.network.receive_prerelease_updates).toBe(false);
     expect(settings.network.use_mirrors).toBe(true);
     expect(settings.custom_cursor).toBe(true);
     expect(settings.theme).toBe("dark");
+    expect(settings.background).toBe(BACKGROUND_RANDOM);
   });
 
   it("checkUpdate 默认只报正式版", async () => {
@@ -105,6 +114,67 @@ describe("演示后端", () => {
     const instances = await api.listInstances();
     expect(instances.length).toBeGreaterThan(0);
     expect(new Set(instances.map((item) => item.id)).size).toBe(instances.length);
+  });
+
+  it("自定义背景：没挑过时读出来是空串，挑过之后变成内置图并且背景切到 custom", async () => {
+    const api = createDemoApi();
+    // 没挑过：读不到东西，也不该报错
+    expect(await api.loadCustomBackground()).toBe("");
+
+    const url = await api.pickCustomBackground();
+    expect(url).not.toBe("");
+    expect(await api.loadCustomBackground()).toBe(url);
+
+    const settings = await api.getSettings();
+    expect(settings.background).toBe(BACKGROUND_CUSTOM);
+    expect(settings.custom_background).toContain("custom");
+  });
+});
+
+describe("背景池", () => {
+  it("池里有 10 张：3 张弥音插画 + 3 张 HMCL 壁纸 + 4 张忘却的旋律", () => {
+    expect(BACKGROUND_POOL_SIZE).toBe(10);
+    expect(BACKGROUND_POOL).toHaveLength(BACKGROUND_POOL_IDS.length);
+    expect(BACKGROUND_POOL.filter((item) => item.id.startsWith("miyin-"))).toHaveLength(3);
+    expect(BACKGROUND_POOL.filter((item) => item.id.startsWith("wallpaper-"))).toHaveLength(3);
+    expect(BACKGROUND_POOL.filter((item) => item.id.startsWith("melody-"))).toHaveLength(4);
+  });
+
+  it("每张图都有唯一 id 与地址，地址指向已打包的图片", () => {
+    const ids = BACKGROUND_POOL.map((item) => item.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const item of BACKGROUND_POOL) {
+      expect(item.url.startsWith("/")).toBe(true);
+      expect(item.url).toMatch(/\.(jpg|png|webp)$/);
+      expect(backgroundUrl(item.id)).toBe(item.url);
+    }
+  });
+
+  it("随机挑背景总在池里，并且会避开「当前这一张」", () => {
+    const current = BACKGROUND_POOL[0].id;
+    // 一直返回 0 的「随机数」：避开当前这张后应该落到池里的下一张
+    expect(pickRandomBackgroundId(current, () => 0)).toBe(BACKGROUND_POOL[1].id);
+    expect(pickRandomBackgroundId(current, () => 0.999)).toBe(BACKGROUND_POOL[9].id);
+    expect(BACKGROUND_POOL_IDS).toContain(pickRandomBackgroundId());
+    // 不传排除项时按随机数落在池里
+    expect(pickRandomBackgroundId(undefined, () => 0.5)).toBe(BACKGROUND_POOL[5].id);
+  });
+
+  it("归一化：认识 background 池里的值，旧值与乱填的回退到 random", () => {
+    expect(normalizeBackground("miyin-snow")).toBe("miyin-snow");
+    expect(normalizeBackground("MELODY-3")).toBe("melody-3");
+    expect(normalizeBackground("custom")).toBe("custom");
+    expect(normalizeBackground("miyin")).toBe("miyin");
+    // 旧版本的 backdrop / 其它乱填值一律回到默认的随机
+    expect(normalizeBackground("backdrop")).toBe(BACKGROUND_RANDOM);
+    expect(normalizeBackground("")).toBe(BACKGROUND_RANDOM);
+    expect(normalizeBackground(undefined)).toBe(BACKGROUND_RANDOM);
+    expect(normalizeSettings({ background: "backdrop" }).background).toBe(BACKGROUND_RANDOM);
+    expect(normalizeSettings({ background: "melody-2" }).background).toBe("melody-2");
+  });
+
+  it("归一化时把 theme 强行拉回 dark（界面只做夜间调色）", () => {
+    expect(normalizeSettings({ theme: "light" }).theme).toBe("dark");
   });
 });
 

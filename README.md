@@ -10,17 +10,24 @@
 
 | 里程碑 | 内容 | 状态 |
 | --- | --- | --- |
-| M0 | 脚手架与资产搬运 | 进行中 |
-| M1 | 外壳与导航（复刻 HMCL 布局） | 进行中 |
-| M2 | 配置、实例与账号（离线可用） | 进行中 |
+| M0 | 脚手架与资产搬运 | 已完成 |
+| M1 | 外壳与导航（复刻 HMCL 布局） | 已完成 |
+| M2 | 配置、实例与账号（离线可用） | 已完成 |
 | M3 | 下载与安装引擎 | 待开始 |
 | M4 | 启动（Java 探测、参数拼接、日志与崩溃窗口） | 待开始 |
 | M5 | 加载器、微软账号与内容管理 | 待开始 |
 | M6 | 完善与发布（自更新、打包、文档） | 进行中 |
 
-本轮第一批可交付的部分：**更新引擎**（`internal/update`）、**配置 / 实例 / 离线账号**（`internal/config`、`internal/game`、`internal/auth`）、**前端外壳**（`frontend/`）、**CI 与发布流水线**（`.github/workflows/`）。
+第一批已交付：**更新引擎**（`internal/update`）、**配置 / 实例 / 离线账号**（`internal/config`、`internal/game`、`internal/auth`）、**前端外壳**（`frontend/`）、**QuailEgg 版本管理与 CI / 发布流水线**（`.quailegg.toml`、`.changes/`、`.github/workflows/`）。
 
 > 规划文档见 [docs/PLAN.md](docs/PLAN.md)，功能优先级与验收标准都在里面。
+
+## 界面与背景
+
+- 界面按 HMCL 的布局与观感复刻：自定义标题栏、左侧半透明导航栏、内容面板与右下角启动区，高透明液态玻璃、弱边框、方形账号头像。
+- 只保留夜间调色（不做日 / 夜模式切换），控件层沿用 HSCL 的弥音控件。
+- 启动器内鼠标指针使用弥音指针（设置里可关闭，默认开启）；不使用 HMCL logo 与《星际争霸》素材。
+- **随机背景池**（默认 `random`）：3 张弥音插画 + 3 张 HMCL 壁纸 + 4 张「忘却的旋律」启动器背景，共 10 张，每次启动随机一张，设置里可「换一张」；也可以固定某一张、选弥音渐变，或选择**自定义背景图片**（会复制到 `data/backgrounds/`）。
 
 ## 远程更新
 
@@ -61,7 +68,12 @@ pnpm -C frontend test             # 前端（vitest）
 MinecraftMiYinLauncher/
 ├─ .github/workflows/
 │  ├─ ci.yml                 # push/PR 到 main：后端测试、前端构建测试、Windows 完整构建
-│  └─ release.yml            # 打 v* tag：构建绿色版 zip + 创建 GitHub Release
+│  ├─ qegg-release.yml       # QuailEgg 发布流水线：plan / build-windows / version / publish
+│  ├─ qegg-pr.yml            # PR 上跑 qegg check 与发布计划预览
+│  ├─ qegg-pr-comment.yml    # 把发布计划贴回 PR 评论
+│  └─ qegg-status.yml        # 手动查看 QuailEgg 状态
+├─ .quailegg.toml            # QuailEgg 版本与发布配置（Windows 绿色版构建步骤也在里面）
+├─ .changes/                 # 变更记录（每条用户可见改动一个 md）
 ├─ docs/PLAN.md              # 实现规划（M0–M6 里程碑、优先级、风险）
 ├─ main.go                   # Wails 入口
 ├─ app.go                    # 绑定层：把 internal/* 暴露给前端
@@ -75,26 +87,31 @@ MinecraftMiYinLauncher/
 │  └─ auth/                  # 离线账号（M5 起再加微软登录 / authlib-injector）
 ├─ frontend/                 # React 18 + TypeScript + Vite
 │  ├─ src/                   # api / ui 控件层 / styles / app 外壳 / state / views
-│  └─ public/                # 弥音立绘、自定义指针、背景与开屏动画
+│  └─ public/                # 弥音立绘、自定义指针、背景池（backgrounds/）与开屏动画
 └─ reference/                # 本地 HMCL 只读参考，已 .gitignore，不入库
 ```
 
 `internal/` 下还会有（按 M3–M5 逐步加）：`download/`、`launch/`、`java/`、`modloader/`、`modpack/`、`addon/`。
 
-## 发布方式
+## 发布方式（QuailEgg）
 
-推送 `v*` tag 触发 `.github/workflows/release.yml`，在 Windows 上构建并创建 GitHub Release：
+版本管理与发布走 [QuailEgg](https://github.com/SuperQuail/QuailEgg)，与 HSCL 同一套流程：
+
+1. 每个用户可见的改动在 `.changes/` 里放一条记录（`qegg commit` 可自动生成）；`frontend`（npm）与 Go 模块共用同一版本号（`version_scope = "shared"`），标签为 `vX.Y.Z`。
+2. 合入 `main` 后，`qegg-release.yml` 先跑 `plan`：有待发布记录时自动准备版本并开一个发布 PR（`chore(release): vX.Y.Z`）。
+3. 合并发布 PR 后，`publish` 阶段在 Windows 上构建绿色版并创建 GitHub Release，上传 `MCMiyin-Launcher-<version>-win64.zip`。预发行用 `qegg pre` 进入 alpha / beta / rc 通道，对应 tag 会带后缀并标成 prerelease —— 启动器默认只接收正式版。
+
+本地常用命令（qegg ≥ 0.15.0）：
 
 ```bash
-git tag -a v0.2.0 -m "0.2.0"          # 正式版
-git tag -a v0.2.0-alpha.1 -m "..."    # 预发行版
-git push origin v0.2.0
+qegg check          # 校验配置与变更记录
+qegg plan           # 预览下一版本
+qegg commit -m "feat: ..." --body "..."   # 写变更记录并提交
+qegg status         # 查看发布状态
 ```
 
-- 版本号 = tag 去掉前导 `v`：`v0.2.0` → `0.2.0`，`v0.2.0-alpha.1` → `0.2.0-alpha.1`；构建时通过 `-ldflags` 注入 `internal/version.Version`
+- 版本号写回 `frontend/package.json`；构建时再用 `-ldflags` 注入 `internal/version.Version`（Go 模块的版本来自标签，由 QuailEgg 在发布阶段打 tag）
 - 资产名**严格**是 `MCMiyin-Launcher-<version>-win64.zip`（zip 根目录直接是 `MCMiyin-Launcher.exe`），启动器更新器按 `-win64.zip` / `.zip` 找资产，改名会让老版本收不到更新
-- tag 带 `-alpha` / `-beta` / `-rc` 时创建 prerelease，否则是正式版 —— 启动器默认只接收正式版
-- 发布说明优先用 tag 注释（附注 tag），没有就自动生成（最近提交 + 下载说明）
 
 日常提交走 `.github/workflows/ci.yml`：`backend`（ubuntu/windows 矩阵，`go vet` + `go test ./internal/...`）、`frontend`（`pnpm install/build/test`）、`build`（windows-latest 完整 `wails build`，确认 `build/bin/MCMiyin-Launcher.exe` 真的产出）。
 
@@ -103,4 +120,6 @@ git push origin v0.2.0
 - **代码**：MIT
 - `reference/` 是本地 HMCL 源码副本，只读参考，**不入库**
 - 弥音立绘由项目作者提供
-- HMCL 的静态美术（图标、壁纸、加载器图标、装饰图）遵循 HMCL 项目的许可，公开发布前需再复核一次
+- 界面不使用 HMCL 的 logo，也不使用《星际争霸》素材（HSCL 的 SC2 背景未带入）
+- HMCL 的静态美术（壁纸、加载器图标、装饰图）遵循 HMCL 项目的许可，公开发布前需再复核一次
+- 「忘却的旋律」启动器背景图取自 [The-Melody-of-Oblivion-Remake](https://github.com/leiming2333/The-Melody-of-Oblivion-Remake) 仓库（GPL-3.0 项目），公开发布前需再复核素材权利

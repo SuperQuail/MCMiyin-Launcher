@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { useAppState } from "../state/AppState";
+import { Button } from "../ui";
 import { Icon } from "./icons";
 
 /** 下拉菜单里的条目：这一批全是占位，点了只弹提示。 */
@@ -14,7 +15,10 @@ const MENU_ITEMS = [
  * 右下角悬浮的启动区（对齐 HMCL `MainPage` 的 `launchPane`）。
  *
  * 左边是大号圆角启动按钮（有选中实例时把实例名一起写上去，没选实例就是「安装新游戏」），
- * 右边是下拉菜单按钮。**这一批还没接启动引擎** —— 点了先给个 toast 说清楚。
+ * 右边是下拉菜单按钮。启动引擎尚未接入，点击只提示「功能开发中」。
+ *
+ * 两个按钮都是控件层的 `Button`，大圆角外形来自外层 `.launch__go` /
+ * `.launch__more` 的布局 CSS。
  */
 export function LaunchPane() {
   const app = useAppState();
@@ -39,9 +43,9 @@ export function LaunchPane() {
     };
   }, [open]);
 
-  function placeholder(what: string): void {
+  function placeholder(): void {
     setOpen(false);
-    app.notify("info", what + "将在下一批接入");
+    app.notify("info", "功能开发中");
   }
 
   return (
@@ -49,43 +53,32 @@ export function LaunchPane() {
       {open && (
         <ul className="launch__menu" role="menu">
           {MENU_ITEMS.map((item) => (
-            <li key={item.id}>
-              <button
-                className="launch__menu-item"
-                type="button"
-                role="menuitem"
-                onClick={() => placeholder("「" + item.label + "」")}
-              >
+            <li key={item.id} className="launch__menu-item">
+              <Button variant="text" onClick={() => placeholder()}>
                 {item.label}
-              </button>
+              </Button>
             </li>
           ))}
         </ul>
       )}
 
       <div className="launch__bar">
-        <button
-          className="launch__go"
-          type="button"
-          onClick={() =>
-            placeholder(instance ? "启动「" + instance.name + "」" : "安装新游戏")
-          }
-        >
-          <span className="launch__go-title">{instance ? "启动游戏" : "安装新游戏"}</span>
-          <span className="launch__go-sub">
-            {instance ? instance.name : "还没有实例，先去新建一个"}
-          </span>
-        </button>
-        <button
-          className="launch__more"
-          type="button"
-          title="更多启动选项"
-          aria-haspopup="menu"
-          aria-expanded={open}
-          onClick={() => setOpen((value) => !value)}
-        >
-          <Icon name="caret" />
-        </button>
+        <div className="launch__go">
+          <Button variant="primary" size="lg" onClick={() => placeholder()}>
+            <span className="launch__go-text">
+              <span className="launch__go-title">{instance ? "启动游戏" : "安装新游戏"}</span>
+              <span className="launch__go-sub">
+                {instance ? instance.name : "未选择实例"}
+              </span>
+            </span>
+          </Button>
+        </div>
+
+        <div className="launch__more">
+          <Button variant="outline" title="更多启动选项" onClick={() => setOpen((value) => !value)}>
+            <Icon name="caret" />
+          </Button>
+        </div>
       </div>
     </div>
   );

@@ -1,0 +1,247 @@
+/* ============================================================
+ * 液态玻璃层（叠加在 base.css 与控件层之上）
+ *
+ * 只改样式，不动控件结构：`.card` / `.sheet` / `.toast` / `.btn*` / `.field input`
+ * 这些类名仍是控件层与 base.css 定的，这里只把它们的背景、边框、阴影换成
+ * tokens.css 里的 `--glass-*` 令牌。
+ *
+ * 质感对齐 HMCL 原版截图：**高透明度、几乎没有实线边框** —— 卡片/弹窗/输入框一律
+ * `border: none`（或 1px 极淡高光），分层靠「半透明深色 + 背景模糊 + 柔和外阴影」。
+ * 顺序上这个文件在 main.tsx 里**最后**引入，所以能盖过 base.css 与 toast.css。
+ * ============================================================ */
+
+/* ---------- 卡片 ---------- */
+
+.card {
+  border: none;
+  border-radius: var(--radius-glass);
+  background: var(--glass-bg);
+  box-shadow: var(--glass-shadow), var(--glass-highlight);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  transition:
+    background var(--duration) var(--ease),
+    border-color var(--duration) var(--ease),
+    box-shadow var(--duration) var(--ease);
+}
+
+/* ---------- 遮罩弹窗 ---------- */
+
+.sheet {
+  background: var(--glass-scrim);
+  backdrop-filter: blur(6px) saturate(1.1);
+  -webkit-backdrop-filter: blur(6px) saturate(1.1);
+}
+
+.sheet__card {
+  border: none;
+  border-radius: var(--radius-glass);
+  background: var(--glass-bg-strong);
+  box-shadow: var(--glass-shadow-pop), var(--glass-highlight);
+  backdrop-filter: var(--glass-blur-strong);
+  -webkit-backdrop-filter: var(--glass-blur-strong);
+}
+
+/* ---------- 提示（Toast） ---------- */
+
+.toast {
+  border: none;
+  border-radius: var(--radius-glass);
+  background: var(--glass-bg-strong);
+  box-shadow: var(--glass-shadow-pop), var(--glass-highlight);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+}
+
+.toast__action {
+  background: color-mix(in srgb, var(--accent-soft) 82%, transparent);
+}
+
+/* ---------- 按钮 ---------- */
+
+.btn {
+  /* HMCL 的按钮是小圆角（截图里约 8px），不是药丸 */
+  border-radius: 8px;
+  transition:
+    background var(--duration) var(--ease),
+    border-color var(--duration) var(--ease),
+    box-shadow var(--duration) var(--ease),
+    transform var(--duration) var(--ease);
+}
+
+/* 主按钮：品牌色玻璃 + 顶部亮边 */
+.btn-primary {
+  background: color-mix(in srgb, var(--accent) 88%, transparent);
+  box-shadow: var(--glass-shadow), inset 0 1px 0 0 rgba(255, 255, 255, 0.28);
+  backdrop-filter: var(--glass-blur-soft);
+  -webkit-backdrop-filter: var(--glass-blur-soft);
+}
+
+.btn-primary:not(:disabled):hover {
+  background: color-mix(in srgb, var(--accent-hover) 92%, transparent);
+  box-shadow: var(--glass-shadow-hover), inset 0 1px 0 0 rgba(255, 255, 255, 0.32);
+}
+
+.btn-primary:not(:disabled):active {
+  background: var(--accent-pressed);
+  box-shadow: var(--glass-shadow), inset 0 1px 0 0 rgba(255, 255, 255, 0.18);
+}
+
+.btn-tonal {
+  background: color-mix(in srgb, var(--accent-soft) 66%, transparent);
+  box-shadow: var(--glass-highlight-soft);
+  backdrop-filter: var(--glass-blur-soft);
+  -webkit-backdrop-filter: var(--glass-blur-soft);
+}
+
+.btn-tonal:not(:disabled):hover {
+  background: color-mix(in srgb, var(--accent-soft) 84%, transparent);
+}
+
+/* 描边按钮也不要边框：改用一层淡淡的底色 + 顶部高光 */
+.btn-outline {
+  border: none;
+  background: var(--glass-input);
+  color: var(--on-surface);
+  box-shadow: var(--glass-highlight-soft);
+  backdrop-filter: var(--glass-blur-soft);
+  -webkit-backdrop-filter: var(--glass-blur-soft);
+}
+
+.btn-outline:not(:disabled):hover {
+  background: var(--glass-hover);
+  box-shadow: var(--glass-shadow-hover), var(--glass-highlight-soft);
+}
+
+.btn-danger {
+  background: color-mix(in srgb, var(--danger-soft) 74%, transparent);
+  box-shadow: var(--glass-highlight-soft);
+}
+
+.btn-danger:not(:disabled):hover {
+  background: var(--danger-soft);
+}
+
+.btn-text:not(:disabled):hover {
+  background: var(--glass-tint);
+}
+
+/* ---------- 输入 / 下拉 / 折叠面板 ---------- */
+
+.field input,
+.field select,
+.field textarea,
+.text-input {
+  border-color: transparent;
+  background: var(--glass-input);
+  backdrop-filter: var(--glass-blur-soft);
+  -webkit-backdrop-filter: var(--glass-blur-soft);
+  transition:
+    border-color var(--duration) var(--ease),
+    background var(--duration) var(--ease),
+    box-shadow var(--duration) var(--ease);
+}
+
+.field input:hover,
+.field select:hover,
+.field textarea:hover,
+.text-input:hover {
+  border-color: transparent;
+  background: var(--glass-hover);
+}
+
+.field input:focus,
+.field select:focus,
+.field textarea:focus,
+.text-input:focus {
+  border-color: transparent;
+  background: var(--glass-bg);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.sel__trigger {
+  border-color: transparent;
+  background: var(--glass-input);
+  box-shadow: var(--glass-highlight-soft);
+  backdrop-filter: var(--glass-blur-soft);
+  -webkit-backdrop-filter: var(--glass-blur-soft);
+}
+
+.sel__trigger:hover {
+  border-color: transparent;
+  background: var(--glass-hover);
+}
+
+.sel__popup {
+  border-color: transparent;
+  border-radius: var(--radius-glass);
+  background: var(--glass-bg-strong);
+  box-shadow: var(--glass-shadow-pop), var(--glass-highlight);
+  backdrop-filter: var(--glass-blur-strong);
+  -webkit-backdrop-filter: var(--glass-blur-strong);
+}
+
+.disclosure {
+  border-color: transparent;
+  border-radius: var(--radius-glass);
+  background: var(--glass-input);
+  backdrop-filter: var(--glass-blur-soft);
+  -webkit-backdrop-filter: var(--glass-blur-soft);
+}
+
+/* 复选 / 单选外观也去掉硬边，靠底色区分 */
+.checkbox__box {
+  border-color: var(--glass-line);
+  background: var(--glass-input);
+}
+
+.choice__option {
+  border-color: transparent;
+  background: var(--glass-input);
+  box-shadow: var(--glass-highlight-soft);
+}
+
+.choice__option:hover {
+  border-color: transparent;
+  background: var(--glass-hover);
+}
+
+.choice__option--on {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 70%, transparent);
+}
+
+/* ---------- 进度条 ---------- */
+
+.progress__track {
+  background: rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+
+.progress__bar {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--accent) 82%, transparent),
+    var(--accent)
+  );
+  box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+/* 减少动效时把模糊也压掉一半：低端机上整屏 backdrop-filter 是有代价的 */
+@media (prefers-reduced-transparency: reduce) {
+  .card,
+  .sheet__card,
+  .toast,
+  .btn,
+  .field input,
+  .field select,
+  .field textarea,
+  .text-input,
+  .sel__trigger,
+  .sel__popup,
+  .disclosure {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
