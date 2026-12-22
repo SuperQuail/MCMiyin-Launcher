@@ -1,0 +1,181 @@
+/* 首页：更新气泡 + 弥音看板娘 + 快捷入口 */
+
+/* ---------- 顶部更新气泡 ---------- */
+
+.bubble {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 16px 20px;
+}
+
+.bubble--warn {
+  border-color: color-mix(in srgb, var(--warning) 45%, transparent);
+}
+
+.bubble__art {
+  flex: none;
+  width: 64px;
+  height: 64px;
+  object-fit: contain;
+  image-rendering: auto;
+}
+
+.bubble__body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bubble__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 15px;
+}
+
+.bubble__meta {
+  margin: 0;
+  font-size: 12px;
+  color: var(--on-surface-variant);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 更新说明：只露几行，长了自己滚 */
+.bubble__notes {
+  margin: 0;
+  max-height: 84px;
+  overflow-y: auto;
+  font-size: 12.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  color: var(--on-surface-variant);
+}
+
+.bubble__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+/* ---------- 欢迎区 ---------- */
+
+.hero {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  padding: 22px 26px;
+}
+
+.hero__art {
+  flex: none;
+  width: 208px;
+  height: 208px;
+  object-fit: contain;
+  /* 立绘自带白底：圆角一下，深色主题上才不像贴了张白纸 */
+  border-radius: var(--radius-lg);
+  background: #ffffff;
+}
+
+.hero__body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.hero__eyebrow {
+  margin: 0;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.hero__title {
+  margin: 0;
+  font-size: 22px;
+  line-height: 1.3;
+}
+
+.hero__text {
+  margin: 0;
+  font-size: 13px;
+  color: var(--on-surface-variant);
+}
+
+.hero__quick {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.quick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--outline) 55%, transparent);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  text-align: left;
+  transition:
+    border-color var(--duration) var(--ease),
+    background var(--duration) var(--ease),
+    transform var(--duration) var(--ease);
+}
+
+.quick:hover {
+  border-color: var(--accent);
+  background: var(--accent-softer);
+  transform: translateY(-1px);
+}
+
+.quick__icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+  color: var(--accent);
+}
+
+.quick__text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.quick__title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.quick__hint {
+  font-size: 11.5px;
+  color: var(--on-surface-variant);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.home__footnote {
+  margin: 0;
+  font-size: 12px;
+  color: var(--on-surface-variant);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .quick:hover {
+    transform: none;
+  }
+}

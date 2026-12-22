@@ -1,0 +1,110 @@
+/* 下拉选择。
+ *
+ * HSCL 那份用的是 Tailwind 原子类；这里不引 Tailwind，所以把同样的观感
+ * 写成普通 CSS 类 —— 结构与 API 一字不改，只换 class 名。
+ */
+
+.sel {
+  position: relative;
+  display: inline-block;
+  width: 100%;
+  text-align: left;
+}
+
+.sel__trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-width: 9.5rem;
+  padding: 6px 12px;
+  border: 1px solid color-mix(in srgb, var(--outline) 85%, transparent);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--on-surface);
+  font-size: 12.5px;
+  transition: border-color var(--duration) var(--ease);
+}
+
+.sel__trigger:hover {
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+}
+
+.sel__trigger--open {
+  border-color: var(--accent);
+}
+
+.sel__trigger:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.sel__value {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.sel__caret {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  opacity: 0.7;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.sel__popup {
+  margin: 0;
+  padding: 4px;
+  max-height: 16rem;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid color-mix(in srgb, var(--outline) 80%, transparent);
+  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+  box-shadow: var(--shadow-2);
+}
+
+.sel__empty {
+  padding: 8px 12px;
+  font-size: 12px;
+  color: var(--on-surface-variant);
+}
+
+.sel__option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 6px 12px;
+  border-radius: var(--radius-xs);
+  font-size: 12.5px;
+  text-align: left;
+  color: var(--on-surface);
+}
+
+.sel__option--hot {
+  background: var(--surface-2);
+}
+
+.sel__option--on {
+  color: var(--accent);
+}
+
+.sel__option-label {
+  width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.sel__option-hint {
+  font-size: 11px;
+  color: var(--on-surface-variant);
+}

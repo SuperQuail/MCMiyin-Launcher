@@ -1,0 +1,477 @@
+/* 弥音启动器 —— 基础样式与通用控件 */
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI",
+    "PingFang SC", "HarmonyOS Sans SC", system-ui, sans-serif;
+  color: var(--on-surface);
+  background: var(--surface);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+/* 深空背景：优先使用战役美术资产，缺失时退回渐变 */
+.app-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  background-color: #0c0a18;
+  background-image:
+    radial-gradient(1100px 620px at 12% -10%, rgba(59, 108, 224, 0.55), transparent 62%),
+    radial-gradient(900px 520px at 105% 12%, rgba(30, 110, 190, 0.5), transparent 58%),
+    radial-gradient(700px 500px at 60% 110%, rgba(50, 90, 200, 0.38), transparent 60%),
+    linear-gradient(165deg, #0b0918 0%, #171236 46%, #0a1024 100%);
+}
+
+.app-backdrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  backdrop-filter: blur(2px);
+}
+
+/* 壁纸层（可选，由设置决定） */
+.app-wallpaper {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background-size: cover;
+  background-position: center;
+  opacity: 0.5;
+  filter: saturate(1.05) blur(1px);
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  border: none;
+  background: none;
+}
+
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+/* ---------- 通用控件 ---------- */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 18px;
+  border-radius: var(--radius-pill);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  transition: background var(--duration) var(--ease), box-shadow var(--duration) var(--ease),
+    transform var(--duration) var(--ease);
+  white-space: nowrap;
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: var(--shadow-1);
+}
+
+.btn-primary:not(:disabled):hover {
+  background: var(--accent-hover);
+  box-shadow: var(--shadow-2);
+}
+
+.btn-primary:not(:disabled):active {
+  background: var(--accent-pressed);
+  transform: translateY(1px);
+}
+
+.btn-tonal {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.btn-tonal:not(:disabled):hover {
+  filter: brightness(0.97);
+}
+
+.btn-text {
+  color: var(--accent);
+  padding: 0 12px;
+}
+
+.btn-text:not(:disabled):hover {
+  background: var(--accent-softer);
+}
+
+.btn-outline {
+  border: 1px solid var(--outline);
+  background: var(--surface-1);
+  color: var(--on-surface);
+}
+
+.btn-outline:not(:disabled):hover {
+  border-color: var(--outline-strong);
+}
+
+.btn-success {
+  color: var(--success);
+  background: color-mix(in srgb, var(--success-soft) 82%, transparent);
+  border: 1px solid color-mix(in srgb, var(--success) 35%, transparent);
+}
+
+.btn-success:not(:disabled):hover {
+  background: var(--success-soft);
+}
+
+.btn-danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.btn-lg {
+  height: 46px;
+  padding: 0 26px;
+  font-size: 15px;
+}
+
+.text-input {
+  width: 100%;
+  height: 40px;
+  padding: 0 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--outline);
+  background: var(--surface-1);
+  outline: none;
+  transition: border-color var(--duration) var(--ease), box-shadow var(--duration) var(--ease);
+}
+
+.text-input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+/* ---------- 卡片 ---------- */
+
+.card {
+  background: var(--surface-1);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-1);
+  border: 1px solid color-mix(in srgb, var(--outline) 45%, transparent);
+}
+
+/* ---------- 滚动条 ---------- */
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--outline-strong) 70%, transparent);
+  border-radius: var(--radius-pill);
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--outline-strong);
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* ---------- 遮罩弹窗 ----------
+ *
+ * 放在全局而不是某个组件里：这几个类被外壳（react/app/*）与多个视图共用。
+ * 之前它们写在 SlotMenuView 的 <style scoped> 里，外壳用同名类时**完全没有样式**
+ * （弹窗会变成一个堆在页面末尾的普通方块），踩过一次。
+ */
+
+.sheet {
+  position: fixed;
+  /* 顶栏也是标题栏（关掉了系统边框）：遮罩从顶栏下沿开始，弹窗才不会压住页签/窗口按钮 */
+  inset: var(--header-height) 0 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(12, 18, 32, 0.45);
+  backdrop-filter: blur(3px);
+}
+
+.sheet__card {
+  width: min(460px, 92vw);
+  /* 弹窗最高只能占满顶栏以下的一屏（.sheet 上下各有 24px 内边距）—— 内容再多也不许溢出屏幕 */
+  max-height: calc(100vh - var(--header-height) - 48px);
+  display: flex;
+  flex-direction: column;
+  padding: 20px 22px;
+  border-radius: var(--radius-lg);
+  background: var(--surface-1);
+  box-shadow: var(--shadow-3);
+  /* 手写 .sheet__card 的老弹窗没有 .sheet__body，退化成整张卡片滚动 */
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* 内容区：超长时只滚这里，标题与底部按钮固定不动 */
+.sheet__body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.sheet__title {
+  flex: none;
+  margin: 0 0 6px;
+  font-size: 17px;
+}
+
+.sheet__note,
+.sheet__text {
+  margin: 0 0 14px;
+  font-size: 12.5px;
+  line-height: 1.75;
+  color: var(--on-surface-variant);
+}
+
+.sheet__actions {
+  flex: none;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+/* 圆标 + 图标：更新完成提示用 */
+.sheet__badge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  margin-bottom: 14px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+}
+
+.sheet__icon {
+  width: 26px;
+  height: 26px;
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* ---------- 运行中的面板清单（退出确认框） ---------- */
+.run-list {
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.run-list li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 12px;
+  border: 1px solid var(--outline);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-size: 12.5px;
+}
+
+.run-list__dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--success);
+  box-shadow: 0 0 0 3px var(--success-soft);
+}
+
+.run-list__name {
+  font-weight: 600;
+}
+
+.run-list__addr {
+  margin-left: auto;
+  color: var(--on-surface-variant);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 按钮的处理中状态（react/ui/Button 的 loading）---------- */
+.btn--loading {
+  position: relative;
+  cursor: progress;
+}
+.btn__spinner {
+  display: inline-block;
+  width: 0.85em;
+  height: 0.85em;
+  margin-right: 6px;
+  vertical-align: -0.08em;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: btn-spin 0.7s linear infinite;
+}
+@keyframes btn-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .btn__spinner {
+    animation-duration: 2.4s;
+  }
+}
+
+
+/* ---------- 页面壳（设置页 / 存档页共用）----------
+ *
+ * 版式原语，不属于某个页面：page 管页宽与间距，card panel 是那种不透明的面板
+ * （背景壁纸不会透过来），panel__head 是「标题 + 右上操作」那一行。
+ * 之前写在 settings.css 里，别的页面要用就只能 import 别人的样式文件。
+ */
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  max-width: 900px;
+  margin: 0 auto;
+}
+
+.panel {
+  padding: 20px 24px 22px;
+}
+
+.panel__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+
+.panel__title {
+  margin: 0;
+  font-size: 16px;
+}
+
+.panel__actions {
+  display: flex;
+  gap: 6px;
+}
+
+/* ---------- 启动兜底：加载中 / 启动失败 ----------
+ *
+ * 这两页要在**外壳之外**能看：启动阶段 React 还可能是空的，.app 那套样式用不上。
+ * 由两处渲染，所以样式必须放全局：
+ * 1. react/app/BootGate.tsx（等后端准备数据）与 react/app/ErrorBoundary.tsx；
+ * 2. react/app/startup.ts 里手写的那页 DOM —— React 已经死了时才走它。
+ */
+.boot,
+.boot-fail {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px;
+  background: var(--surface);
+  color: var(--on-surface);
+}
+
+.boot {
+  flex-direction: column;
+  gap: 8px;
+  text-align: center;
+}
+
+.boot__spinner {
+  width: 22px;
+  height: 22px;
+  border: 2px solid currentcolor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  opacity: 0.6;
+  animation: btn-spin 0.7s linear infinite;
+}
+
+.boot__title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.boot__hint {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--on-surface-variant);
+}
+
+.boot-fail__card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 560px;
+}
+
+.boot-fail__title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.boot-fail__text {
+  margin: 0;
+  font-size: 13px;
+  color: var(--on-surface-variant);
+}
+
+/* 原始错误文本：等宽、可选中、超长自己滚 */
+.boot-fail__reason {
+  max-height: 180px;
+  margin: 0;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #0e1220;
+  color: #b9c4dd;
+  font: 12px/1.55 ui-monospace, Consolas, monospace;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}

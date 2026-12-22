@@ -1,0 +1,135 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# 同一分支/PR 上旧任务一律取消，省额度也省等待
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # 后端：只跑 internal/... 里的纯 Go 包。
+  # 根包 main.go 需要 Wails 与 embed frontend/dist，交给下面的 build job。
+  backend:
+    name: 后端测试 (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: go vet ./internal/...
+        run: go vet ./internal/...
+
+      - name: go test ./internal/...
+        run: go test ./internal/...
+
+  # 前端：类型检查 + 打包 + 单测
+  frontend:
+    name: 前端构建与测试
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: 安装 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: 安装依赖
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+
+      - name: 打包
+        working-directory: frontend
+        run: pnpm build
+
+      - name: 单元测试
+        working-directory: frontend
+        run: pnpm test
+
+  # 桌面端：Windows 上验证完整构建（前端产物要先进 build/bin 再 go build）。
+  # 这里跑一遍 wails build，确保 PR 不会悄悄把发布构建弄坏。
+  build:
+    name: 完整构建 (windows)
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: 安装 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      # main.go 里是 //go:embed all:frontend/dist，目录不存在的话 go build 直接失败，
+      # 所以这一步必须先于 wails build / go build。
+      - name: 前端产物
+        shell: bash
+        run: |
+          pnpm -C frontend install --frozen-lockfile
+          pnpm -C frontend build
+
+      - name: 安装 Wails CLI
+        shell: bash
+        run: |
+          go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.4
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: wails build
+        shell: bash
+        run: wails build -skipbindings -platform windows/amd64
+
+      - name: 确认产物存在
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = 'build/bin/MCMiyin-Launcher.exe'
+          if (-not (Test-Path $exe)) { throw "没找到 $exe" }
+          $size = (Get-Item $exe).Length / 1MB
+          Write-Host "产物: $exe ($([math]::Round($size, 2)) MB)"
+
+      - name: 上传构建产物（排查用）
+        uses: actions/upload-artifact@v4
+        with:
+          name: MCMiyin-Launcher-ci-win64
+          path: build/bin/MCMiyin-Launcher.exe
+          if-no-files-found: error
+          retention-days: 7

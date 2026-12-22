@@ -1,0 +1,227 @@
+/* 设置页：四个分区卡片（更新 / 外观 / 游戏 / 关于） */
+
+.set-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.set-version {
+  font-size: 12px;
+  color: var(--on-surface-variant);
+  font-variant-numeric: tabular-nums;
+}
+
+.set-note {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--on-surface-variant);
+}
+
+.set-sub {
+  margin: 4px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--on-surface);
+}
+
+.set-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.set-hint {
+  font-size: 12px;
+  color: var(--on-surface-variant);
+}
+
+.set-hint--dirty {
+  color: var(--warning);
+  font-weight: 600;
+}
+
+.set-ok {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--success);
+}
+
+.set-warn {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
+.set-switches {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.set-divider {
+  height: 1px;
+  margin: 4px 0;
+  border: 0;
+  background: color-mix(in srgb, var(--outline) 55%, transparent);
+}
+
+/* ---------- 检查更新的结果卡 ---------- */
+
+.release {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid color-mix(in srgb, var(--outline) 55%, transparent);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+
+.release__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.release__version {
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.release__date {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--on-surface-variant);
+  font-variant-numeric: tabular-nums;
+}
+
+.release__notes {
+  margin: 0;
+  max-height: 168px;
+  overflow-y: auto;
+  font-size: 12.5px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  color: var(--on-surface-variant);
+}
+
+/* ---------- 更新日志（折叠面板里） ---------- */
+
+.set-log {
+  max-height: 200px;
+  overflow: auto;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-3);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.set-log__line {
+  margin: 0;
+  font-family: ui-monospace, Consolas, monospace;
+  color: var(--on-surface-variant);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- 背景选择 ---------- */
+
+.bgpick {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.bgpick__item {
+  position: relative;
+  height: 84px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--outline) 60%, transparent);
+  border-radius: var(--radius-md);
+  background-color: var(--surface-2);
+  background-size: cover;
+  background-position: center;
+  transition:
+    border-color var(--duration) var(--ease),
+    transform var(--duration) var(--ease);
+}
+
+.bgpick__item:hover {
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+
+.bgpick__item--on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.bgpick__label {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 4px 8px;
+  background: rgba(8, 12, 22, 0.55);
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 600;
+  text-align: left;
+}
+
+/* ---------- 关于 ---------- */
+
+.about {
+  display: flex;
+  align-items: flex-start;
+  gap: 20px;
+}
+
+.about__art {
+  flex: none;
+  width: 132px;
+  height: 132px;
+  object-fit: contain;
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+
+.about__text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.about__name {
+  margin: 0;
+  font-size: 15px;
+}
+
+.about__line {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--on-surface-variant);
+  font-variant-numeric: tabular-nums;
+}
+
+.about__note {
+  margin: 6px 0 10px;
+  max-width: 560px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--on-surface-variant);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bgpick__item:hover {
+    transform: none;
+  }
+}

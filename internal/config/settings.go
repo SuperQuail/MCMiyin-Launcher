@@ -1,0 +1,274 @@
+// Package config 管理「弥音版 Minecraft 启动器」的启动器级配置（settings.json）。
+//
+// 目录约定：便携版把数据放在可执行文件同目录下的 data/ 里，
+// 因此所有读写函数都接受一个 dataDir 参数，方便调用方（以及单元测试）
+// 指定具体位置，而不依赖当前的进程状态。
+//
+// 配置文件为 <dataDir>/settings.json，读取时「缺字段用默认值补齐」，
+// 写入时走「临时文件 + rename」的原子替换，避免写到一半崩溃留下半个文件。
+package config
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// 主题取值。
+const (
+	ThemeDark  = "dark"
+	ThemeLight = "light"
+)
+
+// 背景取值。
+const (
+	BackgroundMiyin         = "miyin"
+	BackgroundWallpaper2015 = "wallpaper-2015"
+	BackgroundWallpaper2016 = "wallpaper-2016"
+	BackgroundWallpaper2021 = "wallpaper-2021"
+)
+
+// 代理模式取值。
+const (
+	ProxyAuto   = "auto"
+	ProxyOff    = "off"
+	ProxyManual = "manual"
+)
+
+// 默认值集中在这里，Default 与 Normalize 共用，保证两处口径一致。
+const (
+	defaultTheme       = ThemeDark
+	defaultBackground  = BackgroundMiyin
+	defaultProxyMode   = ProxyAuto
+	defaultMaxMemoryMB = 2048
+	dataDirName        = "data"
+	settingsFileName   = "settings.json"
+	gameDirName        = "minecraft"
+)
+
+// Network 是网络相关设置。
+type Network struct {
+	// ProxyMode 代理模式："auto" | "off" | "manual"，缺省 "auto"。
+	ProxyMode string `json:"proxy_mode"`
+	// ProxyURL 手动代理地址（如 http://127.0.0.1:7890），仅 "manual" 时有意义。
+	ProxyURL string `json:"proxy_url,omitempty"`
+	// UseMirrors 是否优先使用国内镜像源（BMCLAPI 等），缺省 true。
+	UseMirrors bool `json:"use_mirrors"`
+	// ReceivePrereleaseUpdates 是否接收预发行（alpha/beta）启动器更新，缺省 false ——
+	// 默认只接收正式版。
+	ReceivePrereleaseUpdates bool `json:"receive_prerelease_updates"`
+}
+
+// Settings 是启动器全局配置，对应 <dataDir>/settings.json。
+type Settings struct {
+	// Theme 界面主题："dark" | "light"，缺省 "dark"。
+	Theme string `json:"theme"`
+	// CustomCursor 是否在启动器内使用自定义鼠标指针，缺省 true。
+	CustomCursor bool `json:"custom_cursor"`
+	// Background 背景："miyin" | "wallpaper-2015" | "wallpaper-2016" |
+	// "wallpaper-2021"，缺省 "miyin"。
+	Background string `json:"background"`
+	// GameDir 游戏根目录（其下应是 versions/、libraries/、assets/），
+	// 缺省 <dataDir>/minecraft。
+	GameDir string `json:"game_dir"`
+	// JavaPath 手动指定的 java 可执行文件；空字符串表示自动探测。
+	JavaPath string `json:"java_path"`
+	// MaxMemoryMB 全局最大内存（MB），缺省 2048。
+	MaxMemoryMB int `json:"max_memory_mb"`
+	// JVMArgs 全局附加 JVM 参数。
+	JVMArgs []string `json:"jvm_args"`
+	// SelectedInstance 当前选中的实例（game.Instance.ID）；空表示未选择。
+	SelectedInstance string `json:"selected_instance"`
+	// SelectedAccount 当前选中的账号（auth.Account.ID）；空表示未选择。
+	SelectedAccount string `json:"selected_account"`
+	// Network 网络相关设置。
+	Network Network `json:"network"`
+}
+
+// DataDir 返回便携版数据目录：可执行文件同目录下的 data/，不存在则创建。
+//
+// 返回的是绝对路径。若可执行文件路径无法解析（极罕见），返回错误。
+func DataDir() (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", fmt.Errorf("config: 解析可执行文件路径失败: %w", err)
+	}
+	dir := filepath.Join(filepath.Dir(exe), dataDirName)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", fmt.Errorf("config: 创建数据目录 %q 失败: %w", dir, err)
+	}
+	return dir, nil
+}
+
+// SettingsPath 返回配置文件路径 <dataDir>/settings.json。
+func SettingsPath(dataDir string) string {
+	return filepath.Join(dataDir, settingsFileName)
+}
+
+// Default 返回以 dataDir 为基准的默认配置。
+//
+// dataDir 只用于推导 GameDir（<dataDir>/minecraft），其它字段与目录无关。
+func Default(dataDir string) Settings {
+	return Settings{
+		Theme:            defaultTheme,
+		CustomCursor:     true,
+		Background:       defaultBackground,
+		GameDir:          filepath.Join(dataDir, gameDirName),
+		JavaPath:         "",
+		MaxMemoryMB:      defaultMaxMemoryMB,
+		JVMArgs:          []string{},
+		SelectedInstance: "",
+		SelectedAccount:  "",
+		Network: Network{
+			ProxyMode:                defaultProxyMode,
+			ProxyURL:                 "",
+			UseMirrors:               true,
+			ReceivePrereleaseUpdates: false,
+		},
+	}
+}
+
+// Normalize 补全字段、纠正非法值。
+//
+// 之所以要它，是因为 Go 的零值无法区分「用户显式写了 0 / false」和「文件里根本没这个字段」：
+// Load 的做法是先构造 Default，再让 JSON 覆盖上去，因此能保住 bool 默认值 true；
+// 但 int/string 的零值（如 max_memory_mb: 0、theme: ""）仍然可能来自手工编辑过的文件，
+// 这里把它们拉回合法范围。
+//
+// 说明：UseMirrors / CustomCursor / ReceivePrereleaseUpdates 一律不做「纠正」——
+// false 是合法且常见的选择，不能凭默认值猜。
+// ProxyURL 在非 manual 模式下也保留原值，避免用户临时切一次 auto 就把地址弄丢。
+func (s *Settings) Normalize(dataDir string) {
+	if s == nil {
+		return
+	}
+
+	s.Theme = normalizeEnum(s.Theme, defaultTheme, ThemeDark, ThemeLight)
+
+	s.Background = normalizeEnum(s.Background, defaultBackground,
+		BackgroundMiyin, BackgroundWallpaper2015, BackgroundWallpaper2016, BackgroundWallpaper2021)
+
+	if strings.TrimSpace(s.GameDir) == "" {
+		s.GameDir = filepath.Join(dataDir, gameDirName)
+	}
+	s.GameDir = filepath.Clean(s.GameDir)
+
+	s.JavaPath = strings.TrimSpace(s.JavaPath)
+
+	if s.MaxMemoryMB <= 0 {
+		s.MaxMemoryMB = defaultMaxMemoryMB
+	}
+
+	if s.JVMArgs == nil {
+		s.JVMArgs = []string{}
+	}
+
+	s.SelectedInstance = strings.TrimSpace(s.SelectedInstance)
+	s.SelectedAccount = strings.TrimSpace(s.SelectedAccount)
+
+	s.Network.ProxyMode = normalizeEnum(s.Network.ProxyMode, defaultProxyMode, ProxyAuto, ProxyOff, ProxyManual)
+	s.Network.ProxyURL = strings.TrimSpace(s.Network.ProxyURL)
+}
+
+// normalizeEnum 去掉首尾空白并转小写；不在 allowed 里就退回 def。
+func normalizeEnum(value, def string, allowed ...string) string {
+	v := strings.ToLower(strings.TrimSpace(value))
+	for _, a := range allowed {
+		if v == a {
+			return v
+		}
+	}
+	return def
+}
+
+// Load 读取 <dataDir>/settings.json。
+//
+// 文件不存在时返回默认配置且不报错。缺字段用默认值补齐（做法是先构造 Default，
+// 再把 JSON 反序列化到它上面，这样 bool 的默认 true 不会被零值覆盖）。
+// 若文件存在但内容不是合法 JSON，返回错误，同时返回一份默认配置供调用方兜底。
+func Load(dataDir string) (Settings, error) {
+	s := Default(dataDir)
+
+	data, err := os.ReadFile(SettingsPath(dataDir))
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			s.Normalize(dataDir)
+			return s, nil
+		}
+		return s, fmt.Errorf("config: 读取配置文件 %q 失败: %w", SettingsPath(dataDir), err)
+	}
+
+	if err := json.Unmarshal(data, &s); err != nil {
+		return Default(dataDir), fmt.Errorf("config: 解析配置文件 %q 失败: %w", SettingsPath(dataDir), err)
+	}
+
+	s.Normalize(dataDir)
+	return s, nil
+}
+
+// Save 把配置写入 <dataDir>/settings.json。
+//
+// 写前先 Normalize 一次，再用「同目录临时文件 + rename」原子替换：
+// 临时文件和目标文件在同一分区，rename 才是原子的；写到一半断电也不会留下半个 JSON。
+// dataDir 不存在时会自动创建。
+func Save(dataDir string, s Settings) error {
+	s.Normalize(dataDir)
+
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		return fmt.Errorf("config: 创建配置目录 %q 失败: %w", dataDir, err)
+	}
+
+	data, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return fmt.Errorf("config: 序列化配置失败: %w", err)
+	}
+	data = append(data, '\n')
+
+	if err := writeFileAtomic(SettingsPath(dataDir), data); err != nil {
+		return err
+	}
+	return nil
+}
+
+// writeFileAtomic 以「临时文件 + rename」的方式写文件，保证目标文件要么是旧内容、
+// 要么是完整的新内容，不会出现半截文件。
+func writeFileAtomic(path string, data []byte) error {
+	dir := filepath.Dir(path)
+
+	tmp, err := os.CreateTemp(dir, filepath.Base(path)+"-*.tmp")
+	if err != nil {
+		return fmt.Errorf("config: 创建临时文件失败: %w", err)
+	}
+	tmpName := tmp.Name()
+
+	// 任何一个清理分支都要把临时文件删掉，避免脏文件堆积。
+	cleanup := func() {
+		tmp.Close()
+		os.Remove(tmpName)
+	}
+
+	if _, err := tmp.Write(data); err != nil {
+		cleanup()
+		return fmt.Errorf("config: 写入临时文件失败: %w", err)
+	}
+	// Sync 之后 rename，降低掉电后拿到空文件的概率。
+	if err := tmp.Sync(); err != nil {
+		cleanup()
+		return fmt.Errorf("config: 刷盘失败: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmpName)
+		return fmt.Errorf("config: 关闭临时文件失败: %w", err)
+	}
+	// Windows 上 rename 不能覆盖已存在的文件？Go 的 os.Rename 在 Windows 下走
+	// MoveFileEx(MOVEFILE_REPLACE_EXISTING)，可以覆盖，这里直接用即可。
+	if err := os.Rename(tmpName, path); err != nil {
+		os.Remove(tmpName)
+		return fmt.Errorf("config: 替换配置文件 %q 失败: %w", path, err)
+	}
+	return nil
+}

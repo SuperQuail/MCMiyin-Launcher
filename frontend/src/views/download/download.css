@@ -1,0 +1,94 @@
+/* 下载页：左侧分类 + 右侧占位空状态（对齐 HMCL DownloadPage） */
+
+.download__head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.download__title {
+  margin: 0;
+  font-size: 19px;
+}
+
+.download__sub {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--on-surface-variant);
+}
+
+.download__body {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.download__cats {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 148px;
+  padding: 6px;
+  border: 1px solid color-mix(in srgb, var(--outline) 50%, transparent);
+  border-radius: var(--radius-md);
+  background: var(--surface-1);
+}
+
+.dcat {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  color: var(--on-surface);
+  text-align: left;
+  transition: background var(--duration) var(--ease);
+}
+
+.dcat:hover {
+  background: var(--surface-2);
+}
+
+.dcat--on {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.download__pane {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 34px 26px;
+  text-align: center;
+}
+
+.download__art {
+  width: 96px;
+  height: 96px;
+  object-fit: contain;
+}
+
+.download__pane-title {
+  margin: 0;
+  font-size: 16px;
+}
+
+.download__pane-hint {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--on-surface-variant);
+}
+
+.download__pane-empty {
+  margin: 4px 0 14px;
+  max-width: 460px;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--on-surface-variant);
+}

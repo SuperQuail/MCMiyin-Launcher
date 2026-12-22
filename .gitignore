@@ -1,0 +1,24 @@
+# 本地参考：HMCL 源码（只读，不入库）
+/reference/
+
+# 构建产物
+/build/bin/
+/dist/
+/backend/build/
+node_modules/
+/frontend/node_modules/
+/frontend/dist/
+
+# 本地缓存 / 临时
+*.log
+.tmp/
+.DS_Store
+Thumbs.db
+
+# qegg runtime state
+/.quailegg/state/
+/.quailegg/lock
+/.quailegg/assets/
+
+# Alma 快照（本地）
+/.alma-snapshots/

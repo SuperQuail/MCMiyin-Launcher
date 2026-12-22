@@ -1,0 +1,103 @@
+/* ============================================================
+ * 弥音启动器 —— 设计令牌
+ *
+ * 美术风格参考 HMCL：Material 3 色彩体系、蓝色主色、大圆角、
+ * 柔和阴影、模糊背景。**布局不参考 HMCL**（见 AGENTS.md）。
+ * ============================================================ */
+
+:root {
+  color-scheme: light;
+
+  /* 主色（Material 3 primary 家族，蓝色系） */
+  --accent: #3b6ce0;
+  --accent-hover: #315fcb;
+  --accent-pressed: #2750ab;
+  --accent-soft: #dbe6ff;
+  --accent-softer: #eef3ff;
+  --on-accent: #ffffff;
+
+  /* 表面层级 */
+  --rail: #eef2fa;
+  /* 顶栏那条渐变：日间是品牌蓝，夜间跟着 VS Code 的标题栏走 */
+  --topbar: linear-gradient(120deg, #5b8bf0 0%, #3b6ce0 55%, #2b57c4 100%);
+  --surface: #fbfcff;
+  --surface-1: #ffffff;
+  --surface-2: #f3f6fd;
+  --surface-3: #e8eefb;
+  --on-surface: #191c22;
+  --on-surface-variant: #555c6b;
+  --outline: #cdd5e5;
+  --outline-strong: #aab5ca;
+
+  /* 支持作者入口的金色（浅色主题用深金保证对比度） */
+  --gold: #9a6a00;
+
+  /* 语义色 */
+  --success: #2e7d32;
+  --success-soft: #d7f2d8;
+  --warning: #a05a00;
+  --warning-soft: #ffe4c2;
+  --danger: #ba1a1a;
+  --danger-soft: #ffdad6;
+
+  /* 圆角 */
+  --radius-xs: 6px;
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-xl: 28px;
+  --radius-pill: 999px;
+
+  /* 阴影 */
+  --shadow-1: 0 1px 2px rgba(20, 28, 48, 0.1), 0 1px 3px rgba(20, 28, 48, 0.06);
+  --shadow-2: 0 4px 14px rgba(20, 28, 48, 0.1), 0 2px 4px rgba(20, 28, 48, 0.06);
+  --shadow-3: 0 18px 48px rgba(10, 18, 40, 0.3);
+
+  /* 尺寸 */
+  --header-height: 48px;
+  --content-max: 1180px;
+
+  /* 动效 */
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --duration: 180ms;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* IntelliJ New UI Dark：工具窗条最深、面板次之、悬停/输入更亮一档 */
+  --rail: #1e1f22;
+  --surface: #1e1f22;
+  --surface-1: #2b2d30;
+  --surface-2: #2b2d30;
+  --surface-3: #393b40;
+
+  --on-surface: #dfe1e5;
+  --on-surface-variant: #9da0a8;
+  --outline: #393b40;
+  --outline-strong: #4e5157;
+
+  --accent: #3574f0;
+  --accent-hover: #4a7df5;
+  --accent-pressed: #2b62d9;
+  --accent-soft: #2e436e;
+  --accent-softer: #25324d;
+  --on-accent: #ffffff;
+
+  /* 深色主题的金色更亮 */
+  --gold: #f2c14e;
+
+  --success: #6fbf73;
+  --success-soft: #253b26;
+  --warning: #e2a03f;
+  --warning-soft: #3d3018;
+  --danger: #f75464;
+  --danger-soft: #4a2226;
+
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.5);
+  --shadow-2: 0 4px 14px rgba(0, 0, 0, 0.55);
+  --shadow-3: 0 18px 48px rgba(0, 0, 0, 0.7);
+
+  /* 顶栏跟着 New UI 的标题栏走 */
+  --topbar: linear-gradient(120deg, #2b2d30 0%, #26282c 55%, #1e1f22 100%);
+}

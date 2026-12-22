@@ -1,0 +1,633 @@
+package config
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+// 验收口径：theme=dark，custom_cursor=true，use_mirrors=true，
+// receive_prerelease_updates=false。
+func TestDefault(t *testing.T) {
+	dir := t.TempDir()
+	s := Default(dir)
+
+	if s.Theme != "dark" {
+		t.Errorf("Theme = %q，期望 dark", s.Theme)
+	}
+	if !s.CustomCursor {
+		t.Error("CustomCursor 缺省应为 true")
+	}
+	if s.Background != "miyin" {
+		t.Errorf("Background = %q，期望 miyin", s.Background)
+	}
+	if want := filepath.Join(dir, "minecraft"); s.GameDir != want {
+		t.Errorf("GameDir = %q，期望 %q", s.GameDir, want)
+	}
+	if s.JavaPath != "" {
+		t.Errorf("JavaPath = %q，期望空（自动探测）", s.JavaPath)
+	}
+	if s.MaxMemoryMB != 2048 {
+		t.Errorf("MaxMemoryMB = %d，期望 2048", s.MaxMemoryMB)
+	}
+	if s.JVMArgs == nil || len(s.JVMArgs) != 0 {
+		t.Errorf("JVMArgs = %#v，期望空且非 nil 的切片", s.JVMArgs)
+	}
+	if s.SelectedInstance != "" || s.SelectedAccount != "" {
+		t.Errorf("选中项应为空，得到 instance=%q account=%q", s.SelectedInstance, s.SelectedAccount)
+	}
+	if s.Network.ProxyMode != "auto" {
+		t.Errorf("ProxyMode = %q，期望 auto", s.Network.ProxyMode)
+	}
+	if s.Network.ProxyURL != "" {
+		t.Errorf("ProxyURL = %q，期望空", s.Network.ProxyURL)
+	}
+	if !s.Network.UseMirrors {
+		t.Error("UseMirrors 缺省应为 true")
+	}
+	if s.Network.ReceivePrereleaseUpdates {
+		t.Error("ReceivePrereleaseUpdates 缺省应为 false（默认只接收正式版）")
+	}
+}
+
+// 默认配置本身不应被 Normalize 改动，否则说明 Default 与 Normalize 口径不一致。
+func TestDefaultIsAlreadyNormalized(t *testing.T) {
+	dir := t.TempDir()
+	want := Default(dir)
+
+	got := Default(dir)
+	got.Normalize(dir)
+
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Normalize 改动了默认配置：\n got=%+v\nwant=%+v", got, want)
+	}
+}
+
+func TestDataDir(t *testing.T) {
+	dir, err := DataDir()
+	if err != nil {
+		t.Fatalf("DataDir() 出错: %v", err)
+	}
+	if base := filepath.Base(dir); base != "data" {
+		t.Errorf("DataDir() 末级目录 = %q，期望 data", base)
+	}
+	if !filepath.IsAbs(dir) {
+		t.Errorf("DataDir() = %q，期望绝对路径", dir)
+	}
+
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable() 出错: %v", err)
+	}
+	if want := filepath.Join(filepath.Dir(exe), "data"); dir != want {
+		t.Errorf("DataDir() = %q，期望 %q", dir, want)
+	}
+
+	// 必须已经创建。
+	info, err := os.Stat(dir)
+	if err != nil {
+		t.Fatalf("DataDir() 返回后目录不存在: %v", err)
+	}
+	if !info.IsDir() {
+		t.Errorf("%q 不是目录", dir)
+	}
+}
+
+func TestLoadMissingFileReturnsDefaults(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "还没建好的目录")
+
+	got, err := Load(dir)
+	if err != nil {
+		t.Fatalf("文件不存在时不该报错: %v", err)
+	}
+	if want := Default(dir); !reflect.DeepEqual(got, want) {
+		t.Errorf("缺文件时应返回默认值：\n got=%+v\nwant=%+v", got, want)
+	}
+	// Load 是只读操作，不应该顺手把目录建出来。
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Errorf("Load 不应创建目录，stat 结果: %v", err)
+	}
+}
+
+// 关键点：Go 的 bool 零值是 false，若直接 unmarshal 到零值结构体，
+// 缺省的 custom_cursor / use_mirrors 会被静默改成 false。这里必须保住默认 true。
+func TestLoadMissingFieldsKeepDefaults(t *testing.T) {
+	dir := t.TempDir()
+	writeRaw(t, dir, `{"theme":"light"}`)
+
+	got, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load 出错: %v", err)
+	}
+	if got.Theme != "light" {
+		t.Errorf("Theme = %q，期望 light（文件里写了）", got.Theme)
+	}
+	if !got.CustomCursor {
+		t.Error("custom_cursor 缺字段时应保留默认 true")
+	}
+	if !got.Network.UseMirrors {
+		t.Error("use_mirrors 缺字段时应保留默认 true")
+	}
+	if got.Network.ReceivePrereleaseUpdates {
+		t.Error("receive_prerelease_updates 缺字段时应保留默认 false")
+	}
+	if got.Background != "miyin" {
+		t.Errorf("Background = %q，期望缺省 miyin", got.Background)
+	}
+	if got.MaxMemoryMB != 2048 {
+		t.Errorf("MaxMemoryMB = %d，期望缺省 2048", got.MaxMemoryMB)
+	}
+	if want := filepath.Join(dir, "minecraft"); got.GameDir != want {
+		t.Errorf("GameDir = %q，期望缺省 %q", got.GameDir, want)
+	}
+	if got.Network.ProxyMode != "auto" {
+		t.Errorf("ProxyMode = %q，期望缺省 auto", got.Network.ProxyMode)
+	}
+	if len(got.JVMArgs) != 0 {
+		t.Errorf("JVMArgs = %#v，期望空", got.JVMArgs)
+	}
+}
+
+// 文件里显式写了 false 必须保留成 false，不能被默认值盖回去。
+func TestLoadExplicitFalseIsPreserved(t *testing.T) {
+	dir := t.TempDir()
+	writeRaw(t, dir, `{"custom_cursor":false,"network":{"use_mirrors":false,"receive_prerelease_updates":false}}`)
+
+	got, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load 出错: %v", err)
+	}
+	if got.CustomCursor {
+		t.Error("显式 custom_cursor=false 被覆盖了")
+	}
+	if got.Network.UseMirrors {
+		t.Error("显式 use_mirrors=false 被覆盖了")
+	}
+	if got.Network.ReceivePrereleaseUpdates {
+		t.Error("receive_prerelease_updates 应为 false")
+	}
+}
+
+func TestLoadExplicitPrereleaseTrue(t *testing.T) {
+	dir := t.TempDir()
+	writeRaw(t, dir, `{"network":{"receive_prerelease_updates":true}}`)
+
+	got, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load 出错: %v", err)
+	}
+	if !got.Network.ReceivePrereleaseUpdates {
+		t.Error("显式 receive_prerelease_updates=true 应被保留")
+	}
+	if !got.CustomCursor || !got.Network.UseMirrors {
+		t.Error("嵌套对象里的缺省字段应保留默认 true")
+	}
+}
+
+func TestLoadInvalidJSONReturnsErrorAndDefaults(t *testing.T) {
+	dir := t.TempDir()
+	writeRaw(t, dir, `{"theme":`)
+
+	got, err := Load(dir)
+	if err == nil {
+		t.Fatal("非法 JSON 应返回错误")
+	}
+	if want := Default(dir); !reflect.DeepEqual(got, want) {
+		t.Errorf("解析失败时应返回默认配置兜底：\n got=%+v\nwant=%+v", got, want)
+	}
+}
+
+func TestLoadUnknownFieldsAreIgnored(t *testing.T) {
+	dir := t.TempDir()
+	writeRaw(t, dir, `{"theme":"light","未来才有的字段":123}`)
+
+	got, err := Load(dir)
+	if err != nil {
+		t.Fatalf("未知字段不该导致失败: %v", err)
+	}
+	if got.Theme != "light" {
+		t.Errorf("Theme = %q，期望 light", got.Theme)
+	}
+}
+
+func TestSaveRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+
+	want := Settings{
+		Theme:            "light",
+		CustomCursor:     false,
+		Background:       "wallpaper-2021",
+		GameDir:          filepath.Join(dir, "custom-game"),
+		JavaPath:         filepath.Join(dir, "jdk17", "bin", "java.exe"),
+		MaxMemoryMB:      4096,
+		JVMArgs:          []string{"-XX:+UseG1GC", "-Dsun.java2d.dpiaware=true"},
+		SelectedInstance: "1.20.1-forge-47.2.0",
+		SelectedAccount:  "b50ad385-829d-3141-a216-7e7d7539ba7f",
+		Network: Network{
+			ProxyMode:                "manual",
+			ProxyURL:                 "http://127.0.0.1:7890",
+			UseMirrors:               false,
+			ReceivePrereleaseUpdates: true,
+		},
+	}
+
+	if err := Save(dir, want); err != nil {
+		t.Fatalf("Save 出错: %v", err)
+	}
+
+	got, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load 出错: %v", err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("往返不一致：\n got=%+v\nwant=%+v", got, want)
+	}
+}
+
+func TestSaveCreatesMissingDir(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "a", "b", "c")
+
+	if err := Save(dir, Default(dir)); err != nil {
+		t.Fatalf("Save 应自动创建目录，出错: %v", err)
+	}
+	info, err := os.Stat(SettingsPath(dir))
+	if err != nil {
+		t.Fatalf("配置文件未生成: %v", err)
+	}
+	if info.IsDir() {
+		t.Error("配置文件路径是目录")
+	}
+}
+
+// Save 写前要 Normalize：非法值落盘后必须是纠正过的值。
+func TestSaveNormalizesBeforeWriting(t *testing.T) {
+	dir := t.TempDir()
+
+	bad := Settings{
+		Theme:       "赛博朋克",
+		Background:  "",
+		GameDir:     "   ",
+		MaxMemoryMB: -1,
+		JVMArgs:     nil,
+		Network: Network{
+			ProxyMode:  "挡板",
+			ProxyURL:   "  http://127.0.0.1:1080  ",
+			UseMirrors: true,
+		},
+	}
+	if err := Save(dir, bad); err != nil {
+		t.Fatalf("Save 出错: %v", err)
+	}
+
+	got, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load 出错: %v", err)
+	}
+	if got.Theme != "dark" {
+		t.Errorf("Theme = %q，期望回退 dark", got.Theme)
+	}
+	if got.Background != "miyin" {
+		t.Errorf("Background = %q，期望回退 miyin", got.Background)
+	}
+	if want := filepath.Join(dir, "minecraft"); got.GameDir != want {
+		t.Errorf("GameDir = %q，期望回退 %q", got.GameDir, want)
+	}
+	if got.MaxMemoryMB != 2048 {
+		t.Errorf("MaxMemoryMB = %d，期望回退 2048", got.MaxMemoryMB)
+	}
+	if got.Network.ProxyMode != "auto" {
+		t.Errorf("ProxyMode = %q，期望回退 auto", got.Network.ProxyMode)
+	}
+	if got.JVMArgs == nil {
+		t.Error("JVMArgs 应被规范成非 nil 空切片")
+	}
+}
+
+func TestSaveIsAtomicAndLeavesNoTempFiles(t *testing.T) {
+	dir := t.TempDir()
+
+	first := Default(dir)
+	first.SelectedInstance = "1.20.1"
+	if err := Save(dir, first); err != nil {
+		t.Fatalf("首次 Save 出错: %v", err)
+	}
+
+	// 覆盖写：第二次 Save 后目录里只应有 settings.json，且内容是第二次的。
+	second := first
+	second.SelectedInstance = "fabric-1.20.1"
+	if err := Save(dir, second); err != nil {
+		t.Fatalf("二次 Save 出错: %v", err)
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("ReadDir 出错: %v", err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "settings.json" {
+		var names []string
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		t.Errorf("目录内容 = %v，期望只有 settings.json（不应残留临时文件）", names)
+	}
+
+	got, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load 出错: %v", err)
+	}
+	if got.SelectedInstance != "fabric-1.20.1" {
+		t.Errorf("SelectedInstance = %q，期望 fabric-1.20.1", got.SelectedInstance)
+	}
+}
+
+func TestSaveWritesReadableJSON(t *testing.T) {
+	dir := t.TempDir()
+	if err := Save(dir, Default(dir)); err != nil {
+		t.Fatalf("Save 出错: %v", err)
+	}
+
+	data, err := os.ReadFile(SettingsPath(dir))
+	if err != nil {
+		t.Fatalf("读回文件出错: %v", err)
+	}
+	if !json.Valid(data) {
+		t.Fatalf("落盘内容不是合法 JSON:\n%s", data)
+	}
+	text := string(data)
+	for _, want := range []string{`"theme"`, `"custom_cursor"`, `"max_memory_mb"`, `"use_mirrors"`, `"receive_prerelease_updates"`} {
+		if !strings.Contains(text, want) {
+			t.Errorf("落盘 JSON 缺少字段 %s:\n%s", want, text)
+		}
+	}
+	if !strings.HasSuffix(text, "\n") {
+		t.Error("落盘 JSON 应以换行结尾")
+	}
+	// proxy_url 带 omitempty，空值时不应出现。
+	if strings.Contains(text, `"proxy_url"`) {
+		t.Errorf("proxy_url 为空时应省略:\n%s", text)
+	}
+}
+
+func TestNormalize(t *testing.T) {
+	dir := t.TempDir()
+	def := Default(dir)
+
+	tests := []struct {
+		name  string
+		in    Settings
+		check func(t *testing.T, got Settings)
+	}{
+		{
+			name: "主题大小写与空白会被规整",
+			in:   Settings{Theme: "  LIGHT  "},
+			check: func(t *testing.T, got Settings) {
+				if got.Theme != "light" {
+					t.Errorf("Theme = %q，期望 light", got.Theme)
+				}
+			},
+		},
+		{
+			name: "非法主题回退 dark",
+			in:   Settings{Theme: "hacker-green"},
+			check: func(t *testing.T, got Settings) {
+				if got.Theme != "dark" {
+					t.Errorf("Theme = %q，期望 dark", got.Theme)
+				}
+			},
+		},
+		{
+			name: "空主题回退 dark",
+			in:   Settings{Theme: ""},
+			check: func(t *testing.T, got Settings) {
+				if got.Theme != "dark" {
+					t.Errorf("Theme = %q，期望 dark", got.Theme)
+				}
+			},
+		},
+		{
+			name: "合法背景全部保留",
+			in:   Settings{Background: "wallpaper-2016"},
+			check: func(t *testing.T, got Settings) {
+				if got.Background != "wallpaper-2016" {
+					t.Errorf("Background = %q，期望 wallpaper-2016", got.Background)
+				}
+			},
+		},
+		{
+			name: "非法背景回退 miyin",
+			in:   Settings{Background: "nonexistent"},
+			check: func(t *testing.T, got Settings) {
+				if got.Background != "miyin" {
+					t.Errorf("Background = %q，期望 miyin", got.Background)
+				}
+			},
+		},
+		{
+			name: "空 GameDir 补成 <dataDir>/minecraft",
+			in:   Settings{GameDir: ""},
+			check: func(t *testing.T, got Settings) {
+				if want := filepath.Join(dir, "minecraft"); got.GameDir != want {
+					t.Errorf("GameDir = %q，期望 %q", got.GameDir, want)
+				}
+			},
+		},
+		{
+			name: "GameDir 做 Clean 但不改指定位置",
+			in:   Settings{GameDir: filepath.Join(dir, "我的游戏") + string(filepath.Separator) + "."},
+			check: func(t *testing.T, got Settings) {
+				if want := filepath.Join(dir, "我的游戏"); got.GameDir != want {
+					t.Errorf("GameDir = %q，期望 %q", got.GameDir, want)
+				}
+			},
+		},
+		{
+			name: "JavaPath 去首尾空白",
+			in:   Settings{JavaPath: "  /opt/jdk17/bin/java  "},
+			check: func(t *testing.T, got Settings) {
+				if got.JavaPath != "/opt/jdk17/bin/java" {
+					t.Errorf("JavaPath = %q", got.JavaPath)
+				}
+			},
+		},
+		{
+			name: "MaxMemoryMB 为 0 回退默认",
+			in:   Settings{MaxMemoryMB: 0},
+			check: func(t *testing.T, got Settings) {
+				if got.MaxMemoryMB != def.MaxMemoryMB {
+					t.Errorf("MaxMemoryMB = %d，期望 %d", got.MaxMemoryMB, def.MaxMemoryMB)
+				}
+			},
+		},
+		{
+			name: "MaxMemoryMB 为负数回退默认",
+			in:   Settings{MaxMemoryMB: -512},
+			check: func(t *testing.T, got Settings) {
+				if got.MaxMemoryMB != def.MaxMemoryMB {
+					t.Errorf("MaxMemoryMB = %d，期望 %d", got.MaxMemoryMB, def.MaxMemoryMB)
+				}
+			},
+		},
+		{
+			name: "MaxMemoryMB 合法值保留",
+			in:   Settings{MaxMemoryMB: 8192},
+			check: func(t *testing.T, got Settings) {
+				if got.MaxMemoryMB != 8192 {
+					t.Errorf("MaxMemoryMB = %d，期望 8192", got.MaxMemoryMB)
+				}
+			},
+		},
+		{
+			name: "JVMArgs 为 nil 时补成空切片",
+			in:   Settings{JVMArgs: nil},
+			check: func(t *testing.T, got Settings) {
+				if got.JVMArgs == nil {
+					t.Error("JVMArgs 不该是 nil")
+				}
+				if len(got.JVMArgs) != 0 {
+					t.Errorf("JVMArgs = %#v，期望空", got.JVMArgs)
+				}
+			},
+		},
+		{
+			name: "JVMArgs 原样保留",
+			in:   Settings{JVMArgs: []string{"-XX:+UseZGC", ""}},
+			check: func(t *testing.T, got Settings) {
+				if want := []string{"-XX:+UseZGC", ""}; !reflect.DeepEqual(got.JVMArgs, want) {
+					t.Errorf("JVMArgs = %#v，期望 %#v", got.JVMArgs, want)
+				}
+			},
+		},
+		{
+			name: "ProxyMode 非法回退 auto",
+			in:   Settings{Network: Network{ProxyMode: "socks5"}},
+			check: func(t *testing.T, got Settings) {
+				if got.Network.ProxyMode != "auto" {
+					t.Errorf("ProxyMode = %q，期望 auto", got.Network.ProxyMode)
+				}
+			},
+		},
+		{
+			name: "ProxyMode manual 保留，URL 去空白",
+			in:   Settings{Network: Network{ProxyMode: "MANUAL", ProxyURL: "  http://127.0.0.1:7890  "}},
+			check: func(t *testing.T, got Settings) {
+				if got.Network.ProxyMode != "manual" {
+					t.Errorf("ProxyMode = %q，期望 manual", got.Network.ProxyMode)
+				}
+				if got.Network.ProxyURL != "http://127.0.0.1:7890" {
+					t.Errorf("ProxyURL = %q", got.Network.ProxyURL)
+				}
+			},
+		},
+		{
+			name: "非 manual 模式下 ProxyURL 不清空（避免丢配置）",
+			in:   Settings{Network: Network{ProxyMode: "auto", ProxyURL: "http://127.0.0.1:7890"}},
+			check: func(t *testing.T, got Settings) {
+				if got.Network.ProxyURL != "http://127.0.0.1:7890" {
+					t.Errorf("ProxyURL = %q，期望保留", got.Network.ProxyURL)
+				}
+			},
+		},
+		{
+			name: "bool 默认值不会被 Normalize 改动",
+			in:   Settings{Network: Network{UseMirrors: false, ReceivePrereleaseUpdates: false}},
+			check: func(t *testing.T, got Settings) {
+				if got.Network.UseMirrors || got.Network.ReceivePrereleaseUpdates {
+					t.Error("Normalize 不该把显式 false 改成 true")
+				}
+			},
+		},
+		{
+			name: "选中项去首尾空白",
+			in:   Settings{SelectedInstance: " 1.20.1 ", SelectedAccount: " abc "},
+			check: func(t *testing.T, got Settings) {
+				if got.SelectedInstance != "1.20.1" || got.SelectedAccount != "abc" {
+					t.Errorf("选中项 = %q / %q", got.SelectedInstance, got.SelectedAccount)
+				}
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := tc.in
+			got.Normalize(dir)
+			tc.check(t, got)
+		})
+	}
+}
+
+func TestNormalizeNilReceiverDoesNotPanic(t *testing.T) {
+	var s *Settings
+	s.Normalize(t.TempDir()) // 不应 panic
+}
+
+func TestSettingsPath(t *testing.T) {
+	dir := t.TempDir()
+	if want := filepath.Join(dir, "settings.json"); SettingsPath(dir) != want {
+		t.Errorf("SettingsPath = %q，期望 %q", SettingsPath(dir), want)
+	}
+}
+
+// dataDir 位置上是个普通文件时，Save 必须报错而不是静默失败。
+func TestSaveFailsWhenDataDirIsAFile(t *testing.T) {
+	root := t.TempDir()
+	dataDir := filepath.Join(root, "data")
+	if err := os.WriteFile(dataDir, []byte("我不是目录"), 0o644); err != nil {
+		t.Fatalf("准备测试文件失败: %v", err)
+	}
+
+	if err := Save(dataDir, Default(dataDir)); err == nil {
+		t.Fatal("dataDir 是文件时 Save 应返回错误")
+	}
+}
+
+// 目标路径被占成目录时 rename 会失败：要报错，并且不能残留临时文件。
+func TestSaveFailsWhenTargetIsDirectory(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(SettingsPath(dir), 0o755); err != nil {
+		t.Fatalf("创建同名目录失败: %v", err)
+	}
+
+	if err := Save(dir, Default(dir)); err == nil {
+		t.Fatal("settings.json 是目录时 Save 应返回错误")
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("ReadDir 出错: %v", err)
+	}
+	if len(entries) != 1 {
+		var names []string
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		t.Errorf("失败后目录内容 = %v，期望只剩 settings.json（临时文件应被清理）", names)
+	}
+}
+
+// 配置文件位置是个目录（读不了）时：返回错误 + 默认配置兜底。
+func TestLoadFailsWhenConfigIsDirectory(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(SettingsPath(dir), 0o755); err != nil {
+		t.Fatalf("创建同名目录失败: %v", err)
+	}
+
+	got, err := Load(dir)
+	if err == nil {
+		t.Fatal("配置文件是目录时 Load 应返回错误")
+	}
+	if want := Default(dir); !reflect.DeepEqual(got, want) {
+		t.Errorf("出错时应返回默认配置兜底：\n got=%+v\nwant=%+v", got, want)
+	}
+}
+
+// writeRaw 把原始 JSON 文本写进 <dir>/settings.json，用于模拟手工改过的配置文件。
+func writeRaw(t *testing.T, dir, content string) {
+	t.Helper()
+	if err := os.WriteFile(SettingsPath(dir), []byte(content), 0o644); err != nil {
+		t.Fatalf("写测试配置失败: %v", err)
+	}
+}
