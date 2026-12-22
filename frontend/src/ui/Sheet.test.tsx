@@ -1,6 +1,5 @@
 import { act, createElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { Sheet } from "./Sheet";
@@ -17,13 +16,36 @@ const mounted: Array<() => Promise<void>> = [];
 
 afterEach(async () => {
   for (const unmount of mounted.splice(0)) await unmount();
+  unmountSheets();
   document.body.innerHTML = "";
 });
 
+/**
+ * 弹窗 portal 到 document.body（必须相对整个窗口定位，不能留在页面容器里），
+ * 所以查询范围是 document.body。
+ */
+const liveSheets: Array<{ root: ReturnType<typeof createRoot>; host: HTMLElement }> = [];
+
+/** 卸载之前 renderSheet 挂的弹窗：同一个用例里连续渲染多个时，查询只看得到本次的。 */
+function unmountSheets() {
+  for (const item of liveSheets.splice(0)) {
+    act(() => {
+      item.root.unmount();
+    });
+    item.host.remove();
+  }
+}
+
 function renderSheet(props: Parameters<typeof Sheet>[0]): HTMLElement {
+  unmountSheets();
   const host = document.createElement("div");
-  host.innerHTML = renderToStaticMarkup(createElement(Sheet, props));
-  return host;
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  act(() => {
+    root.render(createElement(Sheet, props));
+  });
+  liveSheets.push({ root, host });
+  return document.body;
 }
 
 async function mountSheet(node: ReactNode) {
@@ -41,7 +63,7 @@ async function mountSheet(node: ReactNode) {
   });
 
   const pick = (selector: string): Element => {
-    const found = host.querySelector(selector);
+    const found = document.body.querySelector(selector);
     if (!found) throw new Error(`弹窗里没有 ${selector}`);
     return found;
   };
@@ -62,6 +84,23 @@ async function mountSheet(node: ReactNode) {
 }
 
 describe("Sheet 的结构", () => {
+  it("portal 到 document.body，不留在页面容器里", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    await act(async () => {
+      root.render(createElement(Sheet, { children: createElement("p", null, "x") }));
+    });
+
+    expect(host.querySelector(".sheet"), "弹窗不应留在渲染它的页面容器里").toBeNull();
+    expect(document.body.querySelector(".sheet > .sheet__card")).not.toBeNull();
+
+    await act(async () => {
+      root.unmount();
+    });
+    host.remove();
+  });
+
   it("遮罩里套一张卡片", () => {
     const host = renderSheet({ children: createElement("p", null, "内容") });
 

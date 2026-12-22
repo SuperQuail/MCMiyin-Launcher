@@ -488,7 +488,9 @@
 }
 
 .view {
-  animation: view-in 0.22s var(--ease) both;
+  /* 用 backwards 而不是 both：动画结束后不保留 transform，避免 .view 继续成为
+   * 后代 position: fixed 元素的包含块（弹窗会被绑到长页面上）。 */
+  animation: view-in 0.22s var(--ease) backwards;
 }
 
 @keyframes view-in {
