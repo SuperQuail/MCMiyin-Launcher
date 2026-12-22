@@ -1,8 +1,8 @@
 import { useLayoutEffect, useRef, useState } from "react";
 
-import { formatBytes, MIYIN } from "../api/art";
+import { formatBytes, formatDate, MIYIN, plainNotes } from "../api/art";
 import { useAppState, type ViewId } from "../state/AppState";
-import { Button, Sheet, Toast } from "../ui";
+import { Button, Progress, Sheet, Toast } from "../ui";
 import { AccountsView } from "../views/accounts/AccountsView";
 import { DownloadView } from "../views/download/DownloadView";
 import { HomeView } from "../views/home/HomeView";
@@ -18,13 +18,12 @@ import { VIEW_TITLES } from "./nav";
  * 外壳：标题栏 / 左侧导航 / 中间内容区 / 右下角启动区 / 全局提示与弹窗。
  *
  * 布局对齐 HMCL：左栏分类导航，右侧内容区切页，右下角悬浮启动区。
- * 内容区是唯一滚动的地方，切页时回到顶部。
+ * 内容区是唯一滚动的地方，切页时回到顶部。首页的内容区只有背景壁纸
+ * （壁纸在这一层的 `.app-backdrop` 上），更新入口在标题栏右上角。
  */
 export function AppShell() {
   const app = useAppState();
   const [view, setView] = useState<ViewId>("home");
-  /** 已经选过「稍后」的那一个更新包（按 version+archive 认，重新下载会再问一次）。 */
-  const [dismissed, setDismissed] = useState<string | null>(null);
   const content = useRef<HTMLElement | null>(null);
 
   useLayoutEffect(() => {
@@ -42,9 +41,11 @@ export function AppShell() {
     );
   }
 
-  const staged = app.update.staged;
-  const stagedKey = staged ? staged.version + "|" + staged.archive : null;
-  const showInstallSheet = staged !== null && stagedKey !== dismissed;
+  const { check, staged, progress, downloading } = app.update;
+  const latest = check?.latest ?? null;
+  const notes = plainNotes(latest?.notes);
+  const percent =
+    progress && progress.total > 0 ? Math.min(100, (progress.done / progress.total) * 100) : null;
   const backdropUrl = app.background.url;
 
   return (
@@ -67,7 +68,7 @@ export function AppShell() {
           <main className="content" ref={content}>
             {/* 切页时淡入上移，免得页面像被「啪」地换掉 */}
             <div className="view" key={view}>
-              {view === "home" && <HomeView onNavigate={go} />}
+              {view === "home" && <HomeView />}
               {view === "instance" && <InstanceView onNavigate={go} />}
               {view === "instances" && <InstancesView onNavigate={go} />}
               {view === "download" && <DownloadView />}
@@ -88,32 +89,56 @@ export function AppShell() {
         onResume={app.resumeToasts}
       />
 
-      {/* 更新包下载完成后：问一句再重启安装 */}
-      {showInstallSheet && staged && (
+      {/* 更新提示：启动时发现新版本自动弹一次；下载完成后弹「重启安装」 */}
+      {app.updatePrompt && latest && (
         <Sheet
-          title="更新已就绪"
-          onClose={() => setDismissed(stagedKey)}
+          title={staged ? "更新已就绪" : "发现新版本"}
+          onClose={app.closeUpdatePrompt}
           actions={
             <>
-              <Button
-                onClick={() => {
-                  setDismissed(stagedKey);
-                  app.notify("info", "更新已暂存，可在设置页安装");
-                }}
-              >
-                稍后
-              </Button>
-              <Button variant="primary" onClick={() => void app.applyUpdate()}>
-                重启安装
-              </Button>
+              <Button onClick={app.closeUpdatePrompt}>稍后</Button>
+              {staged ? (
+                <Button variant="primary" onClick={() => void app.applyUpdate()}>
+                  重启安装
+                </Button>
+              ) : (
+                <Button
+                  variant="primary"
+                  disabled={downloading}
+                  onClick={() => void app.downloadUpdate(latest.version)}
+                >
+                  {downloading ? "下载中…" : "下载更新"}
+                </Button>
+              )}
             </>
           }
         >
-          <p className="sheet__text">
-            新版本 <strong>{staged.version}</strong> 已下载完成
-            {staged.bytes ? "（" + formatBytes(staged.bytes) + "）" : ""}。
+          <p className="prompt__head">
+            <strong className="prompt__version">{latest.version}</strong>
+            {latest.prerelease && <span className="tag tag--warn">预发行</span>}
+            <span className="prompt__date">{formatDate(latest.published_at)}</span>
           </p>
-          <p className="sheet__note">可执行文件：{staged.executable}</p>
+          {notes && <p className="prompt__notes">{notes}</p>}
+
+          {downloading && (
+            <Progress
+              label="正在下载更新"
+              detail={
+                progress && progress.total > 0
+                  ? formatBytes(progress.done) + " / " + formatBytes(progress.total)
+                  : "下载中"
+              }
+              value={percent}
+            />
+          )}
+
+          {staged && (
+            <p className="sheet__note">
+              新版本 {staged.version}
+              {staged.bytes ? "（" + formatBytes(staged.bytes) + "）" : ""} 已下载完成。
+            </p>
+          )}
+          {staged && <p className="sheet__note">可执行文件：{staged.executable}</p>}
         </Sheet>
       )}
     </div>

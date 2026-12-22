@@ -133,10 +133,84 @@
 
 /* 窗口按钮：无边框窗口自己画，靠 `--wails-draggable: no-drag` 让它们能点 */
 .winctl {
-  margin-left: auto;
   display: flex;
   align-items: stretch;
   height: 100%;
+}
+
+/* 右侧那一组：更新按钮（有更新时才画）+ 窗口按钮。空的更新按钮槽也要占住推右的位置 */
+.titlebar__actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  height: 100%;
+  padding-right: 4px;
+}
+
+/* 更新按钮：标题栏里的小药丸，白色半透明；没有更新时这一块什么都不画 */
+.titlebar__update {
+  display: flex;
+}
+
+.titlebar__update > .btn {
+  height: 26px;
+  padding: 0 12px;
+  border-radius: 13px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: inherit;
+  background: rgba(255, 255, 255, 0.18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transition:
+    background 120ms var(--ease),
+    box-shadow 120ms var(--ease);
+}
+
+.titlebar__update > .btn.btn-text:not(:disabled):hover {
+  background: rgba(255, 255, 255, 0.3);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+.titlebar__update > .btn:disabled {
+  background: rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.8);
+}
+
+/* ---------- 更新提示弹窗 ---------- */
+
+.prompt__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: var(--on-surface);
+}
+
+.prompt__version {
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.prompt__date {
+  font-size: 12px;
+  color: var(--on-surface-variant);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 更新说明：只露几行，长了自己滚 */
+.prompt__notes {
+  margin: 0 0 12px;
+  max-height: 168px;
+  overflow-y: auto;
+  font-size: 12.5px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  color: var(--on-surface-variant);
 }
 
 .winctl__slot {

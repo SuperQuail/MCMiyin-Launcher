@@ -86,6 +86,12 @@ export interface AppStateValue {
   checkUpdate: (silent?: boolean) => Promise<void>;
   downloadUpdate: (version?: string) => Promise<void>;
   applyUpdate: () => Promise<void>;
+  /** 更新提示弹窗是否显示（启动时自动弹一次 / 下载完成后弹一次）。 */
+  updatePrompt: boolean;
+  /** 打开更新提示弹窗。 */
+  openUpdatePrompt: () => void;
+  /** 关闭更新提示弹窗（「稍后」/ 点遮罩）。 */
+  closeUpdatePrompt: () => void;
 
   notify: Notify;
   toasts: NotifyApi["toasts"];
@@ -137,6 +143,9 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const [logs, setLogs] = useState<string[]>([]);
   const [checking, setChecking] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [updatePrompt, setUpdatePrompt] = useState(false);
+  /** 本次运行是否已经自动弹过更新提示：弹过就不再自动弹第二次。 */
+  const promptedRef = useRef(false);
 
   /** 设置的最新值：连续两次 patch 之间不能靠旧的闭包值。 */
   const settingsRef = useRef(settings);
@@ -276,10 +285,16 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
           if (!silent) notify("warning", result.error);
           return;
         }
-        if (!silent) {
-          if (result.available && result.latest) notify("success", "发现新版本 " + result.latest.version);
-          else notify("info", "已是最新版本");
+        if (silent) {
+          // 启动时那次静默检查：有更新就自动弹一次提示，本次运行内只弹这一次
+          if (result.available && result.latest && !promptedRef.current) {
+            promptedRef.current = true;
+            setUpdatePrompt(true);
+          }
+          return;
         }
+        if (result.available && result.latest) notify("success", "发现新版本 " + result.latest.version);
+        else notify("info", "已是最新版本");
       } catch (error) {
         const message = errorText(error);
         setCheck({
@@ -309,6 +324,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       try {
         const result = await api.downloadUpdate(target);
         setStaged(result);
+        // 下载完成：弹 Sheet 提示「重启安装」（用户中途点了「稍后」也再弹一次）
+        setUpdatePrompt(true);
         notify("success", "更新 " + result.version + " 下载完成");
       } catch (error) {
         notify("error", "下载更新失败：" + errorText(error));
@@ -328,7 +345,10 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     }
   }, [notify]);
 
-  // 启动时静默检查一次更新（HSCL 也是启动即查，结果放在首页的气泡里）
+  const openUpdatePrompt = useCallback(() => setUpdatePrompt(true), []);
+  const closeUpdatePrompt = useCallback(() => setUpdatePrompt(false), []);
+
+  // 启动时静默检查一次更新；发现新版本时自动弹一次提示（由 `promptedRef` 保证本次运行只弹一次）
   useEffect(() => {
     if (!ready) return;
     void checkUpdate(true);
@@ -454,6 +474,9 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       checkUpdate,
       downloadUpdate,
       applyUpdate,
+      updatePrompt,
+      openUpdatePrompt,
+      closeUpdatePrompt,
       notify,
       toasts: notifyApi.toasts,
       dismissToast: notifyApi.dismiss,
@@ -487,6 +510,9 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       checkUpdate,
       downloadUpdate,
       applyUpdate,
+      updatePrompt,
+      openUpdatePrompt,
+      closeUpdatePrompt,
       notify,
       notifyApi.toasts,
       notifyApi.dismiss,
