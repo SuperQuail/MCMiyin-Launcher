@@ -16,10 +16,12 @@ import (
 type nativesTask struct {
 	lib        library
 	classifier string
-	url        string
-	sha1       string
-	dest       string
-	excludes   []string
+	// size 是下载信息里声明的包大小（0 表示版本 JSON 没给），用来累计 BytesTotal。
+	size     int64
+	url      string
+	sha1     string
+	dest     string
+	excludes []string
 }
 
 // installNatives 下载当前平台的 natives 包，并解压到
@@ -49,9 +51,21 @@ func (i *Installer) installNatives(ctx context.Context, p *progressEmitter, id s
 	// 阶段一：并发补齐缺的 natives 包。现代版本 JSON 里的原生库本身就是普通依赖库：
 	// libraries 阶段已经把它下到 libraries/<path> 了，这里文件在（且 sha1 对得上）
 	// 就直接跳过下载，不再下一遍。
-	if err := downloadAll(ctx, tasks, func(ctx context.Context, _ int, task nativesTask) error {
-		if !nativesPackageReady(task.dest, task.sha1) {
-			if err := i.fetchWithFallback(ctx, task.url, task.dest, task.sha1, nil); err != nil {
+	//
+	// 只有真正要下的包才计入聚合下载总量（BytesTotal）：已经就位的包不会再产生
+	// 下载字节，计进去会让 BytesDone 永远追不上 BytesTotal。就位判定先串行做完，
+	// 后面的并发 worker 直接用结果，不会重复算 sha1。
+	needDownload := make([]bool, len(tasks))
+	for idx, task := range tasks {
+		if nativesPackageReady(task.dest, task.sha1) {
+			continue
+		}
+		needDownload[idx] = true
+		p.addTotal(task.dest, task.size)
+	}
+	if err := downloadAll(ctx, tasks, func(ctx context.Context, idx int, task nativesTask) error {
+		if needDownload[idx] {
+			if err := i.fetchWithFallback(ctx, task.url, task.dest, task.sha1, p.progress(nil)); err != nil {
 				return fmt.Errorf("install: 下载本地库 %s 失败: %w", task.lib.Name, err)
 			}
 		}
@@ -120,6 +134,7 @@ func (i *Installer) nativesPlan(v versionJSON) ([]nativesTask, error) {
 		tasks = append(tasks, nativesTask{
 			lib:        lib,
 			classifier: cls,
+			size:       dl.Size,
 			url:        url,
 			sha1:       dl.SHA1,
 			dest:       dest,

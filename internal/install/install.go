@@ -30,6 +30,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 )
 
 // 阶段名常量，取值即 StageProgress.Stage。
@@ -71,12 +72,27 @@ type Options struct {
 //
 // Message 会带上序号（如「下载依赖库 3/12」）表示正在处理第几个，
 // 而 Done 表示已经完成了几个。
+//
+// BytesDone / BytesTotal / Speed 是**整次安装**的聚合量（跨阶段累加，不随阶段
+// 归零），对齐 HMCL 任务列表底部的「已下载 / 总量 + 聚合速度」：
+//   - BytesDone 本次安装累计从网络下载的字节数（只增不减）；
+//   - BytesTotal 已知需要下载的总字节数（0 表示未知 / 暂无）；
+//   - Speed 聚合下载速度（字节/秒），1 秒采样窗口，见 meter.go。
+//
+// 安装期间每秒还会主动补发一条「当前阶段」的事件（阶段、文案、Done/Total 不变，
+// 只刷新这三个聚合量），对齐 HMCL FetchTask.SPEED_EVENT 的每秒一次。
 type StageProgress struct {
 	Version string `json:"version"`
 	Stage   string `json:"stage"`
 	Message string `json:"message"`
 	Done    int64  `json:"done"`
 	Total   int64  `json:"total"`
+	// BytesDone 是本次安装累计从网络下载的字节数。
+	BytesDone int64 `json:"bytes_done"`
+	// BytesTotal 是已知需要下载的总字节数（0 表示未知 / 暂无）。
+	BytesTotal int64 `json:"bytes_total"`
+	// Speed 是聚合下载速度（字节/秒），1 秒采样窗口。
+	Speed int64 `json:"speed"`
 }
 
 // Installer 是原版安装器：把 GameDir 指向 .minecraft，用 Fetcher 完成全部下载。
@@ -114,7 +130,12 @@ func (i *Installer) InstallVersion(ctx context.Context, versionID string, onProg
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	p := &progressEmitter{version: id, fn: onProgress}
+	// 一次安装一份计量器：聚合字节与速度不跨次复用。
+	p := &progressEmitter{version: id, fn: onProgress, meter: newMeter()}
+	// 速度采样 goroutine：安装期间每秒补发一条当前阶段的事件。无论成功、失败还是
+	// 取消，返回前都必须停掉它（返回后不再 emit，也不会留下 goroutine）。
+	stopTicker := p.startTicker()
+	defer stopTicker()
 
 	// 阶段 1：版本清单 —— 定位目标版本，顺便拿到版本 JSON 的 sha1。
 	p.emit(StageManifest, "拉取版本清单", 0, 1)
@@ -160,8 +181,9 @@ func (i *Installer) InstallVersion(ctx context.Context, versionID string, onProg
 	if err := i.downloadAssets(ctx, p, version); err != nil {
 		return err
 	}
-	// 阶段 7：完成。
-	p.emit(StageDone, "安装完成", 1, 1)
+	// 阶段 7：完成。先停掉速度采样（收尾后不该再补发周期事件），再发最后一条。
+	stopTicker()
+	p.finish()
 	return nil
 }
 
@@ -182,22 +204,23 @@ func (i *Installer) check() error {
 // downloadClient 下载 <GameDir>/versions/<id>/<id>.jar。
 //
 // 客户端 jar 是单个大文件，因此这一阶段的 Done/Total 用字节数，
-// Fetcher 的字节进度会直接透传给调用方。
+// Fetcher 的字节进度会直接透传给调用方（同时计入聚合字节与速度，见 meter.go）。
 func (i *Installer) downloadClient(ctx context.Context, p *progressEmitter, id string, v versionJSON) error {
 	dl := v.Downloads.Client
 	if dl.URL == "" {
 		return fmt.Errorf("install: 版本 %q 的描述文件里没有客户端下载地址", id)
 	}
 	dest := filepath.Join(i.GameDir, "versions", id, id+".jar")
+	p.addTotal(dest, dl.Size)
 	p.emit(StageClient, "下载客户端 jar", 0, dl.Size)
 	var lastTotal int64
-	err := i.fetchWithFallback(ctx, dl.URL, dest, dl.SHA1, func(done, total int64) {
+	err := i.fetchWithFallback(ctx, dl.URL, dest, dl.SHA1, p.progress(func(done, total int64) {
 		if total <= 0 {
 			total = dl.Size
 		}
 		lastTotal = total
 		p.emit(StageClient, "下载客户端 jar", done, total)
-	})
+	}))
 	if err != nil {
 		return fmt.Errorf("install: 下载客户端 jar 失败: %w", err)
 	}
@@ -228,8 +251,13 @@ func (i *Installer) downloadLibraries(ctx context.Context, p *progressEmitter, v
 		p.emit(StageLibraries, "无需下载依赖库", 0, 0)
 		return nil
 	}
+	// 计划内的库都是要下的：先按 artifact 的 size 累计聚合总量（按目标路径去重，
+	// 见 meter.addTotal）。
+	for _, item := range plan {
+		p.addTotal(item.dest, item.size)
+	}
 	if err := downloadAll(ctx, plan, func(ctx context.Context, _ int, item libraryDownload) error {
-		if err := i.fetchWithFallback(ctx, item.url, item.dest, item.sha1, nil); err != nil {
+		if err := i.fetchWithFallback(ctx, item.url, item.dest, item.sha1, p.progress(nil)); err != nil {
 			return fmt.Errorf("install: 下载依赖库 %s 失败: %w", item.lib.Name, err)
 		}
 		p.advance(StageLibraries, "下载依赖库", total)
@@ -243,7 +271,10 @@ func (i *Installer) downloadLibraries(ctx context.Context, p *progressEmitter, v
 
 // libraryDownload 是一个待下载的依赖库。
 type libraryDownload struct {
-	lib  library
+	lib library
+	// size 是 downloads.artifact 声明的文件大小（0 表示版本 JSON 没给），
+	// 用来累计聚合下载总量 BytesTotal（见 meter.go）。
+	size int64
 	url  string
 	sha1 string
 	dest string
@@ -268,8 +299,9 @@ func (i *Installer) libraryPlan(v versionJSON) ([]libraryDownload, error) {
 			continue
 		}
 		var rel, url, sha1 string
+		var size int64
 		if art := lib.Downloads.Artifact; art != nil {
-			rel, url, sha1 = art.Path, art.URL, art.SHA1
+			rel, url, sha1, size = art.Path, art.URL, art.SHA1, art.Size
 		} else if isPureNativesLibrary(lib) {
 			continue
 		}
@@ -287,7 +319,7 @@ func (i *Installer) libraryPlan(v versionJSON) ([]libraryDownload, error) {
 		if err != nil {
 			return nil, fmt.Errorf("install: 依赖库 %q 的路径 %q 非法: %w", lib.Name, rel, err)
 		}
-		plan = append(plan, libraryDownload{lib: lib, url: url, sha1: sha1, dest: dest})
+		plan = append(plan, libraryDownload{lib: lib, size: size, url: url, sha1: sha1, dest: dest})
 	}
 	return plan, nil
 }
@@ -307,6 +339,8 @@ func isPureNativesLibrary(lib library) bool {
 // assetDownload 是一个待下载的资源对象。
 type assetDownload struct {
 	hash string
+	// size 是资源索引里声明的对象大小（0 表示索引没给），用来累计 BytesTotal。
+	size int64
 	url  string
 	dest string
 }
@@ -335,11 +369,17 @@ func (i *Installer) downloadAssets(ctx context.Context, p *progressEmitter, v ve
 	// 同一个 hash 可能被多个资源名共用，去重后按 hash 排序，保证进度与顺序稳定。
 	hashes := make([]string, 0, len(index.Objects))
 	seen := make(map[string]struct{}, len(index.Objects))
+	sizes := make(map[string]int64, len(index.Objects))
 	for _, obj := range index.Objects {
 		if _, ok := seen[obj.Hash]; ok {
+			// 同一个 hash 的多条记录：size 取第一个非零值。
+			if sizes[obj.Hash] == 0 {
+				sizes[obj.Hash] = obj.Size
+			}
 			continue
 		}
 		seen[obj.Hash] = struct{}{}
+		sizes[obj.Hash] = obj.Size
 		hashes = append(hashes, obj.Hash)
 	}
 	sort.Strings(hashes)
@@ -361,12 +401,16 @@ func (i *Installer) downloadAssets(ctx context.Context, p *progressEmitter, v ve
 		if err != nil {
 			return fmt.Errorf("install: 资源对象 %s 的路径非法: %w", hash, err)
 		}
-		plan = append(plan, assetDownload{hash: hash, url: DefaultAssetBase + rel, dest: dest})
+		plan = append(plan, assetDownload{hash: hash, size: sizes[hash], url: DefaultAssetBase + rel, dest: dest})
+	}
+	// 去重后的对象 size 之和计入聚合下载总量（虚拟资源重建是本地复制，不算）。
+	for _, item := range plan {
+		p.addTotal(item.dest, item.size)
 	}
 	// 资源对象通常有几千个、每个都很小，串行下载时网络往返完全吃不满带宽；
 	// 按去重后的 hash 并发（对齐 HMCL GameAssetDownloadTask 的 runAll）。
 	if err := downloadAll(ctx, plan, func(ctx context.Context, _ int, item assetDownload) error {
-		if err := i.fetchWithFallback(ctx, item.url, item.dest, item.hash, nil); err != nil {
+		if err := i.fetchWithFallback(ctx, item.url, item.dest, item.hash, p.progress(nil)); err != nil {
 			return fmt.Errorf("install: 下载资源文件 %s 失败: %w", item.hash, err)
 		}
 		p.advance(StageAssets, "下载资源文件", total)
@@ -475,16 +519,28 @@ func copyFileIfMissing(src, dst string) error {
 
 // progressEmitter 把阶段进度转发给调用方；onProgress 为 nil 时全部丢弃。
 //
-// 多文件阶段（库、natives、资源）会从多个 worker goroutine 并发上报，所以这里
-// 加锁：既保证转发串行（onProgress 不必自己保证并发安全），也保证「已完成数」的
-// 递增顺序与事件顺序一致（前端进度条不会往回跳）。
+// 多文件阶段（库、natives、资源）会从多个 worker goroutine 并发上报，速度采样
+// goroutine 也会并发补发周期事件，所以这里加锁：既保证转发串行（onProgress 不必
+// 自己保证并发安全），也保证「已完成数」的递增顺序与事件顺序一致（前端进度条不会
+// 往回跳）。
+//
+// 每条事件都会带上 meter 当前的聚合字节与速度（BytesDone / BytesTotal / Speed），
+// 所以调用方看到的永远是「此刻」的累计值。
 type progressEmitter struct {
 	version string
 	fn      func(StageProgress)
+	meter   *meter
 
 	mu    sync.Mutex
 	stage string // 多文件阶段当前所在的阶段：换阶段时把 done 归零
 	done  int64  // 多文件阶段的已完成数（只增不减）
+
+	// 最近一次上报的阶段与数值：周期采样事件复用它（速度刷新时阶段与 Done/Total
+	// 不变，前端看到的还是「当前阶段」）。
+	lastStage   string
+	lastMessage string
+	lastDone    int64
+	lastTotal   int64
 }
 
 // emit 上报一次进度。
@@ -515,16 +571,108 @@ func (e *progressEmitter) advance(stage, label string, total int64) {
 	e.forward(stage, fmt.Sprintf("%s %d/%d", label, e.done, total), e.done, total)
 }
 
-// forward 在持锁状态下把事件交给调用方。
+// finish 上报安装完成：先停掉速度窗口（收尾后不再有下载，速度归零），再发最后一条。
+func (e *progressEmitter) finish() {
+	if e == nil {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.meter != nil {
+		e.meter.clearSpeed()
+	}
+	e.forward(StageDone, "安装完成", 1, 1)
+}
+
+// addTotal 累计计划内下载文件的字节数（BytesTotal），见 meter.addTotal。
+func (e *progressEmitter) addTotal(dest string, size int64) {
+	if e == nil || e.meter == nil {
+		return
+	}
+	e.meter.addTotal(dest, size)
+}
+
+// progress 返回「计量 + 转发」用的字节进度回调：每次 Fetch 都要拿一个新的包装
+// （按文件记录上一次 done 才能算出增量），所以这里是方法而不是一次性字段。
+//
+// onProgress 为 nil 时只计量、不上报（多文件阶段按文件个数汇报进度）。
+func (e *progressEmitter) progress(onProgress func(done, total int64)) func(done, total int64) {
+	if e == nil || e.meter == nil {
+		if onProgress == nil {
+			return noProgress
+		}
+		return onProgress
+	}
+	return e.meter.wrap(onProgress)
+}
+
+// tick 采样一次 1 秒窗口的速度，并主动补发一条「当前阶段」的事件。
+//
+// 对齐 HMCL FetchTask.SPEED_EVENT：下载速度是每秒 fire 一次的独立事件，与文件
+// 是否完成无关。前端因此即使没有新文件完成，也能看到速度刷新；没有新字节的窗口
+// speed 就是 0。
+func (e *progressEmitter) tick() {
+	if e == nil {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.meter != nil {
+		e.meter.sample()
+	}
+	if e.fn == nil || e.lastStage == "" {
+		return
+	}
+	e.forward(e.lastStage, e.lastMessage, e.lastDone, e.lastTotal)
+}
+
+// startTicker 起一个每 speedSampleInterval 采样速度并补发周期事件的 goroutine。
+//
+// 返回的 stop 会等 goroutine 真正退出（幂等，可以重复调用）：安装结束 / 失败 /
+// 取消都必须停掉它，保证 InstallVersion 返回后不再 emit、也不留下 goroutine。
+func (e *progressEmitter) startTicker() (stop func()) {
+	quit := make(chan struct{})
+	exited := make(chan struct{})
+	go func() {
+		defer close(exited)
+		ticker := time.NewTicker(speedSampleInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-quit:
+				return
+			case <-ticker.C:
+				e.tick()
+			}
+		}
+	}()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			close(quit)
+			<-exited
+		})
+	}
+}
+
+// forward 在持锁状态下把事件交给调用方，并自动带上当前的聚合字节与速度。
 func (e *progressEmitter) forward(stage, message string, done, total int64) {
+	e.lastStage, e.lastMessage, e.lastDone, e.lastTotal = stage, message, done, total
 	if e.fn == nil {
 		return
 	}
+	var bytesDone, bytesTotal, speed int64
+	if e.meter != nil {
+		bytesDone, bytesTotal, speed = e.meter.snapshot()
+	}
 	e.fn(StageProgress{
-		Version: e.version,
-		Stage:   stage,
-		Message: message,
-		Done:    done,
-		Total:   total,
+		Version:    e.version,
+		Stage:      stage,
+		Message:    message,
+		Done:       done,
+		Total:      total,
+		BytesDone:  bytesDone,
+		BytesTotal: bytesTotal,
+		Speed:      speed,
 	})
 }

@@ -164,6 +164,19 @@ export function formatBytes(bytes: number | null | undefined): string {
   return (unit === 0 ? value.toFixed(0) : value.toFixed(1)) + " " + units[unit];
 }
 
+/**
+ * 下载速度（字节 / 秒）→ 文本，单位与文案对齐 HMCL `download.speed.*`：
+ * `<1024` → `N B/s`、`<1024 KiB` → `x.x KiB/s`、再往上 → `x.x MiB/s`。
+ *
+ * 负数 / 非数一律当 0（`0 B/s`），免得界面上出现 `NaN`。
+ */
+export function formatSpeed(bytesPerSec: number): string {
+  const value = Number.isFinite(bytesPerSec) ? Math.max(0, bytesPerSec) : 0;
+  if (value < 1024) return Math.round(value) + " B/s";
+  if (value < 1024 * 1024) return (value / 1024).toFixed(1) + " KiB/s";
+  return (value / (1024 * 1024)).toFixed(1) + " MiB/s";
+}
+
 /** 人类可读的日期（ISO 8601 → `YYYY-MM-DD`）；空值返回 `—`。 */
 export function formatDate(iso: string | null | undefined): string {
   if (!iso) return "—";

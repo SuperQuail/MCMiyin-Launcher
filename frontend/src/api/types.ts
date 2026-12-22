@@ -229,12 +229,37 @@ export function normalizeGameManifest(raw: unknown): GameManifest {
 /** `install:progress` 的载荷。 */
 export interface InstallProgress {
   version: string;
-  /** manifest / version / client / libraries / assets / natives / done。 */
+  /** manifest / version / client / libraries / natives / assets / done。 */
   stage: string;
   message: string;
   /** 当前阶段的已完成量；`total <= 0` 表示不确定。 */
   done: number;
   total: number;
+  /** 本次安装累计下载字节。 */
+  bytes_done: number;
+  /** 已知的总字节；`0` 表示未知。 */
+  bytes_total: number;
+  /** 聚合下载速度（字节 / 秒）；后端大约每秒采样并主动推一次周期事件。 */
+  speed: number;
+}
+
+/** `install:progress` 归一化：字段缺失 / 非数时补缺省值。 */
+export function normalizeInstallProgress(raw: unknown): InstallProgress {
+  const value = (raw ?? {}) as Partial<InstallProgress>;
+  const number = (input: unknown): number => {
+    const parsed = Number(input);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  };
+  return {
+    version: String(value.version ?? ""),
+    stage: String(value.stage ?? ""),
+    message: String(value.message ?? ""),
+    done: number(value.done),
+    total: number(value.total),
+    bytes_done: number(value.bytes_done),
+    bytes_total: number(value.bytes_total),
+    speed: number(value.speed),
+  };
 }
 
 /** `install:done` 的载荷。 */

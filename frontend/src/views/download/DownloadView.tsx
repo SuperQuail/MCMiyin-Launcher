@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-import { DECOR, formatBytes, formatDate } from "../../api/art";
+import { DECOR, formatDate } from "../../api/art";
 import { api } from "../../api/bridge";
 import { normalizeGameFilter, type GameVersion } from "../../api/types";
 import {
@@ -10,9 +10,10 @@ import {
   gameKindLabel,
 } from "../../api/versions";
 import { errorText, useAppState } from "../../state/AppState";
-import { Button, Choice, Field, Progress, Select, Sheet } from "../../ui";
+import { Button, Choice, Field, Select, Sheet } from "../../ui";
 import { Icon, type IconName } from "../../app/icons";
 import { InstallErrorSheet } from "./InstallErrorSheet";
+import { InstallProgress } from "./InstallProgress";
 import "./download.css";
 
 interface Category {
@@ -105,7 +106,8 @@ function GamePanel({ category }: { category: Category }) {
     setSheetVersion(null);
   }
 
-  const sheetTitle = sheetInstall?.status === "running" ? "正在安装" : "安装";
+  const sheetTitle =
+    sheetInstall?.status === "running" ? "正在安装 " + sheetVersion?.id : "安装";
 
   const sheetActions =
     sheetInstall?.status === "running" ? (
@@ -201,25 +203,15 @@ function GamePanel({ category }: { category: Category }) {
       )}
 
       {sheetVersion && sheetInstall?.status === "failed" ? (
-        <InstallErrorSheet error={sheetInstall.error ?? ""} onClose={closeSheet} />
+        <InstallErrorSheet
+          error={sheetInstall.error ?? ""}
+          task={sheetInstall}
+          onClose={closeSheet}
+        />
       ) : sheetVersion ? (
         <Sheet title={sheetTitle} onClose={closeSheet} actions={sheetActions}>
           {sheetInstall ? (
-            <>
-              <p className="sheet__note">{sheetInstall.message || sheetInstall.version}</p>
-              <Progress
-                detail={
-                  sheetInstall.total > 0
-                    ? formatBytes(sheetInstall.done) + " / " + formatBytes(sheetInstall.total)
-                    : undefined
-                }
-                value={
-                  sheetInstall.total > 0
-                    ? Math.min(100, (sheetInstall.done / sheetInstall.total) * 100)
-                    : null
-                }
-              />
-            </>
+            <InstallProgress task={sheetInstall} />
           ) : (
             <p className="sheet__note">{sheetVersion.id}</p>
           )}

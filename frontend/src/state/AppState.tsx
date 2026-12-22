@@ -12,7 +12,9 @@ import {
 import { backgroundUrl, pickRandomBackgroundId } from "../api/art";
 import { api, isDesktop } from "../api/bridge";
 import { setCustomCursorEnabled } from "../api/customCursor";
+import { nextSpeedState, type SpeedState } from "../api/downloadSpeed";
 import { installErrorText } from "../api/installError";
+import type { InstallState } from "../api/installProgress";
 import {
   BACKGROUND_CUSTOM,
   BACKGROUND_MIYIN,
@@ -42,19 +44,8 @@ export interface UpdateState {
   downloading: boolean;
 }
 
-/** 一次原版安装任务的状态（同一时间只允许一个在跑）。 */
-export interface InstallTask {
-  version: string;
-  /** manifest / version / client / libraries / assets / natives / done。 */
-  stage: string;
-  message: string;
-  done: number;
-  /** `<= 0` 表示总量未知（进度条走不确定态）。 */
-  total: number;
-  status: "running" | "completed" | "failed";
-  /** 失败原因（`status === "failed"` 时才有）。 */
-  error?: string;
-}
+/** 一次原版安装任务的状态（同一时间只允许一个在跑）；字段见 `api/installProgress.ts`。 */
+export type InstallTask = InstallState;
 
 /** 当前要画的背景（由设置 + 随机结果 + 自定义图片一起决定）。 */
 export interface BackgroundState {
@@ -100,6 +91,8 @@ export interface AppStateValue {
 
   /** 下载任务（多线程下载器），后端推 `download:update` 时逐条更新。 */
   downloads: DownloadTask[];
+  /** 各任务当前速度（字节 / 秒），按 `download:update` 的增量 / 时间差估算。 */
+  downloadSpeeds: Record<string, number>;
   /** 打开保存对话框挑一个保存路径；取消返回空串。 */
   pickDownloadFile: (defaultName: string) => Promise<string>;
   addCustomDownload: (url: string, dest: string) => Promise<void>;
@@ -145,6 +138,11 @@ export function errorText(error: unknown): string {
 /** 更新日志最多留多少行（免得演示模式挂久了吃内存）。 */
 const LOG_LIMIT = 300;
 
+/** 上一次的安装记录属于同一个版本时沿用（累计字节、各阶段计数用）；否则当新任务。 */
+function sameInstall(prev: InstallTask | null, version: string): InstallTask | null {
+  return prev && prev.version === version ? prev : null;
+}
+
 /**
  * 启动器的全局状态：设置 / 实例 / 账号 / 更新 / 提示。
  *
@@ -183,6 +181,10 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
 
   /** 多线程下载器的任务表（`download:update` 推过来时替换同 id / 追加新 id）。 */
   const [downloads, setDownloads] = useState<DownloadTask[]>([]);
+  /** 各任务当前速度（字节 / 秒）；不在下载中的任务不在这里。 */
+  const [downloadSpeeds, setDownloadSpeeds] = useState<Record<string, number>>({});
+  /** 速度估算的采样点（按任务 id 记，不参与渲染）。 */
+  const speedRef = useRef<Map<string, SpeedState>>(new Map());
   /** 原版安装任务；同一时间只允许一个在跑。 */
   const [install, setInstall] = useState<InstallTask | null>(null);
   const installRef = useRef<InstallTask | null>(null);
@@ -268,6 +270,12 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
 
   /** 下载任务的写入：同 id 替换，新 id 追加（后端推 `download:update` 与本地新建共用）。 */
   const upsertDownload = useCallback((task: DownloadTask) => {
+    // 速度：按两次 `download:update` 的增量 / 时间差估算（暂停 / 完成即清零）
+    const speed = nextSpeedState(speedRef.current.get(task.id), task, Date.now());
+    speedRef.current.set(task.id, speed);
+    setDownloadSpeeds((current) =>
+      (current[task.id] ?? 0) === speed.speed ? current : { ...current, [task.id]: speed.speed },
+    );
     setDownloads((current) => {
       const index = current.findIndex((item) => item.id === task.id);
       if (index < 0) return [...current, task];
@@ -346,6 +354,13 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         await api.removeDownload(id);
         // 后端没有「已移除」事件，本地直接从列表里去掉
         setDownloads((current) => current.filter((item) => item.id !== id));
+        speedRef.current.delete(id);
+        setDownloadSpeeds((current) => {
+          if (!(id in current)) return current;
+          const next = { ...current };
+          delete next[id];
+          return next;
+        });
       } catch (error) {
         notify("error", "移除下载任务失败：" + errorText(error));
       }
@@ -356,22 +371,36 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   // 安装事件：进度 / 完成 / 失败都由后端推过来（哪怕弹窗被关掉也在听）
   useEffect(() => {
     const offProgress = api.onInstallProgress((progress) => {
+      const prev = installRef.current;
+      // 同一次任务才累加各阶段的计数；换版本就从空表开始
+      const base = prev && prev.version === progress.version && prev.status === "running" ? prev : null;
+      const stageProgress = { ...(base?.stageProgress ?? {}) };
+      if (progress.stage) stageProgress[progress.stage] = { done: progress.done, total: progress.total };
       applyInstall({
         version: progress.version,
         stage: progress.stage,
         message: progress.message,
         done: progress.done,
         total: progress.total,
+        bytesDone: progress.bytes_done,
+        bytesTotal: progress.bytes_total,
+        speed: progress.speed,
+        stageProgress,
         status: "running",
       });
     });
     const offDone = api.onInstallDone((event) => {
+      const base = sameInstall(installRef.current, event.version);
       applyInstall({
         version: event.version,
         stage: "done",
         message: "安装完成",
         done: 0,
         total: 0,
+        bytesDone: base?.bytesDone ?? 0,
+        bytesTotal: base?.bytesTotal ?? 0,
+        speed: 0,
+        stageProgress: base?.stageProgress ?? {},
         status: "completed",
       });
       notify("success", "安装完成");
@@ -379,12 +408,18 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       void refresh();
     });
     const offError = api.onInstallError((event) => {
+      const base = sameInstall(installRef.current, event.version);
+      // 记住卡在哪个阶段：阶段列表要把那一行标成失败（后面几行仍是等待）
       applyInstall({
         version: event.version,
-        stage: "",
-        message: "",
-        done: 0,
-        total: 0,
+        stage: base?.stage ?? "",
+        message: base?.message ?? "",
+        done: base?.done ?? 0,
+        total: base?.total ?? 0,
+        bytesDone: base?.bytesDone ?? 0,
+        bytesTotal: base?.bytesTotal ?? 0,
+        speed: 0,
+        stageProgress: base?.stageProgress ?? {},
         status: "failed",
         error: event.error,
       });
@@ -407,6 +442,10 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         message: "",
         done: 0,
         total: 0,
+        bytesDone: 0,
+        bytesTotal: 0,
+        speed: 0,
+        stageProgress: {},
         status: "running",
       });
       try {
@@ -419,6 +458,10 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
           message: "",
           done: 0,
           total: 0,
+          bytesDone: 0,
+          bytesTotal: 0,
+          speed: 0,
+          stageProgress: {},
           status: "failed",
           error: message,
         });
@@ -680,6 +723,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       removeAccount,
       refresh,
       downloads,
+      downloadSpeeds,
       pickDownloadFile,
       addCustomDownload,
       pauseDownload,
@@ -722,6 +766,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       removeAccount,
       refresh,
       downloads,
+      downloadSpeeds,
       pickDownloadFile,
       addCustomDownload,
       pauseDownload,

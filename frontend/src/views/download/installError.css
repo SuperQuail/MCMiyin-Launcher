@@ -7,6 +7,16 @@
   width: min(520px, 92vw);
 }
 
+/* ---------- 阶段列表（卡在哪一步；失败弹窗才有） ---------- */
+
+.err__stages {
+  margin: 10px 0 0;
+}
+
+.err__stages + .err__summary {
+  margin-top: 14px;
+}
+
 /* ---------- 摘要（给人看的那一句） ---------- */
 
 .err__summary {

@@ -172,14 +172,25 @@ export const DEMO_GAME_MANIFEST: GameManifest = {
   versions: DEMO_GAME_VERSIONS,
 };
 
-/** 演示安装走过的阶段；`total` 为 0 表示该阶段没有确定的量。 */
-export const DEMO_INSTALL_STAGES: { stage: string; message: string; total: number }[] = [
-  { stage: "manifest", message: "获取版本清单", total: 0 },
-  { stage: "version", message: "解析版本信息", total: 0 },
-  { stage: "client", message: "下载客户端", total: 12 * 1024 * 1024 },
-  { stage: "libraries", message: "下载依赖库", total: 36 * 1024 * 1024 },
-  { stage: "assets", message: "下载资源文件", total: 96 * 1024 * 1024 },
-  { stage: "natives", message: "解压本地库", total: 0 },
+/**
+ * 演示安装走过的阶段。
+ *
+ * `total` 是后端 `done/total` 里的那个量：`client` 阶段单位是**字节**（客户端 jar 的体积），
+ * 其余阶段是**文件数**；`total` 为 0 表示该阶段没有确定的量（进度条走不确定态）。
+ * `bytes` 只用于聚合的 `bytes_done / bytes_total`（`natives` 是解压、不下载）。
+ */
+export const DEMO_INSTALL_STAGES: {
+  stage: string;
+  message: string;
+  total: number;
+  bytes: number;
+}[] = [
+  { stage: "manifest", message: "获取版本信息", total: 0, bytes: 0 },
+  { stage: "version", message: "下载版本描述文件", total: 0, bytes: 0 },
+  { stage: "client", message: "下载客户端", total: 25 * 1024 * 1024, bytes: 25 * 1024 * 1024 },
+  { stage: "libraries", message: "下载依赖库", total: 42, bytes: 42 * 1024 * 1024 },
+  { stage: "natives", message: "解压本地库", total: 8, bytes: 0 },
+  { stage: "assets", message: "下载资源文件", total: 320, bytes: 96 * 1024 * 1024 },
 ];
 
 /** 每个阶段切成几帧推给前端。 */
@@ -187,6 +198,8 @@ const INSTALL_STEPS_PER_STAGE = 4;
 /** 安装 / 下载的模拟速度（毫秒 / 帧）。 */
 const DEMO_INSTALL_TICK_MS = 90;
 const DEMO_DOWNLOAD_TICK_MS = 140;
+/** 演示里的聚合下载速度（约 3.2 MiB/s），按帧带点起伏。 */
+const DEMO_INSTALL_SPEED = Math.round(3.2 * 1024 * 1024);
 
 /** 把版本号切成 `核心号 + 预发行标识`；认不出来的一律当 0。 */
 function parseVersion(version: string): { core: [number, number, number]; pre: string[] } {
@@ -326,17 +339,30 @@ export function createDemoApi(): LauncherApi {
   /** 当前安装任务的定时器；为 `null` 表示没有任务在跑（同一时间只允许一个）。 */
   let installTimer: ReturnType<typeof setInterval> | null = null;
 
-  function buildInstallTicks(): { stage: string; message: string; done: number; total: number }[] {
-    const ticks: { stage: string; message: string; done: number; total: number }[] = [];
+  /** 整个安装的已知总字节（各阶段 `bytes` 之和）。 */
+  const installBytesTotal = DEMO_INSTALL_STAGES.reduce((sum, stage) => sum + stage.bytes, 0);
+
+  function buildInstallTicks(): Omit<InstallProgress, "version">[] {
+    const ticks: Omit<InstallProgress, "version">[] = [];
+    // 已走过的阶段累计的字节
+    let passedBytes = 0;
     for (const stage of DEMO_INSTALL_STAGES) {
       for (let step = 1; step <= INSTALL_STEPS_PER_STAGE; step += 1) {
+        const ratio = step / INSTALL_STEPS_PER_STAGE;
+        // 0 → 1：让速度在 0.88× ~ 1.12× 之间起伏，不是一条死线
+        const drift = (step - 1) / (INSTALL_STEPS_PER_STAGE - 1);
         ticks.push({
           stage: stage.stage,
           message: stage.message,
-          done: stage.total > 0 ? Math.round((stage.total * step) / INSTALL_STEPS_PER_STAGE) : 0,
+          done: stage.total > 0 ? Math.round(stage.total * ratio) : 0,
           total: stage.total,
+          bytes_done: passedBytes + Math.round(stage.bytes * ratio),
+          bytes_total: installBytesTotal,
+          // 不下载的阶段（获取版本信息 / 解压本地库）速度就是 0
+          speed: stage.bytes > 0 ? Math.round(DEMO_INSTALL_SPEED * (0.88 + 0.24 * drift)) : 0,
         });
       }
+      passedBytes += stage.bytes;
     }
     return ticks;
   }
@@ -356,7 +382,16 @@ export function createDemoApi(): LauncherApi {
         },
       ];
     }
-    emitInstallProgress({ version: versionId, stage: "done", message: "安装完成", done: 0, total: 0 });
+    emitInstallProgress({
+      version: versionId,
+      stage: "done",
+      message: "安装完成",
+      done: 0,
+      total: 0,
+      bytes_done: installBytesTotal,
+      bytes_total: installBytesTotal,
+      speed: 0,
+    });
     emitLog("（演示模式）安装完成 " + versionId);
     const event: InstallDone = { version: versionId };
     for (const handler of installDoneHandlers) handler(event);

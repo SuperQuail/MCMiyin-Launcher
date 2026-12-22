@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { formatBytes } from "../../api/art";
+import { formatBytes, formatSpeed } from "../../api/art";
 import { fileNameFromUrl, isHttpUrl } from "../../api/download";
 import {
   DOWNLOAD_CHUNK_SIZES,
@@ -30,11 +30,13 @@ function chunkLabel(bytes: number): string {
 }
 
 /** 一条下载任务：文件名 + 目标路径 + 进度 + 状态 + 操作按钮。 */
-function TaskRow({ task }: { task: DownloadTask }) {
+function TaskRow({ task, speed }: { task: DownloadTask; speed: number }) {
   const app = useAppState();
   // total <= 0 表示总大小未知：进度走不确定态，不显示百分比
   const percent = task.total > 0 ? Math.min(100, (task.done / task.total) * 100) : null;
   const detail = task.total > 0 ? formatBytes(task.done) + " / " + formatBytes(task.total) : undefined;
+  // 速度只在下载中有意义（暂停 / 完成 / 失败 / 取消后由 AppState 清零）
+  const speedText = task.status === "running" && speed > 0 ? formatSpeed(speed) : "";
 
   return (
     <div className="dl-task">
@@ -42,7 +44,10 @@ function TaskRow({ task }: { task: DownloadTask }) {
         <span className="dl-task__name" title={task.name}>
           {task.name}
         </span>
-        <span className="dl-task__status">{STATUS_LABEL[task.status] ?? task.status}</span>
+        <span className="dl-task__status">
+          {STATUS_LABEL[task.status] ?? task.status}
+          {speedText && <span className="dl-task__speed">{" · " + speedText}</span>}
+        </span>
       </div>
       <span className="dl-task__dest" title={task.destination}>
         {task.destination}
@@ -255,7 +260,7 @@ export function DownloadSection() {
             </div>
             <div className="dl-tasks">
               {app.downloads.map((task) => (
-                <TaskRow key={task.id} task={task} />
+                <TaskRow key={task.id} task={task} speed={app.downloadSpeeds[task.id] ?? 0} />
               ))}
             </div>
           </div>

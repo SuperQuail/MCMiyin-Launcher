@@ -98,6 +98,9 @@ type StageProgress struct {
 	Message string // 简短书面中文，如 "下载依赖库 3/12"
 	Done    int64  // 当前阶段已完成数
 	Total   int64  // 当前阶段总数（0 表示不确定）
+	BytesDone  int64 // 本次安装累计从网络下载的字节数（跨阶段累加）
+	BytesTotal int64 // 已知需要下载的总字节数（0 表示未知 / 暂无）
+	Speed      int64 // 聚合下载速度（字节/秒），1 秒采样窗口
 }
 ```
 
@@ -105,6 +108,8 @@ type StageProgress struct {
   `Done/Total`，文字用 `Message`。多文件阶段的序号在锁内自增，所以并发下载时也不会乱序或回退。
 - 单文件阶段（`manifest` / `version`）用 0/1 → 1/1；客户端 jar 用字节，直接把引擎的
   字节进度透传出来；多文件阶段按个数，进度稳定可预期。
+- `BytesDone` / `BytesTotal` / `Speed` 是**整次安装**的聚合量（不随阶段归零），对应 HMCL
+  任务列表底部的「已下载 / 总量 + 聚合速度」，见 §3.7。
 - 该版本没有资源索引 / 没有 natives 库时也会发一条 `Total=0` 的提示事件，前端不会「卡在上一阶段」。
 - 任意阶段 `ctx` 取消都返回 `ctx.Err()`；其它错误都带中文上下文（「install: 下载依赖库 xxx 失败: …」），
   已经下载完的文件保留，重跑即可续装。
@@ -227,6 +232,55 @@ type StageProgress struct {
 `downloads.classifiers`（`natives-linux` / `natives-osx` / `natives-windows`）与 `natives` 映射，
 **没有 `artifact`**。按 Maven 坐标猜出来的 `lwjgl-platform-2.9.1.jar` 在镜像与官方都不存在，
 请求它只会拿到 404 把整次安装打断。
+
+### 3.7 聚合字节与速度采样（`meter.go`）
+
+`StageProgress` 的 `BytesDone` / `BytesTotal` / `Speed` 是**整次安装**的聚合量，由
+`InstallVersion` 内部创建的 `meter`（一次安装一份，不跨次复用）统计；前端把它们画成
+HMCL 任务列表底部的「已下载 / 总量 + 聚合速度」。
+
+| 字段 | 含义 |
+| --- | --- |
+| `bytes_done` | 本次安装**累计从网络下载的字节数**，只增不减（跨阶段累加，阶段切换不归零） |
+| `bytes_total` | 已知**需要下载的总字节数**；`0` 表示还不知道 / 没有可下的文件，随安装推进逐步变大 |
+| `speed` | 聚合下载速度（**字节 / 秒**），1 秒采样窗口；没有新字节的窗口就是 `0` |
+
+**统计口径（只算真正要下载的文件）**：
+
+- `bytes_total` 的来源（`meter.addTotal(dest, size)`，按**目标路径去重**，`size <= 0` 不计）：
+  客户端 jar（`downloads.client.size`）＋ 依赖库 artifact（`libraryPlan` 每条的
+  `downloads.artifact.size`）＋ 要下载的 natives 包（分类器 `downloadInfo.size`）＋
+  去重后各资源对象的 `size` 之和。
+- **不重复计数**：现代版本 JSON（1.19+）的原生库既是 libraries 阶段的 artifact、又出现在
+  natives 计划里。libraries 阶段已经把它下好了，natives 阶段判定「已就位」就不再下载，
+  也不计入总量（`installNatives` 先串行做完就位判定，再把真正要下的包计入总量）。
+  同一个 hash 被多个资源名共用时也只算一次。
+- **不计入**：版本清单、版本 JSON、资源索引这类**元数据文件**（体积不在计划里，计进去会让
+  `bytes_done` 永远超过 `bytes_total`，进度条收不满），以及虚拟资源重建（本地复制，不走网络）。
+  因此**首次安装且版本 JSON 的 size 齐全时，`done` 阶段满足 `bytes_done == bytes_total`**。
+- `bytes_done` 由每次 `Fetcher.Fetch` 的进度回调累加（`meter.wrap`）：按文件记录上一次的
+  `done`，`delta = done - last` 累加进全局累计与当前 1 秒窗口；`delta < 0`（换源重下、
+  单线程重试清零）视为**重置**，只把基准挪到新值、不累加负值。
+- 下载器**跳过已存在文件**时会回调一次 `(size, size)`，按字节照常计入：首次安装完全准确，
+  重装时它表现为一次突发（文件本来就在，其实没走网络）。
+- 镜像回退（§4）时镜像那一轮已经下到的字节仍然计入 `bytes_done`（确实走了网络），
+  所以这条路径下 `bytes_done` 可能略大于 `bytes_total`；官方源成功的正常路径不会。
+
+**1 秒采样窗口（对齐 HMCL `FetchTask.SPEED_EVENT`）**：
+
+- HMCL 的 `FetchTask` 用一个静态 `Timer` 每 1000ms fire 一次 `SpeedEvent`，把这一秒内所有
+  下载流累加的字节数当作「字节 / 秒」发出去并清零（`downloadSpeed.getAndSet(0)`）。
+  我们的 `meter.sample()` 语义相同：取走窗口字节 → 作为 `speed`，然后清零窗口。
+- `InstallVersion` 在开始时起一个每 1 秒触发一次的采样 goroutine（`progressEmitter.startTicker`）：
+  每次先 `sample()`，再**主动补发一条「当前阶段」的事件**——`stage` / `message` / `done` / `total`
+  与上一条一致，只刷新 `bytes_done` / `bytes_total` / `speed`。所以即使没有新文件完成，
+  前端每秒也能看到速度刷新；没有新字节的窗口推出来的 `speed` 就是 `0`。
+- 周期事件与其它 emit 走**同一个加锁的 `progressEmitter`**，所有事件（阶段切换、并发 worker
+  的完成计数、周期采样）都自动带上当时的聚合值，转发严格串行。
+- **生命周期**：`stop` 会等采样 goroutine 真正退出，且幂等。成功路径在发 `done` 事件前先
+  `stop()`（收尾后不再补发周期事件）；失败 / 取消路径由 `defer stop()` 兜底。因此
+  `InstallVersion` 返回后**不会再 emit，也不会留下 goroutine**。
+- **收尾事件**：`done` 阶段发最终 `bytes_done` / `bytes_total`，`speed` 归零（`meter.clearSpeed`）。
 
 ---
 
@@ -386,6 +440,17 @@ BMCLAPI 资源变化重启（分片请求收到 416 或 `Content-Range` 总长�
   natives 阶段仍按 classifier 下载并解压；现代原生库与普通库的行为不回归。
 - 镜像与官方都失败时，`TestInstallMirrorAndOfficialBothFailMessage` 断言文案里只有两边的根因
   （不重复长 URL），且 `errors.Is` 仍能追到原始错误。
+- 聚合字节与速度采样（`meter_test.go`，全部离线）：
+  - `TestMeterWrapAccumulates` / `TestMeterSpeedWindow` 直接盯住计量器：按文件算增量、`done`
+    回退视为重置、`(size, size)` 跳过回调按字节计入、`addTotal` 按路径去重、1 秒窗口采样后清零。
+  - `TestInstallVersionByteAccounting` 走完整条流水线：`bytes_done` / `bytes_total` 单调递增、
+    每条事件都带当时的累计值、`bytes_total` 等于 client + 依赖库 artifact + natives 包 +
+    去重资源对象的 size 之和、`done` 阶段 `bytes_done == bytes_total` 且 `speed == 0`。
+  - `TestInstallVersionSpeedSampling` 用脚本下载器（可按步等待 + 分批回调）造出跨 1 秒窗口的
+    慢下载与停顿：断言中途收到**非阶段切换触发**的周期事件，慢下载窗口 `speed > 0`、
+    停顿窗口 `speed == 0`，且周期事件保持当前阶段与 `done/total`。
+  - `TestInstallVersionTickerStops`（成功 / 失败 / 取消三条路径）与 `TestInstallVersionNoGoroutineLeak`：
+    安装返回后再等一个采样周期收不到任何事件，采样 goroutine 已退出。
 - `versionkind_test.go` 用真实清单里的代表 id 固定版本分类（含 9 个愚人节版本与各类反例）。
 - 运行：`go test ./internal/install/... && go vet ./internal/install/...`。
 

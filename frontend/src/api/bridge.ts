@@ -13,6 +13,7 @@
 import { createDemoApi } from "./demo";
 import {
   normalizeGameManifest,
+  normalizeInstallProgress,
   normalizeSettings,
   type DownloadTask,
   type InstallProgress,
@@ -167,16 +168,9 @@ function createDesktopApi(): LauncherApi {
       return { done: Number(value.done ?? 0), total: Number(value.total ?? 0) };
     }),
 
-    onInstallProgress: eventChannel<InstallProgress>(INSTALL_PROGRESS_EVENT, (payload) => {
-      const value = (payload ?? {}) as Partial<InstallProgress>;
-      return {
-        version: String(value.version ?? ""),
-        stage: String(value.stage ?? ""),
-        message: String(value.message ?? ""),
-        done: Number(value.done ?? 0),
-        total: Number(value.total ?? 0),
-      };
-    }),
+    onInstallProgress: eventChannel<InstallProgress>(INSTALL_PROGRESS_EVENT, (payload) =>
+      normalizeInstallProgress(payload),
+    ),
 
     onInstallDone: eventChannel(INSTALL_DONE_EVENT, (payload) => {
       const value = (payload ?? {}) as { version?: unknown };

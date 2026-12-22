@@ -22,6 +22,7 @@ import {
   normalizeGameVersion,
   normalizeSettings,
   type DownloadTask,
+  type InstallProgress,
 } from "./types";
 import { filterGameVersions, matchesGameFilter } from "./versions";
 
@@ -408,6 +409,47 @@ describe("演示后端：版本清单与安装", () => {
 
       // 装完之后又能开下一个任务
       await expect(api.installVersion("1.20.1")).resolves.toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("安装进度事件带 bytes_done / bytes_total / speed", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = createDemoApi();
+      const events: InstallProgress[] = [];
+      api.onInstallProgress((progress) => events.push(progress));
+
+      await api.installVersion("1.21.4");
+      await vi.advanceTimersByTimeAsync(5000);
+
+      expect(events.length).toBeGreaterThan(0);
+      const last = events[events.length - 1];
+      expect(last.stage).toBe("done");
+      // 收尾时累计字节走满，速度归零
+      expect(last.bytes_total).toBeGreaterThan(0);
+      expect(last.bytes_done).toBe(last.bytes_total);
+      expect(last.speed).toBe(0);
+
+      // 下载阶段有速度（约 3 MiB/s），不下载的阶段是 0
+      const client = events.filter((item) => item.stage === "client");
+      expect(client.length).toBeGreaterThan(0);
+      expect(client.every((item) => item.speed > 0)).toBe(true);
+      expect(client[client.length - 1].speed).toBeGreaterThan(2 * 1024 * 1024);
+      expect(events.filter((item) => item.stage === "manifest").every((item) => item.speed === 0)).toBe(
+        true,
+      );
+      expect(events.filter((item) => item.stage === "natives").every((item) => item.speed === 0)).toBe(
+        true,
+      );
+
+      // client 阶段的 done/total 是字节；累计字节单调不减
+      expect(client[client.length - 1].total).toBeGreaterThan(1024 * 1024);
+      for (let index = 1; index < events.length; index += 1) {
+        expect(events[index].bytes_done).toBeGreaterThanOrEqual(events[index - 1].bytes_done);
+        expect(events[index].bytes_total).toBe(events[0].bytes_total);
+      }
     } finally {
       vi.useRealTimers();
     }

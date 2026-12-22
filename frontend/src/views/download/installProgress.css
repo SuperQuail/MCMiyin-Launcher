@@ -1,0 +1,113 @@
+/* 安装进度弹窗（对齐 HMCL TaskDialogPane / TaskListPane）：阶段列表 + 进度 + 底部速度行 */
+
+.inst {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.inst__head {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--on-surface);
+  overflow-wrap: anywhere;
+}
+
+/* ---------- 阶段列表：7 行紧凑竖列（HMCL 的 StageNode 行） ---------- */
+
+.inst-stages {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.inst-stage {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 26px;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--on-surface-variant);
+}
+
+.inst-stage__icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  color: var(--on-surface-variant);
+  opacity: 0.6;
+}
+
+.inst-stage__icon .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.inst-stage__title {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.inst-stage__detail {
+  color: var(--on-surface-variant);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 进行中：高亮 + 箭头 */
+.inst-stage--running {
+  color: var(--on-surface);
+  font-weight: 600;
+}
+
+.inst-stage--running .inst-stage__icon {
+  color: var(--accent);
+  opacity: 1;
+}
+
+/* 已完成：对勾 */
+.inst-stage--success .inst-stage__icon {
+  color: var(--success);
+  opacity: 1;
+}
+
+/* 失败：红叉 */
+.inst-stage--failed {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.inst-stage--failed .inst-stage__icon {
+  color: var(--danger);
+  opacity: 1;
+}
+
+/* ---------- 底部状态行：聚合速度 + 已下载量 ---------- */
+
+.inst__foot {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--on-surface-variant);
+  font-variant-numeric: tabular-nums;
+}
+
+.inst__speed {
+  color: var(--on-surface);
+  font-weight: 600;
+}
+
+.inst__bytes {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

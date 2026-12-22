@@ -452,6 +452,11 @@
   color: var(--on-surface-variant);
 }
 
+.dl-task__speed {
+  color: var(--on-surface);
+  font-variant-numeric: tabular-nums;
+}
+
 .dl-task__dest {
   overflow: hidden;
   white-space: nowrap;
