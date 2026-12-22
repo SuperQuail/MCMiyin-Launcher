@@ -17,15 +17,15 @@ const STATUS_ICON: Record<InstallStageStatus, IconName> = {
 
 export function InstallStages({ rows }: { rows: InstallStageRow[] }) {
   return (
-    <ul className="inst-stages">
+    <ul className="install-stages">
       {rows.map((row) => (
-        <li key={row.stage} className={"inst-stage inst-stage--" + row.status}>
-          <span className="inst-stage__icon" aria-hidden="true">
+        <li key={row.stage} className={"install-stage install-stage--" + row.status}>
+          <span className="install-stage__icon" aria-hidden="true">
             <Icon name={STATUS_ICON[row.status]} />
           </span>
-          <span className="inst-stage__title">
+          <span className="install-stage__title">
             {row.title}
-            {row.detail && <span className="inst-stage__detail">{" - " + row.detail}</span>}
+            {row.detail && <span className="install-stage__detail">{" - " + row.detail}</span>}
           </span>
         </li>
       ))}

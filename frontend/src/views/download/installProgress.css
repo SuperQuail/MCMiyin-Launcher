@@ -1,12 +1,31 @@
-/* 安装进度弹窗（对齐 HMCL TaskDialogPane / TaskListPane）：阶段列表 + 进度 + 底部速度行 */
+/* 安装进度弹窗（对齐 HMCL TaskDialogPane / TaskListPane）：阶段列表 + 进度 + 底部速度行。
+ *
+ * 注意：类名一律带 `install-` 前缀。全局 CSS 没有作用域，之前用裸的 `.inst`
+ * 与「实例管理」卡片的 `.inst` 撞名，安装进度面板被套上实例卡片底色、悬停还会变白发亮。
+ */
 
-.inst {
+/* 固定长方形弹窗（对齐 HMCL TaskDialogPane 的固定尺寸）：内容过多时只滚中间，不撑大卡片 */
+.sheet__card.install-sheet {
+  width: min(480px, 92vw);
+  height: min(420px, calc(100vh - var(--header-height) - 48px));
+  max-height: none;
+}
+
+.install-sheet .sheet__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.install-progress {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-height: 100%;
 }
 
-.inst__head {
+.install-progress__head {
   margin: 0;
   font-size: 13px;
   font-weight: 600;
@@ -16,7 +35,7 @@
 
 /* ---------- 阶段列表：7 行紧凑竖列（HMCL 的 StageNode 行） ---------- */
 
-.inst-stages {
+.install-stages {
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -25,17 +44,19 @@
   list-style: none;
 }
 
-.inst-stage {
+.install-stage {
   display: flex;
   align-items: center;
   gap: 10px;
   height: 26px;
   min-width: 0;
+  padding: 0 6px;
+  border-radius: var(--radius-xs);
   font-size: 12.5px;
   color: var(--on-surface-variant);
 }
 
-.inst-stage__icon {
+.install-stage__icon {
   display: inline-flex;
   flex: none;
   align-items: center;
@@ -46,68 +67,70 @@
   opacity: 0.6;
 }
 
-.inst-stage__icon .icon {
+.install-stage__icon .icon {
   width: 14px;
   height: 14px;
 }
 
-.inst-stage__title {
+.install-stage__title {
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-.inst-stage__detail {
+.install-stage__detail {
   color: var(--on-surface-variant);
   font-variant-numeric: tabular-nums;
 }
 
 /* 进行中：高亮 + 箭头 */
-.inst-stage--running {
+.install-stage--running {
   color: var(--on-surface);
   font-weight: 600;
 }
 
-.inst-stage--running .inst-stage__icon {
+.install-stage--running .install-stage__icon {
   color: var(--accent);
   opacity: 1;
 }
 
 /* 已完成：对勾 */
-.inst-stage--success .inst-stage__icon {
+.install-stage--success .install-stage__icon {
   color: var(--success);
   opacity: 1;
 }
 
 /* 失败：红叉 */
-.inst-stage--failed {
+.install-stage--failed {
   color: var(--danger);
   font-weight: 600;
 }
 
-.inst-stage--failed .inst-stage__icon {
+.install-stage--failed .install-stage__icon {
   color: var(--danger);
   opacity: 1;
 }
 
 /* ---------- 底部状态行：聚合速度 + 已下载量 ---------- */
 
-.inst__foot {
+.install-progress__foot {
   display: flex;
   align-items: baseline;
   gap: 12px;
+  margin-top: auto;
+  padding-top: 4px;
   font-size: 12px;
   color: var(--on-surface-variant);
   font-variant-numeric: tabular-nums;
 }
 
-.inst__speed {
+.install-progress__speed {
   color: var(--on-surface);
   font-weight: 600;
 }
 
-.inst__bytes {
+.install-progress__bytes {
   min-width: 0;
   overflow-wrap: anywhere;
 }

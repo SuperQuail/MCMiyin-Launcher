@@ -11,13 +11,13 @@ export function InstallProgress({ task }: { task: InstallState }) {
   const view = installProgressView(task);
 
   return (
-    <div className="inst">
-      <p className="inst__head">{view.headline}</p>
+    <div className="install-progress">
+      <p className="install-progress__head">{view.headline}</p>
       <Progress value={view.percent} detail={view.detail || undefined} />
       <InstallStages rows={view.rows} />
-      <div className="inst__foot">
-        {view.speed && <span className="inst__speed">{view.speed}</span>}
-        <span className="inst__bytes">{view.bytes}</span>
+      <div className="install-progress__foot">
+        {view.speed && <span className="install-progress__speed">{view.speed}</span>}
+        <span className="install-progress__bytes">{view.bytes}</span>
       </div>
     </div>
   );

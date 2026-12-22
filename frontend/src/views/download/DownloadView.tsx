@@ -209,7 +209,12 @@ function GamePanel({ category }: { category: Category }) {
           onClose={closeSheet}
         />
       ) : sheetVersion ? (
-        <Sheet title={sheetTitle} onClose={closeSheet} actions={sheetActions}>
+        <Sheet
+          className={sheetInstall?.status === "running" ? "install-sheet" : undefined}
+          title={sheetTitle}
+          onClose={closeSheet}
+          actions={sheetActions}
+        >
           {sheetInstall ? (
             <InstallProgress task={sheetInstall} />
           ) : (

@@ -1,8 +1,17 @@
 /* 下载页：左侧分类 tab + 右侧列表（对齐 HMCL DownloadPage） */
 
+/* 整页固定为可视区域内的长方形：右侧列表面板填满剩余高度，
+ * 版本再多也只在列表内部滚动（滚动条），不把页面撑高。 */
+.download {
+  height: calc(100vh - var(--header-height) - 22px - 112px);
+  min-height: 320px;
+}
+
 .download__body {
+  flex: 1;
+  min-height: 0;
   display: flex;
-  align-items: flex-start;
+  align-items: stretch;
   gap: 16px;
 }
 
@@ -10,6 +19,7 @@
 
 .dtabs {
   flex: none;
+  align-self: flex-start;
   width: 168px;
 }
 
@@ -72,6 +82,7 @@
 .dl-list {
   flex: 1;
   min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -213,8 +224,9 @@
   box-shadow: inset 0 1px 0 0 var(--glass-line);
 }
 
+/* 悬停只做很克制的提亮，不把整行刷白 */
 .dl-ver:hover {
-  background: var(--glass-hover);
+  background: color-mix(in srgb, var(--on-surface) 7%, transparent);
 }
 
 .dl-ver--busy,
