@@ -117,6 +117,20 @@ func mavenPath(name string) string {
 	return strings.ReplaceAll(group, ".", "/") + "/" + artifact + "/" + version + "/" + file + ext
 }
 
+// mavenClassifier 取 Maven 坐标里的分类器（第 4 段），
+// 如 org.lwjgl:lwjgl:3.3.3:natives-windows → natives-windows；没有分类器时返回空串。
+func mavenClassifier(name string) string {
+	name = strings.TrimSpace(name)
+	if at := strings.LastIndex(name, "@"); at >= 0 {
+		name = name[:at]
+	}
+	parts := strings.Split(name, ":")
+	if len(parts) < 4 {
+		return ""
+	}
+	return strings.TrimSpace(parts[3])
+}
+
 // mavenPathWithClassifier 在 Maven 坐标上追加一个分类器再推导仓库路径
 // （natives 分类器包缺少 downloads.classifiers 条目时用得上）。
 // classifier 为空或坐标不合法时返回空串。

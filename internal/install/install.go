@@ -16,12 +16,16 @@
 //	libraries/<maven path>       依赖库（含 natives 分类器包）
 //	assets/indexes/<id>.json     资源索引
 //	assets/objects/<xx>/<hash>   资源对象
+//	assets/virtual/<id>/<name>   虚拟资源（仅 virtual / map_to_resources 索引）
+//	resources/<name>             旧版资源目录（仅 map_to_resources 索引）
 package install
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -334,7 +338,102 @@ func (i *Installer) downloadAssets(ctx context.Context, p *progressEmitter, v ve
 		}
 	}
 	p.emit(StageAssets, fmt.Sprintf("下载资源文件 %d/%d", total, total), total, total)
+
+	// 老版本（1.6 及更早）还要把资源按原文件名摊开成虚拟资源目录。
+	if index.Virtual || index.MapToResources {
+		if err := i.rebuildVirtualAssets(ctx, p, index, idx.ID); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+// rebuildVirtualAssets 重建老版本（1.6 及更早）需要的虚拟资源目录。
+//
+// 索引里 virtual 或 map_to_resources 为真时，资源对象要从
+// assets/objects/<xx>/<hash> 按资源名（索引里的 name，原样当相对路径）复制到：
+//
+//	<GameDir>/assets/virtual/<assetIndex.id>/<资源名>
+//	<GameDir>/resources/<资源名>            （仅 map_to_resources 为真时）
+//
+// 目标已经是普通文件就跳过（对齐 HMCL），重复安装不会反复覆盖；非 virtual
+// 索引不会创建 virtual 目录。资源名同样走 resolveUnder，防止索引里的 name 穿越。
+func (i *Installer) rebuildVirtualAssets(ctx context.Context, p *progressEmitter, index assetIndexFile, indexID string) error {
+	if len(index.Objects) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(index.Objects))
+	for name := range index.Objects {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	objectsRoot := filepath.Join(i.GameDir, "assets", "objects")
+	virtualRoot, err := resolveUnder(filepath.Join(i.GameDir, "assets", "virtual"), indexID)
+	if err != nil {
+		return fmt.Errorf("install: 虚拟资源目录 %q 的路径非法: %w", indexID, err)
+	}
+	resourcesRoot := filepath.Join(i.GameDir, "resources")
+
+	total := int64(len(names))
+	// 进度已经到 total/total 了，这里只换文案，不再把进度往回拨。
+	p.emit(StageAssets, "重建虚拟资源", total, total)
+	for _, name := range names {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		obj := index.Objects[name]
+		if !validAssetHash(obj.Hash) {
+			return fmt.Errorf("install: 资源对象的 hash %q 非法", obj.Hash)
+		}
+		src, err := resolveUnder(objectsRoot, obj.Hash[:2]+"/"+obj.Hash)
+		if err != nil {
+			return fmt.Errorf("install: 资源对象 %s 的路径非法: %w", obj.Hash, err)
+		}
+		dst, err := resolveUnder(virtualRoot, name)
+		if err != nil {
+			return fmt.Errorf("install: 资源名 %q 非法: %w", name, err)
+		}
+		if err := copyFileIfMissing(src, dst); err != nil {
+			return fmt.Errorf("install: 重建虚拟资源 %s 失败: %w", name, err)
+		}
+		if !index.MapToResources {
+			continue
+		}
+		dst, err = resolveUnder(resourcesRoot, name)
+		if err != nil {
+			return fmt.Errorf("install: 资源名 %q 非法: %w", name, err)
+		}
+		if err := copyFileIfMissing(src, dst); err != nil {
+			return fmt.Errorf("install: 重建虚拟资源 %s 失败: %w", name, err)
+		}
+	}
+	p.emit(StageAssets, fmt.Sprintf("重建虚拟资源 %d/%d", total, total), total, total)
+	return nil
+}
+
+// copyFileIfMissing 把 src 复制到 dst；dst 已经是普通文件时跳过（对齐 HMCL）。
+func copyFileIfMissing(src, dst string) error {
+	if info, err := os.Stat(dst); err == nil && info.Mode().IsRegular() {
+		return nil
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
 }
 
 // progressEmitter 把阶段进度转发给调用方；onProgress 为 nil 时全部丢弃。

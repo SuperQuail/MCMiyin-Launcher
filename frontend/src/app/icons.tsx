@@ -17,7 +17,8 @@ export type IconName =
   | "game"
   | "home"
   | "refresh"
-  | "caret";
+  | "caret"
+  | "arrow";
 
 const GLYPHS: Record<IconName, ReactNode> = {
   account: (
@@ -113,6 +114,12 @@ const GLYPHS: Record<IconName, ReactNode> = {
     </>
   ),
   caret: <path d="M5.2 6.6 8 9.4l2.8-2.8" />,
+  arrow: (
+    <>
+      <path d="M3.2 8h9.4" />
+      <path d="M9 4.4 12.6 8 9 11.6" />
+    </>
+  ),
 };
 
 /** 统一风格的线性图标（描边走 currentColor，尺寸由外层 CSS 定）。 */

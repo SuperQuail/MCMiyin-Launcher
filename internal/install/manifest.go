@@ -22,8 +22,11 @@ type LatestVersions struct {
 
 // VersionSummary 是清单里的一条版本摘要。
 type VersionSummary struct {
-	ID          string `json:"id"`
-	Type        string `json:"type"` // release / snapshot / old_beta / old_alpha
+	ID   string `json:"id"`
+	Type string `json:"type"` // release / snapshot / old_beta / old_alpha
+	// Kind 是版本分类：release / snapshot / april_fools / old。它由 type 与 id
+	// 一起算出来（愚人节快照混在 snapshot 里，见 classifyVersion）。
+	Kind        string `json:"kind"`
 	ReleaseTime string `json:"release_time"`
 	URL         string `json:"url"` // 版本 JSON 地址（来自清单）
 }
@@ -82,6 +85,7 @@ func (m manifestFile) summary() Manifest {
 		out.Versions = append(out.Versions, VersionSummary{
 			ID:          v.ID,
 			Type:        v.Type,
+			Kind:        classifyVersion(v.Type, v.ID),
 			ReleaseTime: v.ReleaseTime,
 			URL:         v.URL,
 		})

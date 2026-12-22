@@ -85,7 +85,12 @@ func readVersionJSON(path string) (versionJSON, error) {
 
 // assetIndexFile 是资源索引（assets/indexes/<id>.json）的结构。
 type assetIndexFile struct {
-	Objects map[string]assetObject `json:"objects"`
+	// Virtual / MapToResources 是老版本（1.6 及更早）资源索引里的标记：那时资源
+	// 按原文件名散放，而不是只按 hash 存在 objects/ 下。两者任一为真都要重建
+	// 虚拟资源目录（HMCL 的 AssetIndex 把两个都视为「需要虚拟资源」）。
+	Virtual        bool                   `json:"virtual"`
+	MapToResources bool                   `json:"map_to_resources"`
+	Objects        map[string]assetObject `json:"objects"`
 }
 
 // assetObject 是资源索引里的一个资源对象。

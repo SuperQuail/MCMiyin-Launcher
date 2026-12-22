@@ -1,19 +1,29 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { BACKGROUND_POOL, pickRandomBackgroundId, backgroundUrl, BACKGROUND_POOL_SIZE } from "./art";
-import { compareVersions, createDemoApi, DEMO_RELEASES, selectLatestRelease } from "./demo";
+import {
+  compareVersions,
+  createDemoApi,
+  DEMO_GAME_VERSIONS,
+  DEMO_RELEASES,
+  selectLatestRelease,
+} from "./demo";
 import { fileNameFromPath, fileNameFromUrl, isHttpUrl } from "./download";
 import {
   BACKGROUND_CUSTOM,
   BACKGROUND_RANDOM,
   BACKGROUND_POOL_IDS,
   DEFAULT_DOWNLOAD_SETTINGS,
+  DEFAULT_GAME_FILTER,
   defaultSettings,
   normalizeBackground,
   normalizeDownload,
+  normalizeGameFilter,
+  normalizeGameVersion,
   normalizeSettings,
   type DownloadTask,
 } from "./types";
+import { filterGameVersions, matchesGameFilter } from "./versions";
 
 describe("版本比较", () => {
   it("按数字比较，不按字符串比", () => {
@@ -202,7 +212,13 @@ describe("下载设置归一化", () => {
   it("缺省值与 Go 侧一致", () => {
     const download = defaultSettings().download;
     expect(download).toEqual(DEFAULT_DOWNLOAD_SETTINGS);
-    expect(download).toEqual({ enabled: true, threads: 8, chunk_size: 2 * 1024 * 1024, retries: 3 });
+    expect(download).toEqual({
+      enabled: true,
+      threads: 8,
+      chunk_size: 2 * 1024 * 1024,
+      retries: 3,
+      game_filter: "release",
+    });
   });
 
   it("越界钳制，认不出来的值回退缺省值", () => {
@@ -224,6 +240,94 @@ describe("下载设置归一化", () => {
       retries: 10,
     });
     expect(normalizeSettings(null).download).toEqual(DEFAULT_DOWNLOAD_SETTINGS);
+  });
+
+  it("game_filter：默认正式版，非法值回退，五档都能存下来", () => {
+    expect(defaultSettings().download.game_filter).toBe(DEFAULT_GAME_FILTER);
+    expect(DEFAULT_GAME_FILTER).toBe("release");
+    expect(normalizeDownload({}).game_filter).toBe("release");
+    expect(normalizeDownload({ game_filter: "nonsense" }).game_filter).toBe("release");
+    expect(normalizeDownload({ game_filter: 3 }).game_filter).toBe("release");
+    for (const filter of ["all", "release", "snapshot", "april_fools", "old"]) {
+      expect(normalizeDownload({ game_filter: filter }).game_filter).toBe(filter);
+      expect(normalizeGameFilter(filter)).toBe(filter);
+    }
+    expect(normalizeSettings({ download: { game_filter: "old" } }).download.game_filter).toBe("old");
+    expect(normalizeSettings({ download: { game_filter: "beta" } }).download.game_filter).toBe(
+      "release",
+    );
+  });
+
+  it("demo 后端能存下并读回 game_filter", async () => {
+    const api = createDemoApi();
+    const settings = await api.getSettings();
+    expect(settings.download.game_filter).toBe("release");
+
+    await api.saveSettings({
+      ...settings,
+      download: { ...settings.download, game_filter: "april_fools" },
+    });
+    expect((await api.getSettings()).download.game_filter).toBe("april_fools");
+  });
+});
+
+describe("版本类型筛选（下载页游戏 tab）", () => {
+  it("示例清单里四种 kind 都有，愚人节与旧版分开", () => {
+    const kinds = new Set(DEMO_GAME_VERSIONS.map((item) => item.kind));
+    expect(kinds).toEqual(new Set(["release", "snapshot", "april_fools", "old"]));
+    // 愚人节那条是快照，但不该被算进「快照」档
+    const april = DEMO_GAME_VERSIONS.filter((item) => item.kind === "april_fools");
+    expect(april).toHaveLength(1);
+    expect(april[0].type).toBe("snapshot");
+    // 旧版 = old_beta 与 old_alpha，都归到 old
+    const old = DEMO_GAME_VERSIONS.filter((item) => item.kind === "old");
+    expect(old.map((item) => item.type).sort()).toEqual(["old_alpha", "old_beta"]);
+    expect(DEMO_GAME_VERSIONS.filter((item) => item.kind === "release").length).toBeGreaterThan(1);
+    expect(DEMO_GAME_VERSIONS.filter((item) => item.kind === "snapshot")).toHaveLength(1);
+  });
+
+  it("五档筛选各自只留下对应 kind", () => {
+    const ids = (filter: Parameters<typeof filterGameVersions>[1]) =>
+      filterGameVersions(DEMO_GAME_VERSIONS, filter, "").map((item) => item.id);
+
+    expect(ids("all")).toHaveLength(DEMO_GAME_VERSIONS.length);
+    expect(ids("release")).toEqual(["1.21.4", "1.21.3", "1.20.1"]);
+    expect(ids("snapshot")).toEqual(["24w46a"]);
+    expect(ids("april_fools")).toEqual(["25w14craftmine"]);
+    expect(ids("old")).toEqual(["b1.7.3", "a1.2.6"]);
+
+    expect(matchesGameFilter("april_fools", "snapshot")).toBe(false);
+    expect(matchesGameFilter("april_fools", "all")).toBe(true);
+  });
+
+  it("名称搜索不区分大小写，按版本 id 子串过滤，并与类型叠加", () => {
+    const search = (query: string) =>
+      filterGameVersions(DEMO_GAME_VERSIONS, "all", query).map((item) => item.id);
+
+    expect(search("1.21")).toEqual(["1.21.4", "1.21.3"]);
+    expect(search("24W")).toEqual(["24w46a"]);
+    expect(search("  CRAFT  ")).toEqual(["25w14craftmine"]);
+    expect(search("")).toHaveLength(DEMO_GAME_VERSIONS.length);
+    expect(search("不存在的版本")).toEqual([]);
+
+    // 类型 + 搜索叠加：正式版里搜 1.21 → 只剩正式版
+    expect(
+      filterGameVersions(DEMO_GAME_VERSIONS, "release", "1.21").map((item) => item.id),
+    ).toEqual(["1.21.4", "1.21.3"]);
+    // 快照档里搜 1.21 → 空（愚人节那条不算快照）
+    expect(filterGameVersions(DEMO_GAME_VERSIONS, "snapshot", "1.21")).toEqual([]);
+  });
+
+  it("后端没给 kind 时按 type 兜底推断", () => {
+    expect(normalizeGameVersion({ id: "1.20.1", type: "release" }).kind).toBe("release");
+    expect(normalizeGameVersion({ id: "24w46a", type: "snapshot" }).kind).toBe("snapshot");
+    expect(normalizeGameVersion({ id: "b1.7.3", type: "old_beta" }).kind).toBe("old");
+    expect(normalizeGameVersion({ id: "a1.2.6", type: "old_alpha" }).kind).toBe("old");
+    // 后端明确给了 kind 就听后端的
+    expect(
+      normalizeGameVersion({ id: "25w14craftmine", type: "snapshot", kind: "april_fools" }).kind,
+    ).toBe("april_fools");
+    expect(normalizeGameVersion({ id: "x", type: "release", kind: "nope" }).kind).toBe("release");
   });
 });
 

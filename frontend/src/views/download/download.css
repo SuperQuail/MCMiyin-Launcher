@@ -82,7 +82,6 @@
   align-items: center;
   gap: 10px;
   padding: 14px 18px 10px;
-  border-bottom: 1px solid var(--glass-line);
 }
 
 .dl-list__title {
@@ -136,30 +135,51 @@
   color: var(--on-surface-variant);
 }
 
-/* ---------- 游戏 tab：筛选条 + 版本列表 ---------- */
+/* ---------- 游戏 tab：搜索条（对齐 HMCL searchPane） ---------- */
 
-.dl-toolbar {
+.dl-search {
   display: flex;
   align-items: center;
-  align-self: center;
   gap: 8px;
-  margin-left: auto;
+  padding: 0 18px 12px;
+  border-bottom: 1px solid var(--glass-line);
 }
 
-.dl-toolbar .sel {
+.dl-search__label {
+  flex: none;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--on-surface-variant);
+  white-space: nowrap;
+}
+
+.dl-search .field {
+  flex: 1;
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+.dl-search .field input {
+  height: 30px;
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+
+.dl-search .sel {
+  flex: none;
   width: 132px;
 }
 
 /* 控件层下拉默认 min-width: 9.5rem，会把容器撑破压到旁边按钮上；这里收回来，
- * 并和按钮统一成 30px 高，保证同一水平线。 */
-.dl-toolbar .sel__trigger {
+ * 并和输入框、按钮统一成 30px 高，保证同一水平线。 */
+.dl-search .sel__trigger {
   min-width: 0;
   height: 30px;
   padding: 0 10px;
   font-size: 12.5px;
 }
 
-.dl-toolbar .btn {
+.dl-search .btn {
   flex: none;
   height: 30px;
   padding: 0 12px;
@@ -169,9 +189,7 @@
   line-height: 1;
 }
 
-.dl-list__columns--game {
-  grid-template-columns: minmax(0, 1fr) 76px 112px 88px;
-}
+/* ---------- 游戏 tab：两行式版本列表（对齐 HMCL TwoLineListItem） ---------- */
 
 .dl-vers {
   flex: 1;
@@ -183,12 +201,11 @@
 }
 
 .dl-ver {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 76px 112px 88px;
+  display: flex;
   align-items: center;
   gap: 12px;
-  padding: 7px 18px;
-  font-size: 12.5px;
+  padding: 8px 14px 8px 18px;
+  cursor: pointer;
   transition: background var(--duration) var(--ease);
 }
 
@@ -200,28 +217,62 @@
   background: var(--glass-hover);
 }
 
-.dl-ver__id {
+.dl-ver--busy,
+.dl-ver--busy:hover {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.dl-ver__icon {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  object-fit: contain;
+  image-rendering: pixelated;
+}
+
+.dl-ver__text {
+  flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.dl-ver__id {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-weight: 600;
+  font-size: 13px;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 
-.dl-ver__type,
 .dl-ver__date {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+  font-size: 11.5px;
   color: var(--on-surface-variant);
   font-variant-numeric: tabular-nums;
 }
 
+/* 类型标签（正式版 / 快照 / 愚人节 / 远古版） */
+.dl-tag {
+  flex: none;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--glass-tint);
+  font-size: 11px;
+  color: var(--on-surface-variant);
+  white-space: nowrap;
+}
+
+/* 尾部箭头：方形图标按钮 */
 .dl-ver .btn {
-  height: 30px;
-  padding: 0 12px;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
   border-radius: var(--radius-sm);
-  font-size: 12.5px;
   letter-spacing: 0;
 }

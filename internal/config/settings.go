@@ -48,6 +48,18 @@ const (
 	ProxyManual = "manual"
 )
 
+// 下载页「游戏」版本类型筛选取值（对齐 HMCL VersionsPage 的 VersionTypeFilter）。
+//
+// all 不过滤；release / snapshot / april_fools / old 与安装后端
+// （internal/install.VersionSummary.Kind）的四档分类一一对应。
+const (
+	GameFilterAll        = "all"
+	GameFilterRelease    = "release"
+	GameFilterSnapshot   = "snapshot"
+	GameFilterAprilFools = "april_fools"
+	GameFilterOld        = "old"
+)
+
 // 默认值集中在这里，Default 与 Normalize 共用，保证两处口径一致。
 const (
 	defaultTheme           = ThemeDark
@@ -65,6 +77,7 @@ const (
 	maxChunkSize           = 32 << 20
 	defaultRetries         = 3
 	maxRetries             = 10
+	defaultGameFilter      = GameFilterRelease
 )
 
 // Network 是网络相关设置。
@@ -90,6 +103,9 @@ type Download struct {
 	ChunkSize int64 `json:"chunk_size"`
 	// Retries 每个分片的重试次数，缺省 3，范围 0..10。
 	Retries int `json:"retries"`
+	// GameFilter 下载页「游戏」的版本类型筛选："all" | "release" | "snapshot" |
+	// "april_fools" | "old"，缺省 "release"（只看正式版）。
+	GameFilter string `json:"game_filter"`
 }
 
 // Settings 是启动器全局配置，对应 <dataDir>/settings.json。
@@ -172,10 +188,11 @@ func Default(dataDir string) Settings {
 			ReceivePrereleaseUpdates: false,
 		},
 		Download: Download{
-			Enabled:   defaultDownloadEnabled,
-			Threads:   defaultThreads,
-			ChunkSize: defaultChunkSize,
-			Retries:   defaultRetries,
+			Enabled:    defaultDownloadEnabled,
+			Threads:    defaultThreads,
+			ChunkSize:  defaultChunkSize,
+			Retries:    defaultRetries,
+			GameFilter: defaultGameFilter,
 		},
 	}
 }
@@ -242,6 +259,8 @@ func (s *Settings) Normalize(dataDir string) {
 	if s.Download.Retries > maxRetries {
 		s.Download.Retries = maxRetries
 	}
+	s.Download.GameFilter = normalizeEnum(s.Download.GameFilter, defaultGameFilter,
+		GameFilterAll, GameFilterRelease, GameFilterSnapshot, GameFilterAprilFools, GameFilterOld)
 }
 
 // normalizeBackground 校验背景标识：内置固定值、带前缀的壁纸 / 旋律背景、

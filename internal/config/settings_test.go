@@ -51,6 +51,12 @@ func TestDefault(t *testing.T) {
 	if s.Network.ReceivePrereleaseUpdates {
 		t.Error("ReceivePrereleaseUpdates 缺省应为 false（默认只接收正式版）")
 	}
+	if s.Download.GameFilter != GameFilterRelease {
+		t.Errorf("Download.GameFilter = %q，期望 %q（默认只看正式版）", s.Download.GameFilter, GameFilterRelease)
+	}
+	if !s.Download.Enabled || s.Download.Threads != 8 || s.Download.Retries != 3 {
+		t.Errorf("Download 缺省值不符: %+v", s.Download)
+	}
 }
 
 // 默认配置本身不应被 Normalize 改动，否则说明 Default 与 Normalize 口径不一致。
@@ -149,6 +155,9 @@ func TestLoadMissingFieldsKeepDefaults(t *testing.T) {
 	if len(got.JVMArgs) != 0 {
 		t.Errorf("JVMArgs = %#v，期望空", got.JVMArgs)
 	}
+	if got.Download.GameFilter != "release" {
+		t.Errorf("game_filter 缺字段时应回退 release，实际 %q", got.Download.GameFilter)
+	}
 }
 
 // 文件里显式写了 false 必须保留成 false，不能被默认值盖回去。
@@ -233,10 +242,11 @@ func TestSaveRoundTrip(t *testing.T) {
 			ReceivePrereleaseUpdates: true,
 		},
 		Download: Download{
-			Enabled:   false,
-			Threads:   8,
-			ChunkSize: 2 << 20,
-			Retries:   0,
+			Enabled:    false,
+			Threads:    8,
+			ChunkSize:  2 << 20,
+			Retries:    0,
+			GameFilter: GameFilterAprilFools,
 		},
 	}
 
@@ -363,7 +373,7 @@ func TestSaveWritesReadableJSON(t *testing.T) {
 		t.Fatalf("落盘内容不是合法 JSON:\n%s", data)
 	}
 	text := string(data)
-	for _, want := range []string{`"theme"`, `"custom_cursor"`, `"max_memory_mb"`, `"use_mirrors"`, `"receive_prerelease_updates"`} {
+	for _, want := range []string{`"theme"`, `"custom_cursor"`, `"max_memory_mb"`, `"use_mirrors"`, `"receive_prerelease_updates"`, `"game_filter"`} {
 		if !strings.Contains(text, want) {
 			t.Errorf("落盘 JSON 缺少字段 %s:\n%s", want, text)
 		}
@@ -374,6 +384,50 @@ func TestSaveWritesReadableJSON(t *testing.T) {
 	// proxy_url 带 omitempty，空值时不应出现。
 	if strings.Contains(text, `"proxy_url"`) {
 		t.Errorf("proxy_url 为空时应省略:\n%s", text)
+	}
+}
+
+// 五档筛选值都要能原样落盘读回；all / old 这些跟默认值不同的取值尤其要保住。
+func TestGameFilterRoundTrip(t *testing.T) {
+	for _, filter := range []string{
+		GameFilterAll, GameFilterRelease, GameFilterSnapshot, GameFilterAprilFools, GameFilterOld,
+	} {
+		t.Run(filter, func(t *testing.T) {
+			dir := t.TempDir()
+			s := Default(dir)
+			s.Download.GameFilter = filter
+
+			if err := Save(dir, s); err != nil {
+				t.Fatalf("Save 出错: %v", err)
+			}
+			got, err := Load(dir)
+			if err != nil {
+				t.Fatalf("Load 出错: %v", err)
+			}
+			if got.Download.GameFilter != filter {
+				t.Errorf("GameFilter = %q，期望 %q", got.Download.GameFilter, filter)
+			}
+		})
+	}
+}
+
+// 手工改坏的 game_filter 要回退到默认值，而不是把非法值带进界面。
+func TestLoadInvalidGameFilterFallsBack(t *testing.T) {
+	for _, raw := range []string{`""`, `"snapshots"`, `"1.20.1"`, `null`} {
+		dir := t.TempDir()
+		writeRaw(t, dir, `{"download":{"game_filter":`+raw+`}}`)
+
+		got, err := Load(dir)
+		if err != nil {
+			t.Fatalf("Load 出错: %v", err)
+		}
+		if got.Download.GameFilter != GameFilterRelease {
+			t.Errorf("game_filter=%s 应回退 release，实际 %q", raw, got.Download.GameFilter)
+		}
+		// 同段里的其它字段仍走默认值。
+		if got.Download.Threads != 8 || !got.Download.Enabled {
+			t.Errorf("download 其它字段应保留默认值，实际 %+v", got.Download)
+		}
 	}
 }
 
@@ -533,6 +587,42 @@ func TestNormalize(t *testing.T) {
 			check: func(t *testing.T, got Settings) {
 				if got.Network.ProxyURL != "http://127.0.0.1:7890" {
 					t.Errorf("ProxyURL = %q，期望保留", got.Network.ProxyURL)
+				}
+			},
+		},
+		{
+			name: "game_filter 合法值保留",
+			in:   Settings{Download: Download{GameFilter: "april_fools"}},
+			check: func(t *testing.T, got Settings) {
+				if got.Download.GameFilter != "april_fools" {
+					t.Errorf("GameFilter = %q，期望 april_fools", got.Download.GameFilter)
+				}
+			},
+		},
+		{
+			name: "game_filter 大小写与空白会被规整",
+			in:   Settings{Download: Download{GameFilter: "  Snapshot  "}},
+			check: func(t *testing.T, got Settings) {
+				if got.Download.GameFilter != "snapshot" {
+					t.Errorf("GameFilter = %q，期望 snapshot", got.Download.GameFilter)
+				}
+			},
+		},
+		{
+			name: "game_filter 空串回退 release",
+			in:   Settings{Download: Download{GameFilter: ""}},
+			check: func(t *testing.T, got Settings) {
+				if got.Download.GameFilter != "release" {
+					t.Errorf("GameFilter = %q，期望 release", got.Download.GameFilter)
+				}
+			},
+		},
+		{
+			name: "game_filter 非法值回退 release",
+			in:   Settings{Download: Download{GameFilter: "beta"}},
+			check: func(t *testing.T, got Settings) {
+				if got.Download.GameFilter != "release" {
+					t.Errorf("GameFilter = %q，期望 release", got.Download.GameFilter)
 				}
 			},
 		},

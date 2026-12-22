@@ -2,9 +2,15 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { DECOR, formatBytes, formatDate } from "../../api/art";
 import { api } from "../../api/bridge";
-import type { GameVersion } from "../../api/types";
+import { normalizeGameFilter, type GameVersion } from "../../api/types";
+import {
+  GAME_FILTER_OPTIONS,
+  filterGameVersions,
+  gameKindIcon,
+  gameKindLabel,
+} from "../../api/versions";
 import { errorText, useAppState } from "../../state/AppState";
-import { Button, Choice, Progress, Select, Sheet } from "../../ui";
+import { Button, Choice, Field, Progress, Select, Sheet } from "../../ui";
 import { Icon, type IconName } from "../../app/icons";
 import "./download.css";
 
@@ -26,45 +32,26 @@ const CATEGORIES: Category[] = [
   { id: "world", label: "世界", icon: "world", art: DECOR.unknownServer, hint: "地图存档" },
 ];
 
-/** 版本筛选的三档 + 全部。 */
-const FILTER_OPTIONS = [
-  { value: "all", label: "全部" },
-  { value: "release", label: "正式版" },
-  { value: "snapshot", label: "快照" },
-  { value: "old", label: "旧版" },
-];
-
-/** 版本类型的中文名。 */
-const TYPE_LABEL: Record<string, string> = {
-  release: "正式版",
-  snapshot: "快照",
-  old_beta: "旧版",
-  old_alpha: "远古版",
-};
-
-/** 某个版本在不在筛选档里（「旧版」= old_beta 与 old_alpha）。 */
-function matchesFilter(version: GameVersion, filter: string): boolean {
-  if (filter === "all") return true;
-  if (filter === "old") return version.type === "old_beta" || version.type === "old_alpha";
-  return version.type === filter;
-}
-
 /**
- * 游戏 tab：原版版本清单 + 安装。
+ * 游戏 tab：版本清单 + 安装（对齐 HMCL `VersionsPage`）。
  *
- * 清单来自 `ListGameVersions`；点「安装」先确认，确认后走 `InstallVersion`，
- * 进度 / 完成 / 失败都由 `install:*` 事件推过来（监听在 AppState 里，
- * 所以关掉弹窗也不会丢）。
+ * 顶部是「名称搜索 + 版本类型 + 刷新」一行；下面是一行一个版本的两行式列表
+ * （图标 / 版本号 + 日期 / 类型标签 / 尾部箭头）。清单来自 `ListGameVersions`，
+ * 点行或箭头都先确认，确认后走 `InstallVersion`，进度 / 完成 / 失败由 `install:*`
+ * 事件推过来（监听在 AppState 里，所以关掉弹窗也不会丢）。
  */
 function GamePanel({ category }: { category: Category }) {
   const app = useAppState();
-  const { notify, install } = app;
+  const { notify, install, settings } = app;
 
   const [versions, setVersions] = useState<GameVersion[]>([]);
-  const [filter, setFilter] = useState("all");
+  const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(false);
   /** 弹窗对的那个版本；`null` = 弹窗关着。 */
   const [sheetVersion, setSheetVersion] = useState<GameVersion | null>(null);
+
+  /** 版本类型筛选存在设置里（默认正式版）；设置没拉到 / 值非法都按 `release`。 */
+  const filter = normalizeGameFilter(settings.download.game_filter);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -92,13 +79,20 @@ function GamePanel({ category }: { category: Category }) {
   }, [app, install, sheetVersion]);
 
   const visible = useMemo(
-    () => versions.filter((version) => matchesFilter(version, filter)),
-    [versions, filter],
+    () => filterGameVersions(versions, filter, query),
+    [versions, filter, query],
   );
 
   // 同一时间只允许一个安装任务在跑：别的版本按钮禁用
   const installingId = install?.status === "running" ? install.version : null;
   const sheetInstall = sheetVersion && install?.version === sheetVersion.id ? install : null;
+
+  function changeFilter(next: string): void {
+    const value = normalizeGameFilter(next);
+    if (value === filter) return;
+    // 存回设置（失败时 AppState 会弹 toast，界面保持当前选择）
+    void app.patchSettings({ download: { ...settings.download, game_filter: value } });
+  }
 
   function openInstall(version: GameVersion): void {
     // 上一次已经结束的记录清掉，免得一打开就是旧状态
@@ -138,19 +132,28 @@ function GamePanel({ category }: { category: Category }) {
       <header className="dl-list__head">
         <h3 className="dl-list__title">{category.label}</h3>
         <span className="dl-list__hint">{category.hint}</span>
-        <div className="dl-toolbar">
-          <Select value={filter} options={FILTER_OPTIONS} ariaLabel="版本筛选" onChange={setFilter} />
-          <Button variant="tonal" loading={loading} onClick={() => void load()}>
-            刷新
-          </Button>
-        </div>
       </header>
 
-      <div className="dl-list__columns dl-list__columns--game">
-        <span>版本</span>
-        <span>类型</span>
-        <span>发布时间</span>
-        <span />
+      <div className="dl-search">
+        <span className="dl-search__label">名称</span>
+        <Field>
+          <input
+            type="text"
+            placeholder="输入版本名称进行搜索"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        </Field>
+        <span className="dl-search__label">版本类型</span>
+        <Select
+          value={filter}
+          options={GAME_FILTER_OPTIONS}
+          ariaLabel="版本类型"
+          onChange={changeFilter}
+        />
+        <Button variant="tonal" loading={loading} onClick={() => void load()}>
+          刷新
+        </Button>
       </div>
 
       {visible.length === 0 ? (
@@ -162,22 +165,42 @@ function GamePanel({ category }: { category: Category }) {
         )
       ) : (
         <ul className="dl-vers">
-          {visible.map((version) => (
-            <li className="dl-ver" key={version.id}>
-              <span className="dl-ver__id" title={version.id}>
-                {version.id}
-              </span>
-              <span className="dl-ver__type">{TYPE_LABEL[version.type] ?? version.type}</span>
-              <span className="dl-ver__date">{formatDate(version.release_time)}</span>
-              <Button
-                variant="primary"
-                disabled={installingId !== null && installingId !== version.id}
+          {visible.map((version) => {
+            const busy = installingId === version.id;
+            return (
+              <li
+                key={version.id}
+                className={"dl-ver" + (busy ? " dl-ver--busy" : "")}
                 onClick={() => openInstall(version)}
               >
-                {installingId === version.id ? "安装中" : "安装"}
-              </Button>
-            </li>
-          ))}
+                <img
+                  className="dl-ver__icon"
+                  src={gameKindIcon(version.kind)}
+                  alt=""
+                  aria-hidden="true"
+                />
+                <div className="dl-ver__text">
+                  <span className="dl-ver__id" title={version.id}>
+                    {version.id}
+                  </span>
+                  <span className="dl-ver__date">{formatDate(version.release_time)}</span>
+                </div>
+                <span className="dl-tag">{gameKindLabel(version.kind)}</span>
+                <Button
+                  variant="text"
+                  title="安装"
+                  loading={busy}
+                  disabled={installingId !== null && !busy}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    openInstall(version);
+                  }}
+                >
+                  {busy ? null : <Icon name="arrow" />}
+                </Button>
+              </li>
+            );
+          })}
         </ul>
       )}
 

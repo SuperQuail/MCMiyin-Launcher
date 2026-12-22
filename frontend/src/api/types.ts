@@ -111,6 +111,25 @@ export interface UpdateProgress {
   total: number;
 }
 
+/** 版本类型分类（后端按 HMCL 规则算好，前端只照着分档）。 */
+export type GameVersionKind = "release" | "snapshot" | "april_fools" | "old";
+
+/** 版本类型筛选的五档（对齐 HMCL `VersionTypeFilter`）。 */
+export type GameFilter = "all" | GameVersionKind;
+
+/** 五档筛选的取值（`all` + 四种 kind）。 */
+export const GAME_FILTERS: GameFilter[] = ["all", "release", "snapshot", "april_fools", "old"];
+
+/** 版本类型筛选的默认值：**只看正式版**（与 Go 侧一致）。 */
+export const DEFAULT_GAME_FILTER: GameFilter = "release";
+
+/** 版本类型筛选归一化：缺失 / 非法值一律回退到默认的 `release`。 */
+export function normalizeGameFilter(raw: unknown): GameFilter {
+  return typeof raw === "string" && (GAME_FILTERS as string[]).includes(raw)
+    ? (raw as GameFilter)
+    : DEFAULT_GAME_FILTER;
+}
+
 /** 多线程下载器设置。 */
 export interface DownloadSettings {
   /** 是否启用多线程下载。**默认开启**。 */
@@ -121,6 +140,8 @@ export interface DownloadSettings {
   chunk_size: number;
   /** 每个分片的重试次数，0–10。 */
   retries: number;
+  /** 下载页「游戏」的版本类型筛选。**默认 `release`**。 */
+  game_filter: GameFilter;
 }
 
 /** 下载设置的默认值（与 Go 侧 `internal/config/settings.go` 一致）。 */
@@ -129,6 +150,7 @@ export const DEFAULT_DOWNLOAD_SETTINGS: DownloadSettings = {
   threads: 8,
   chunk_size: 2 * 1024 * 1024,
   retries: 3,
+  game_filter: DEFAULT_GAME_FILTER,
 };
 
 /** 线程数允许范围（与 Go 侧一致）。 */
@@ -154,6 +176,8 @@ export interface GameVersion {
   id: string;
   /** `release` / `snapshot` / `old_beta` / `old_alpha`。 */
   type: string;
+  /** 版本类型分类（愚人节快照单独归 `april_fools`，其余旧版归 `old`）。 */
+  kind: GameVersionKind;
   /** 发布时间，ISO 8601。 */
   release_time: string;
   url: string;
@@ -163,6 +187,43 @@ export interface GameVersion {
 export interface GameManifest {
   latest: { release: string; snapshot: string };
   versions: GameVersion[];
+}
+
+/** 从 `type` 推 `kind`：后端没给 `kind` 时的兜底（口径与后端一致）。 */
+function kindFromType(type: string): GameVersionKind {
+  if (type === "release") return "release";
+  if (type === "snapshot") return "snapshot";
+  return "old";
+}
+
+function isGameVersionKind(value: unknown): value is GameVersionKind {
+  return value === "release" || value === "snapshot" || value === "april_fools" || value === "old";
+}
+
+/** 版本条目归一化：字段缺失时补缺省值，`kind` 缺失就按 `type` 推。 */
+export function normalizeGameVersion(raw: unknown): GameVersion {
+  const value = (raw ?? {}) as Partial<GameVersion>;
+  const type = String(value.type ?? "");
+  return {
+    id: String(value.id ?? ""),
+    type,
+    kind: isGameVersionKind(value.kind) ? value.kind : kindFromType(type),
+    release_time: String(value.release_time ?? ""),
+    url: String(value.url ?? ""),
+  };
+}
+
+/** 版本清单归一化（`ListGameVersions` 的载荷）。 */
+export function normalizeGameManifest(raw: unknown): GameManifest {
+  const value = (raw ?? {}) as { latest?: Partial<GameManifest["latest"]>; versions?: unknown };
+  const versions = Array.isArray(value.versions) ? value.versions.map(normalizeGameVersion) : [];
+  return {
+    latest: {
+      release: String(value.latest?.release ?? ""),
+      snapshot: String(value.latest?.snapshot ?? ""),
+    },
+    versions,
+  };
 }
 
 /** `install:progress` 的载荷。 */
@@ -431,6 +492,7 @@ export function normalizeDownload(raw: unknown): DownloadSettings {
       DOWNLOAD_RETRIES_RANGE.min,
       DOWNLOAD_RETRIES_RANGE.max,
     ),
+    game_filter: normalizeGameFilter(value.game_filter),
   };
 }
 

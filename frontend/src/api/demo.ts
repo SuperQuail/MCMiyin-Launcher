@@ -10,6 +10,7 @@ import { fileNameFromPath, fileNameFromUrl } from "./download";
 import {
   BACKGROUND_CUSTOM,
   defaultSettings,
+  normalizeGameManifest,
   type Account,
   type DownloadTask,
   type GameManifest,
@@ -108,41 +109,58 @@ const DEMO_INSTANCES: Instance[] = [
   },
 ];
 
-/** 演示用的版本清单：正式版 / 快照 / 旧版（beta、alpha）都有。 */
+/**
+ * 演示用的版本清单：正式版 / 快照 / 愚人节 / 旧版（beta、alpha）都有。
+ *
+ * `kind` 是后端按 HMCL 规则算好的分类（愚人节快照单独归 `april_fools`）。
+ */
 export const DEMO_GAME_VERSIONS: GameVersion[] = [
   {
     id: "1.21.4",
     type: "release",
+    kind: "release",
     release_time: "2024-12-03T10:00:00Z",
     url: "https://example.invalid/versions/1.21.4.json",
   },
   {
     id: "1.21.3",
     type: "release",
+    kind: "release",
     release_time: "2024-10-23T10:00:00Z",
     url: "https://example.invalid/versions/1.21.3.json",
   },
   {
     id: "24w46a",
     type: "snapshot",
+    kind: "snapshot",
     release_time: "2024-11-13T10:00:00Z",
     url: "https://example.invalid/versions/24w46a.json",
   },
   {
+    id: "25w14craftmine",
+    type: "snapshot",
+    kind: "april_fools",
+    release_time: "2025-04-01T10:00:00Z",
+    url: "https://example.invalid/versions/25w14craftmine.json",
+  },
+  {
     id: "1.20.1",
     type: "release",
+    kind: "release",
     release_time: "2023-06-12T10:00:00Z",
     url: "https://example.invalid/versions/1.20.1.json",
   },
   {
     id: "b1.7.3",
     type: "old_beta",
+    kind: "old",
     release_time: "2011-07-08T10:00:00Z",
     url: "https://example.invalid/versions/b1.7.3.json",
   },
   {
     id: "a1.2.6",
     type: "old_alpha",
+    kind: "old",
     release_time: "2010-12-02T10:00:00Z",
     url: "https://example.invalid/versions/a1.2.6.json",
   },
@@ -538,10 +556,7 @@ export function createDemoApi(): LauncherApi {
 
     async listGameVersions(): Promise<GameManifest> {
       emitLog("（演示模式）读取版本清单");
-      return {
-        latest: { ...DEMO_GAME_MANIFEST.latest },
-        versions: DEMO_GAME_MANIFEST.versions.map((item) => ({ ...item })),
-      };
+      return normalizeGameManifest(DEMO_GAME_MANIFEST);
     },
 
     async installVersion(versionId: string) {

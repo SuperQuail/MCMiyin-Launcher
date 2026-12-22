@@ -80,6 +80,25 @@ func TestMavenPathWithClassifier(t *testing.T) {
 	}
 }
 
+// TestMavenClassifier 检查 Maven 坐标第 4 段（分类器）的解析。
+func TestMavenClassifier(t *testing.T) {
+	cases := map[string]string{
+		"org.lwjgl:lwjgl:3.3.3:natives-windows":     "natives-windows",
+		"org.lwjgl:lwjgl:3.3.3:natives-windows-x86": "natives-windows-x86",
+		"org.lwjgl:lwjgl:3.3.3:natives-windows@zip": "natives-windows",
+		"org.lwjgl:lwjgl:3.3.3":                     "",
+		"org.lwjgl:lwjgl":                           "",
+		"":                                          "",
+		"  org.lwjgl:lwjgl:3.3.3:natives-linux  ":   "natives-linux",
+		"org.lwjgl:lwjgl:3.3.3::extra":              "",
+	}
+	for name, want := range cases {
+		if got := mavenClassifier(name); got != want {
+			t.Errorf("mavenClassifier(%q) = %q，期望 %q", name, got, want)
+		}
+	}
+}
+
 // TestValidVersionID 检查版本 id 的合法性判定。
 func TestValidVersionID(t *testing.T) {
 	valid := []string{"1.20.1", "1.20.1-forge-47.2.0", "24w99a", "1.7.10", "b1.7.3"}

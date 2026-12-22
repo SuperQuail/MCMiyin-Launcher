@@ -144,27 +144,28 @@ func TestInstallVersionProgress(t *testing.T) {
 		t.Fatalf("最后一条事件应当是 done 1/1，实际 %+v", last)
 	}
 
-	// 依赖库：2 个（通用库 + natives 库），不含被排除的那个。
+	// 依赖库：4 个（通用库 + 老式 natives 库 + classifiers 键原生库 + 现代原生库），
+	// 不含两个被 rules 排除的异平台库。
 	libEvents := rec.ofStage(StageLibraries)
 	libLast := libEvents[len(libEvents)-1]
-	if libLast.Done != 2 || libLast.Total != 2 {
-		t.Fatalf("依赖库进度应当是 2/2，实际 %+v", libLast)
+	if libLast.Done != 4 || libLast.Total != 4 {
+		t.Fatalf("依赖库进度应当是 4/4，实际 %+v", libLast)
 	}
 	foundMsg := false
 	for _, e := range libEvents {
-		if e.Message == "下载依赖库 1/2" || e.Message == "下载依赖库 2/2" {
+		if e.Message == "下载依赖库 1/4" || e.Message == "下载依赖库 4/4" {
 			foundMsg = true
 		}
 	}
 	if !foundMsg {
-		t.Fatalf("依赖库进度文案应当形如「下载依赖库 1/2」，实际 %+v", libEvents)
+		t.Fatalf("依赖库进度文案应当形如「下载依赖库 1/4」，实际 %+v", libEvents)
 	}
 
-	// natives：1 个分类器包。
+	// natives：3 个（老式分类器包 + classifiers 键分类器包 + 现代原生库）。
 	nativeEvents := rec.ofStage(StageNatives)
 	nativeLast := nativeEvents[len(nativeEvents)-1]
-	if nativeLast.Done != 1 || nativeLast.Total != 1 {
-		t.Fatalf("natives 进度应当是 1/1，实际 %+v", nativeLast)
+	if nativeLast.Done != 3 || nativeLast.Total != 3 {
+		t.Fatalf("natives 进度应当是 3/3，实际 %+v", nativeLast)
 	}
 
 	// 资源：2 个对象。
@@ -425,4 +426,177 @@ func TestInstallVersionNativesErrors(t *testing.T) {
 		}
 		assertNoFile(t, f.path("libraries/com/example/native/1.0/native-1.0-"+f.classifier+".jar"))
 	})
+}
+
+// virtualAssetIndex 造一份带 virtual / map_to_resources 标记的资源索引，
+// 并把资源对象登记到假下载器里。返回 资源名 → 内容。
+func virtualAssetIndex(t *testing.T, f *fixture, virtual, mapToResources bool, names ...string) map[string][]byte {
+	t.Helper()
+	objects := map[string]assetObject{}
+	contents := map[string][]byte{}
+	for _, name := range names {
+		body := []byte("virtual-content:" + name)
+		hash := sha1HexOf(body)
+		contents[name] = body
+		objects[name] = assetObject{Hash: hash, Size: int64(len(body))}
+		f.fetcher.set(DefaultAssetBase+hash[:2]+"/"+hash, body)
+	}
+	f.setAssetIndex(t, mustMarshal(t, assetIndexFile{
+		Virtual:        virtual,
+		MapToResources: mapToResources,
+		Objects:        objects,
+	}))
+	return contents
+}
+
+// TestInstallVirtualAssets 老版本资源索引（virtual + map_to_resources）要把资源按
+// 原文件名重建到 assets/virtual/<索引 id>/ 与 resources/ 两处。
+func TestInstallVirtualAssets(t *testing.T) {
+	f := newFixture(t)
+	names := []string{"minecraft/sounds/a.ogg", "minecraft/lang/zh_cn.json", "pack.mcmeta"}
+	contents := virtualAssetIndex(t, f, true, true, names...)
+
+	rec := &progressRecorder{}
+	if err := f.newInstaller(Options{}).InstallVersion(context.Background(), testVersionID, rec.add); err != nil {
+		t.Fatalf("安装失败: %v", err)
+	}
+
+	for _, name := range names {
+		// objects 里的原件照旧。
+		hash := sha1HexOf(contents[name])
+		assertFile(t, f.path("assets/objects/"+hash[:2]+"/"+hash), contents[name])
+		// 虚拟资源目录：assets/virtual/<assetIndex.id>/<资源名>。
+		assertFile(t, f.path("assets/virtual/"+testAssetIndexID+"/"+name), contents[name])
+		// 旧版资源目录：resources/<资源名>。
+		assertFile(t, f.path("resources/"+name), contents[name])
+	}
+
+	// 进度：下载完对象后换一条「重建虚拟资源」的文案，进度不回退。
+	assetEvents := rec.ofStage(StageAssets)
+	last := assetEvents[len(assetEvents)-1]
+	if last.Done != int64(len(names)) || last.Total != int64(len(names)) {
+		t.Fatalf("资源阶段收尾进度应当是 %d/%d，实际 %+v", len(names), len(names), last)
+	}
+	if !strings.Contains(last.Message, "虚拟资源") {
+		t.Fatalf("收尾文案应当说明在重建虚拟资源，实际 %+v", last)
+	}
+	for _, e := range assetEvents {
+		if e.Done > e.Total {
+			t.Fatalf("进度数值不合理: %+v", e)
+		}
+	}
+}
+
+// TestInstallVirtualAssetsOnly 只有 virtual 时只建 assets/virtual，不建 resources。
+func TestInstallVirtualAssetsOnly(t *testing.T) {
+	f := newFixture(t)
+	contents := virtualAssetIndex(t, f, true, false, "minecraft/sounds/a.ogg")
+
+	if err := f.newInstaller(Options{}).InstallVersion(context.Background(), testVersionID, nil); err != nil {
+		t.Fatalf("安装失败: %v", err)
+	}
+	assertFile(t, f.path("assets/virtual/"+testAssetIndexID+"/minecraft/sounds/a.ogg"), contents["minecraft/sounds/a.ogg"])
+	assertNoFile(t, f.path("resources"))
+}
+
+// TestInstallMapToResourcesOnly 只有 map_to_resources 时两处都要建
+// （HMCL 的 AssetIndex 把两个标记都视为「需要虚拟资源」）。
+func TestInstallMapToResourcesOnly(t *testing.T) {
+	f := newFixture(t)
+	contents := virtualAssetIndex(t, f, false, true, "minecraft/sounds/a.ogg")
+
+	if err := f.newInstaller(Options{}).InstallVersion(context.Background(), testVersionID, nil); err != nil {
+		t.Fatalf("安装失败: %v", err)
+	}
+	assertFile(t, f.path("assets/virtual/"+testAssetIndexID+"/minecraft/sounds/a.ogg"), contents["minecraft/sounds/a.ogg"])
+	assertFile(t, f.path("resources/minecraft/sounds/a.ogg"), contents["minecraft/sounds/a.ogg"])
+}
+
+// TestInstallPlainIndexHasNoVirtualDir 普通索引不该凭空造出 virtual / resources 目录。
+func TestInstallPlainIndexHasNoVirtualDir(t *testing.T) {
+	f := newFixture(t)
+	if err := f.newInstaller(Options{}).InstallVersion(context.Background(), testVersionID, nil); err != nil {
+		t.Fatalf("安装失败: %v", err)
+	}
+	assertNoFile(t, f.path("assets/virtual"))
+	assertNoFile(t, f.path("resources"))
+}
+
+// TestInstallVirtualAssetsSkipsExisting 目标已经是普通文件就跳过（对齐 HMCL）。
+func TestInstallVirtualAssetsSkipsExisting(t *testing.T) {
+	f := newFixture(t)
+	contents := virtualAssetIndex(t, f, true, true, "minecraft/sounds/a.ogg")
+
+	// 预先放一份「用户自己改过的」虚拟资源。
+	virtualFile := f.path("assets/virtual/" + testAssetIndexID + "/minecraft/sounds/a.ogg")
+	if err := os.MkdirAll(filepath.Dir(virtualFile), 0o755); err != nil {
+		t.Fatalf("准备目录失败: %v", err)
+	}
+	if err := os.WriteFile(virtualFile, []byte("user-edited"), 0o644); err != nil {
+		t.Fatalf("准备文件失败: %v", err)
+	}
+
+	if err := f.newInstaller(Options{}).InstallVersion(context.Background(), testVersionID, nil); err != nil {
+		t.Fatalf("安装失败: %v", err)
+	}
+	assertFile(t, virtualFile, []byte("user-edited"))
+	// resources 那边没被占用，照常重建。
+	assertFile(t, f.path("resources/minecraft/sounds/a.ogg"), contents["minecraft/sounds/a.ogg"])
+}
+
+// TestInstallVirtualAssetsRejectsTraversal 资源索引里的 name 是相对路径，
+// 带「..」的条目必须被拒绝，不能写到目标目录外面。
+func TestInstallVirtualAssetsRejectsTraversal(t *testing.T) {
+	for _, name := range []string{"../evil.txt", "minecraft/../../evil.txt", "/evil.txt"} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			body := []byte("evil-content")
+			hash := sha1HexOf(body)
+			f.fetcher.set(DefaultAssetBase+hash[:2]+"/"+hash, body)
+			f.setAssetIndex(t, mustMarshal(t, assetIndexFile{
+				Virtual: true,
+				Objects: map[string]assetObject{name: {Hash: hash, Size: int64(len(body))}},
+			}))
+
+			err := f.newInstaller(Options{}).InstallVersion(context.Background(), testVersionID, nil)
+			if err == nil {
+				t.Fatal("带穿越的资源名应当被拒绝")
+			}
+			if !strings.Contains(err.Error(), "非法") {
+				t.Fatalf("错误信息应当说明资源名非法，实际: %v", err)
+			}
+			assertNoFile(t, filepath.Join(f.gameDir, "evil.txt"))
+			assertNoFile(t, filepath.Join(f.gameDir, "assets", "evil.txt"))
+		})
+	}
+}
+
+// TestCopyFileIfMissing 检查复制本身：目标不存在才写，源缺失要报错。
+func TestCopyFileIfMissing(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src.bin")
+	if err := os.WriteFile(src, []byte("source"), 0o644); err != nil {
+		t.Fatalf("准备文件失败: %v", err)
+	}
+
+	dst := filepath.Join(dir, "deep", "dst.bin")
+	if err := copyFileIfMissing(src, dst); err != nil {
+		t.Fatalf("复制失败: %v", err)
+	}
+	assertFile(t, dst, []byte("source"))
+
+	// 已经存在就跳过，不覆盖。
+	if err := os.WriteFile(dst, []byte("keep"), 0o644); err != nil {
+		t.Fatalf("准备文件失败: %v", err)
+	}
+	if err := copyFileIfMissing(src, dst); err != nil {
+		t.Fatalf("复制失败: %v", err)
+	}
+	assertFile(t, dst, []byte("keep"))
+
+	// 源不存在要报错，不能静默留下空文件。
+	missing := filepath.Join(dir, "missing.bin")
+	if err := copyFileIfMissing(missing, filepath.Join(dir, "out.bin")); err == nil {
+		t.Fatal("源文件不存在时应当报错")
+	}
 }

@@ -28,6 +28,9 @@ const (
 	nativesNestedName = "sub/dir/helper.dll"
 	nativesMetaName   = "META-INF/MANIFEST.MF"
 	nativesExcluded   = "excluded/secret.txt"
+
+	// 现代格式原生库解压出来的文件。
+	modernNativesEntryName = "modern-native.dll"
 )
 
 // zipEntry 是构造测试用 zip 的一条内容。
@@ -56,8 +59,9 @@ func buildZip(t *testing.T, entries []zipEntry) []byte {
 	return buf.Bytes()
 }
 
-// fixture 是一套最小可用的原版安装数据：一个通用库、一个带 natives 的库、
-// 一个被 rules 排除的库，两个资源对象，一个客户端 jar。
+// fixture 是一套最小可用的原版安装数据：一个通用库、一个带 natives 映射的老式库、
+// 一个 classifiers 键的老式原生库、一个现代格式（1.19+）原生库、两个被 rules 排除的
+// 异平台库，两个资源对象，一个客户端 jar。
 type fixture struct {
 	gameDir string
 	fetcher *fakeFetcher
@@ -66,6 +70,10 @@ type fixture struct {
 	otherOS string // 非当前平台的系统名
 
 	classifier string // 当前平台的 natives 分类器名
+
+	// 现代写法（1.19+）里的平台名：windows / macos / linux（与 rules 的 osx 不同）。
+	modernNativeOS string
+	otherNativeOS  string
 
 	clientJar     []byte
 	commonLib     []byte
@@ -78,11 +86,35 @@ type fixture struct {
 	versionJSON   []byte
 	manifestJSON  []byte
 
+	// 现代格式原生库（没有 natives 字段，靠 artifact 的分类器 / 文件名认出）。
+	modernNativesZip     []byte
+	modernOtherZip       []byte
+	libPathModernNatives string
+	libPathModernOther   string
+	urlModernNatives     string
+	urlModernOther       string
+
+	// classifiers 键的老式原生库（downloads.classifiers 直接以 natives-<平台> 为键）。
+	classifierNativeArtifact    []byte
+	classifierNativeZip         []byte
+	libPathClassifierNative     string
+	libPathClassifierNativeZip  string
+	urlClassifierNativeArtifact string
+	urlClassifierNativeZip      string
+
 	// 供断言使用的 URL。
 	urlCommonLib  string
 	urlNativeLib  string
 	urlOtherLib   string
 	urlNativesZip string
+}
+
+// modernNativeOS 把 rules 里的系统名（osx）换成现代 natives 分类器用的名字（macos）。
+func modernNativeOS(platform string) string {
+	if platform == osOSX {
+		return "macos"
+	}
+	return platform
 }
 
 // newFixture 构造测试数据并登记到假下载器里。
@@ -100,6 +132,8 @@ func newFixture(t *testing.T) *fixture {
 		f.otherOS = "osx"
 	}
 	f.classifier = "natives-" + f.hostOS
+	f.modernNativeOS = modernNativeOS(f.hostOS)
+	f.otherNativeOS = modernNativeOS(f.otherOS)
 
 	// —— 客户端 jar ——
 	f.clientJar = []byte("client-jar-content")
@@ -125,6 +159,34 @@ func newFixture(t *testing.T) *fixture {
 	f.fetcher.set(f.urlNativeLib, f.nativeLib)
 	f.fetcher.set(f.urlOtherLib, f.otherLib)
 	f.fetcher.set(f.urlNativesZip, f.nativesZip)
+
+	// —— 现代格式原生库（1.19+）：普通库条目，靠 artifact 的分类器 / 文件名认出 ——
+	f.modernNativesZip = buildZip(t, []zipEntry{
+		{nativesMetaName, "Manifest-Version: 1.0"},
+		{modernNativesEntryName, "modern-native-bytes"},
+	})
+	f.modernOtherZip = buildZip(t, []zipEntry{
+		{modernNativesEntryName, "other-os-native-bytes"},
+	})
+	f.libPathModernNatives = "com/example/modern/1.0/modern-1.0-natives-" + f.modernNativeOS + ".jar"
+	f.libPathModernOther = "com/example/modern-other/1.0/modern-other-1.0-natives-" + f.otherNativeOS + ".jar"
+	f.urlModernNatives = DefaultLibraryBase + f.libPathModernNatives
+	f.urlModernOther = DefaultLibraryBase + f.libPathModernOther
+	f.fetcher.set(f.urlModernNatives, f.modernNativesZip)
+	f.fetcher.set(f.urlModernOther, f.modernOtherZip)
+
+	// —— classifiers 键的老式原生库 ——
+	f.classifierNativeArtifact = []byte("classifier-native-artifact")
+	f.classifierNativeZip = buildZip(t, []zipEntry{
+		{nativesMetaName, "Manifest-Version: 1.0"},
+		{"classifier-native.dll", "classifier-native-bytes"},
+	})
+	f.libPathClassifierNative = "com/example/classifier-native/1.0/classifier-native-1.0.jar"
+	f.libPathClassifierNativeZip = "com/example/classifier-native/1.0/classifier-native-1.0-" + f.classifier + ".jar"
+	f.urlClassifierNativeArtifact = DefaultLibraryBase + f.libPathClassifierNative
+	f.urlClassifierNativeZip = DefaultLibraryBase + f.libPathClassifierNativeZip
+	f.fetcher.set(f.urlClassifierNativeArtifact, f.classifierNativeArtifact)
+	f.fetcher.set(f.urlClassifierNativeZip, f.classifierNativeZip)
 
 	// —— 资源索引与资源对象 ——
 	objects := map[string]assetObject{}
@@ -203,6 +265,55 @@ func newFixture(t *testing.T) *fixture {
 				URL:  f.urlOtherLib,
 				SHA1: sha1HexOf(f.otherLib),
 				Size: int64(len(f.otherLib)),
+			}},
+		},
+		{
+			// 老式但不用 natives 映射：downloads.classifiers 直接以当前平台的
+			// natives 描述符为键。
+			Name: "com.example:classifier-native:1.0",
+			Downloads: libraryDownloads{
+				Artifact: &downloadInfo{
+					Path: f.libPathClassifierNative,
+					URL:  f.urlClassifierNativeArtifact,
+					SHA1: sha1HexOf(f.classifierNativeArtifact),
+					Size: int64(len(f.classifierNativeArtifact)),
+				},
+				Classifiers: map[string]downloadInfo{
+					f.classifier: {
+						Path: f.libPathClassifierNativeZip,
+						URL:  f.urlClassifierNativeZip,
+						SHA1: sha1HexOf(f.classifierNativeZip),
+						Size: int64(len(f.classifierNativeZip)),
+					},
+				},
+			},
+		},
+		{
+			// 现代格式（1.19+）：没有 natives 字段，artifact 的分类器就是 natives-<平台>。
+			Name: "com.example:modern:1.0:natives-" + f.modernNativeOS,
+			Rules: []rule{{
+				Action: actionAllow,
+				OS:     &ruleOS{Name: f.hostOS},
+			}},
+			Downloads: libraryDownloads{Artifact: &downloadInfo{
+				Path: f.libPathModernNatives,
+				URL:  f.urlModernNatives,
+				SHA1: sha1HexOf(f.modernNativesZip),
+				Size: int64(len(f.modernNativesZip)),
+			}},
+		},
+		{
+			// 现代格式，但只允许在别的平台上用：当前平台既不该下也不该解压。
+			Name: "com.example:modern-other:1.0:natives-" + f.otherNativeOS,
+			Rules: []rule{{
+				Action: actionAllow,
+				OS:     &ruleOS{Name: f.otherOS},
+			}},
+			Downloads: libraryDownloads{Artifact: &downloadInfo{
+				Path: f.libPathModernOther,
+				URL:  f.urlModernOther,
+				SHA1: sha1HexOf(f.modernOtherZip),
+				Size: int64(len(f.modernOtherZip)),
 			}},
 		},
 	}

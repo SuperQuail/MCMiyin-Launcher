@@ -12,6 +12,7 @@
 
 import { createDemoApi } from "./demo";
 import {
+  normalizeGameManifest,
   normalizeSettings,
   type DownloadTask,
   type InstallProgress,
@@ -135,7 +136,7 @@ function createDesktopApi(): LauncherApi {
 
     selectAccount: (id) => call<void>("SelectAccount", id),
 
-    listGameVersions: () => call("ListGameVersions"),
+    listGameVersions: async () => normalizeGameManifest(await call("ListGameVersions")),
 
     installVersion: (versionId) => call<void>("InstallVersion", versionId),
 
