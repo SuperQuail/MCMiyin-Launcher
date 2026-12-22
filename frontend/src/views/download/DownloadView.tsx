@@ -10,10 +10,8 @@ import {
   gameKindLabel,
 } from "../../api/versions";
 import { errorText, useAppState } from "../../state/AppState";
-import { Button, Choice, Field, Select, Sheet } from "../../ui";
+import { Button, Choice, Field, Select } from "../../ui";
 import { Icon, type IconName } from "../../app/icons";
-import { InstallErrorSheet } from "./InstallErrorSheet";
-import { InstallProgress } from "./InstallProgress";
 import "./download.css";
 
 interface Category {
@@ -49,8 +47,6 @@ function GamePanel({ category }: { category: Category }) {
   const [versions, setVersions] = useState<GameVersion[]>([]);
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(false);
-  /** 弹窗对的那个版本；`null` = 弹窗关着。 */
-  const [sheetVersion, setSheetVersion] = useState<GameVersion | null>(null);
 
   /** 版本类型筛选存在设置里（默认正式版）；设置没拉到 / 值非法都按 `release`。 */
   const filter = normalizeGameFilter(settings.download.game_filter);
@@ -71,15 +67,6 @@ function GamePanel({ category }: { category: Category }) {
     void load();
   }, [load]);
 
-  // 装完了：把弹窗关掉并清掉记录（toast 与实例刷新在 AppState 里做）
-  useEffect(() => {
-    if (!sheetVersion) return;
-    if (install && install.version === sheetVersion.id && install.status === "completed") {
-      setSheetVersion(null);
-      app.acknowledgeInstall();
-    }
-  }, [app, install, sheetVersion]);
-
   const visible = useMemo(
     () => filterGameVersions(versions, filter, query),
     [versions, filter, query],
@@ -87,7 +74,6 @@ function GamePanel({ category }: { category: Category }) {
 
   // 同一时间只允许一个安装任务在跑：别的版本按钮禁用
   const installingId = install?.status === "running" ? install.version : null;
-  const sheetInstall = sheetVersion && install?.version === sheetVersion.id ? install : null;
 
   function changeFilter(next: string): void {
     const value = normalizeGameFilter(next);
@@ -96,34 +82,10 @@ function GamePanel({ category }: { category: Category }) {
     void app.patchSettings({ download: { ...settings.download, game_filter: value } });
   }
 
+  /** 打开安装弹窗（确认 / 进度 / 失败都在窗口级的 `InstallDialog` 里）。 */
   function openInstall(version: GameVersion): void {
-    // 上一次已经结束的记录清掉，免得一打开就是旧状态
-    if (install && install.status !== "running") app.acknowledgeInstall();
-    setSheetVersion(version);
+    app.openInstallDialog(version.id);
   }
-
-  function closeSheet(): void {
-    setSheetVersion(null);
-  }
-
-  const sheetTitle =
-    sheetInstall?.status === "running" ? "正在安装 " + sheetVersion?.id : "安装";
-
-  const sheetActions =
-    sheetInstall?.status === "running" ? (
-      <Button onClick={closeSheet}>关闭</Button>
-    ) : (
-      <>
-        <Button onClick={closeSheet}>取消</Button>
-        <Button
-          variant="primary"
-          disabled={installingId !== null}
-          onClick={() => sheetVersion && void app.startInstall(sheetVersion.id)}
-        >
-          开始安装
-        </Button>
-      </>
-    );
 
   return (
     <>
@@ -201,27 +163,6 @@ function GamePanel({ category }: { category: Category }) {
           })}
         </ul>
       )}
-
-      {sheetVersion && sheetInstall?.status === "failed" ? (
-        <InstallErrorSheet
-          error={sheetInstall.error ?? ""}
-          task={sheetInstall}
-          onClose={closeSheet}
-        />
-      ) : sheetVersion ? (
-        <Sheet
-          className={sheetInstall?.status === "running" ? "install-sheet" : undefined}
-          title={sheetTitle}
-          onClose={closeSheet}
-          actions={sheetActions}
-        >
-          {sheetInstall ? (
-            <InstallProgress task={sheetInstall} />
-          ) : (
-            <p className="sheet__note">{sheetVersion.id}</p>
-          )}
-        </Sheet>
-      ) : null}
     </>
   );
 }

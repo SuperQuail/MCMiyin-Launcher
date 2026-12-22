@@ -52,7 +52,7 @@ export interface InstallState {
   speed: number;
   /** 各阶段最后一次的 `done/total`（阶段行的 ` - n/total` 用）。 */
   stageProgress: Record<string, StageCount>;
-  status: "running" | "completed" | "failed";
+  status: "running" | "completed" | "failed" | "canceled";
   /** 失败原因（`status === "failed"` 时才有）。 */
   error?: string;
 }
@@ -103,8 +103,12 @@ export function deriveInstallStages(task: InstallState | null): InstallStageRow[
       if (status === "completed") {
         state = "success";
       } else if (current >= 0) {
+        // 取消后当前阶段不再算进行中：它和后面几行一样是「等待（未完成）」
         if (index < current) state = "success";
-        else if (index === current) state = status === "failed" ? "failed" : "running";
+        else if (index === current) {
+          if (status === "failed") state = "failed";
+          else if (status !== "canceled") state = "running";
+        }
       }
     }
     return {
@@ -136,8 +140,15 @@ export interface InstallProgressView {
 export function installProgressView(task: InstallState): InstallProgressView {
   const title = installStageTitle(task.stage);
   const done = task.status === "completed" || task.stage === "done";
+  const canceled = task.status === "canceled";
   return {
-    headline: done ? "安装完成" : title ? "正在" + title : task.message || task.version,
+    headline: done
+      ? "安装完成"
+      : canceled
+        ? "已取消安装"
+        : title
+          ? "正在" + title
+          : task.message || task.version,
     percent:
       task.total > 0 ? Math.min(100, (task.done / task.total) * 100) : null,
     detail: stageDetail(task.stage, { done: task.done, total: task.total }),

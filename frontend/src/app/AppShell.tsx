@@ -5,6 +5,7 @@ import { useAppState, type ViewId } from "../state/AppState";
 import { Button, Progress, Sheet, Toast } from "../ui";
 import { AccountsView } from "../views/accounts/AccountsView";
 import { DownloadView } from "../views/download/DownloadView";
+import { InstallDialog } from "../views/download/InstallDialog";
 import { HomeView } from "../views/home/HomeView";
 import { InstanceView } from "../views/instance/InstanceView";
 import { InstancesView } from "../views/instances/InstancesView";
@@ -88,6 +89,9 @@ export function AppShell() {
         onPause={app.pauseToasts}
         onResume={app.resumeToasts}
       />
+
+      {/* 安装弹窗（确认 / 进度 / 失败）：窗口级，下载页与启动区共用 */}
+      <InstallDialog />
 
       {/* 更新提示：启动时发现新版本自动弹一次；下载完成后弹「重启安装」 */}
       {app.updatePrompt && latest && (

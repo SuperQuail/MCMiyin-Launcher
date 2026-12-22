@@ -38,8 +38,10 @@ type App struct {
 	downloader *download.Manager
 	installer  *install.Installer
 
-	installingMu sync.Mutex
-	installing   string
+	installingMu  sync.Mutex
+	installing    string
+	installCancel context.CancelFunc
+	installDone   chan struct{}
 }
 
 // NewApp 构造应用对象，供 main.go 在 wails.Run 前调用。
@@ -378,14 +380,21 @@ func (a *App) InstallVersion(versionID string) error {
 		a.installingMu.Unlock()
 		return fmt.Errorf("正在安装 %s，请等待完成", running)
 	}
+	ctx, cancel := context.WithCancel(a.baseCtx())
+	done := make(chan struct{})
 	a.installing = versionID
+	a.installCancel = cancel
+	a.installDone = done
 	a.installingMu.Unlock()
 
-	ctx := a.baseCtx()
 	go func() {
 		defer func() {
+			cancel()
+			close(done)
 			a.installingMu.Lock()
 			a.installing = ""
+			a.installCancel = nil
+			a.installDone = nil
 			a.installingMu.Unlock()
 		}()
 
@@ -393,6 +402,11 @@ func (a *App) InstallVersion(versionID string) error {
 			a.emit("install:progress", progress)
 		})
 		if err != nil {
+			if errors.Is(err, context.Canceled) && ctx.Err() != nil {
+				// 用户主动取消：前端按「已取消」处理，不弹错误窗。
+				a.emit("install:canceled", map[string]string{"version": versionID})
+				return
+			}
 			a.emit("install:error", map[string]string{
 				"version": versionID,
 				"error":   err.Error(),
@@ -402,6 +416,25 @@ func (a *App) InstallVersion(versionID string) error {
 		a.emit("install:done", map[string]string{"version": versionID})
 	}()
 
+	return nil
+}
+
+// CancelInstall 取消正在进行的安装；没有进行中的安装时返回错误。
+func (a *App) CancelInstall() error {
+	a.installingMu.Lock()
+	cancel := a.installCancel
+	done := a.installDone
+	running := a.installing
+	a.installingMu.Unlock()
+
+	if running == "" || cancel == nil {
+		return errors.New("没有正在进行的安装")
+	}
+	cancel()
+	if done != nil {
+		// 等安装 goroutine 收尾（下载器响应 ctx 取消后很快返回），避免立刻再次安装时撞上「正在安装」。
+		<-done
+	}
 	return nil
 }
 

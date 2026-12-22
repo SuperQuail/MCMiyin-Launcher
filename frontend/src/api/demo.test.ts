@@ -454,6 +454,60 @@ describe("演示后端：版本清单与安装", () => {
       vi.useRealTimers();
     }
   });
+
+  it("取消安装：推 install:canceled、停掉定时器，之后可以再装一次", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = createDemoApi();
+      const stages: string[] = [];
+      const canceled: string[] = [];
+      let doneVersion = "";
+
+      api.onInstallProgress((progress) => stages.push(progress.stage));
+      api.onInstallCanceled((event) => canceled.push(event.version));
+      api.onInstallDone((event) => {
+        doneVersion = event.version;
+      });
+
+      await api.installVersion("1.21.4");
+      await vi.advanceTimersByTimeAsync(200);
+      expect(stages.length).toBeGreaterThan(0);
+
+      await api.cancelInstall();
+      expect(canceled).toEqual(["1.21.4"]);
+
+      // 取消后定时器不再推进：既不推进度也不再推 done
+      const after = stages.length;
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(stages.length).toBe(after);
+      expect(doneVersion).toBe("");
+      // 取消掉的安装不会把版本记进实例列表
+      expect((await api.listInstances()).some((item) => item.id === "vanilla-1.21.4")).toBe(false);
+
+      // 取消后可以立刻再开一个安装任务
+      await expect(api.installVersion("1.20.1")).resolves.toBeUndefined();
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(doneVersion).toBe("1.20.1");
+      expect((await api.listInstances()).some((item) => item.id === "vanilla-1.20.1")).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("没有安装任务时取消会报错", async () => {
+    const api = createDemoApi();
+    await expect(api.cancelInstall()).rejects.toThrow();
+
+    // 装完之后再取消也算「没有任务」
+    vi.useFakeTimers();
+    try {
+      await api.installVersion("1.21.4");
+      await vi.advanceTimersByTimeAsync(5000);
+      await expect(api.cancelInstall()).rejects.toThrow();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("演示后端：下载任务", () => {

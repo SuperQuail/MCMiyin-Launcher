@@ -1,112 +1,220 @@
-import { DECOR, formatDate, loaderIcon, loaderLabel, MIYIN } from "../../api/art";
+import { useCallback, useEffect, useMemo, useState } from "react";
+
+import { DECOR, loaderIcon, MIYIN } from "../../api/art";
+import { filterInstances, instanceSubtitle } from "../../api/instances";
 import type { Instance } from "../../api/types";
 import { useAppState, type ViewId } from "../../state/AppState";
-import { Button } from "../../ui";
+import { Button, Field } from "../../ui";
+import { FloatingMenu, type MenuEntry } from "../../app/FloatingMenu";
 import { Icon } from "../../app/icons";
 import "./instances.css";
 
-/** 实例卡（网格里的一格）：图标 + 名称 + 版本 + 加载器徽标。控件是控件层的 `Button`。 */
-function InstanceCard({
-  instance,
-  selected,
-  onSelect,
-}: {
+/** 搜索防抖时长（对齐 HMCL `GameListPage` 的 100ms `PauseTransition`）。 */
+const SEARCH_DEBOUNCE_MS = 100;
+
+/** 更多菜单的宽度：用它把菜单右对齐到触发按钮上。 */
+const MENU_WIDTH = 196;
+
+/** 实例图标：实例自带 → 加载器图标 → 装饰图兜底。 */
+function instanceIcon(instance: Instance): string {
+  return instance.icon ?? loaderIcon(instance.loader) ?? DECOR.craftTable;
+}
+
+/** 正在打开的更多菜单：对哪个实例、出现在视口的哪个位置。 */
+interface MenuState {
   instance: Instance;
-  selected: boolean;
-  onSelect: () => void;
-}) {
-  const badge = loaderIcon(instance.loader);
-  const icon = instance.icon ?? badge ?? DECOR.craftTable;
-
-  return (
-    <div className={"inst" + (selected ? " inst--on" : "")}>
-      <Button variant="text" onClick={onSelect}>
-        <span className="inst__icon">
-          <img
-            src={icon}
-            alt=""
-            aria-hidden="true"
-            onError={(event) => {
-              event.currentTarget.src = DECOR.craftTable;
-            }}
-          />
-        </span>
-
-        <span className="inst__body">
-          <span className="inst__name">{instance.name}</span>
-          <span className="inst__meta">
-            <span className="inst__version">{instance.version}</span>
-            <span className="badge">
-              {badge && <img className="badge__icon" src={badge} alt="" aria-hidden="true" />}
-              {loaderLabel(instance.loader)}
-            </span>
-          </span>
-          <span className="inst__path" title={instance.path}>
-            {instance.last_played ? "上次游玩 " + formatDate(instance.last_played) : instance.path}
-          </span>
-        </span>
-
-        {selected && <span className="inst__current">当前</span>}
-      </Button>
-    </div>
-  );
+  x: number;
+  y: number;
 }
 
 /**
- * 实例管理（对齐 HMCL `GameListPage`）：**卡片网格**，顶部「新建实例」「导入整合包」。
+ * 实例管理（对齐 HMCL `GameListPage` / `GameListCell`）：**工具栏 + 两行式列表**。
  *
- * 列表来自后端 `ListInstances`；新建与导入尚未接入。
+ * 工具栏是「刷新 / 安装新游戏 / 安装整合包 / 搜索」，搜索时换成输入框（100ms 防抖，
+ * Esc 退出）。列表一行一个实例：单选圆点 + 32px 图标 + 两行文本（实例名 / 版本与加载器）
+ * + 尾部「实例管理」「更多」按钮。单击选中、右键或点「更多」展开管理菜单
+ * （浮层 portal 到 body，对齐 HMCL `GameListCell.createPopup` 的条目顺序）。
  */
 export function InstancesView({ onNavigate }: { onNavigate: (view: ViewId) => void }) {
   const app = useAppState();
+  const [searching, setSearching] = useState(false);
+  const [query, setQuery] = useState("");
+  const [debounced, setDebounced] = useState("");
+  const [menu, setMenu] = useState<MenuState | null>(null);
   const selectedId = app.settings.selected_instance;
+  const closeMenu = useCallback(() => setMenu(null), []);
+
+  // 停止输入 100ms 后再过滤（输入过程中列表不跳）
+  useEffect(() => {
+    if (!searching) return;
+    const timer = setTimeout(() => setDebounced(query), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [query, searching]);
+
+  const visible = useMemo(
+    () => filterInstances(app.instances, searching ? debounced : ""),
+    [app.instances, searching, debounced],
+  );
+
+  function exitSearch(): void {
+    setSearching(false);
+    setQuery("");
+    setDebounced("");
+  }
+
+  function openManage(instance: Instance): void {
+    void app.selectInstance(instance.id);
+    onNavigate("instance");
+  }
+
+  /** 更多菜单的条目：顺序与中文文案取自 HMCL `GameListCell.createPopup`。 */
+  function menuItems(instance: Instance): MenuEntry[] {
+    const placeholder = () => app.notify("info", "功能开发中");
+    return [
+      { id: "test", label: "测试游戏", onSelect: placeholder },
+      { id: "script", label: "生成启动脚本", onSelect: placeholder },
+      { id: "sep-1", separator: true },
+      { id: "rename", label: "重命名", onSelect: placeholder },
+      { id: "duplicate", label: "复制游戏实例", onSelect: placeholder },
+      { id: "remove", label: "删除", onSelect: placeholder },
+      { id: "export", label: "导出整合包", onSelect: placeholder },
+      { id: "sep-2", separator: true },
+      { id: "folder", label: "实例运行文件夹", onSelect: placeholder },
+      { id: "sep-3", separator: true },
+      { id: "manage", label: "实例管理", onSelect: () => openManage(instance) },
+    ];
+  }
 
   return (
-    <div className="page instances">
-      <header className="page-head">
-        <div>
-          <h2 className="page-head__title">实例管理</h2>
-          {app.settings.game_dir && (
-            <p className="page-head__sub">{"游戏目录：" + app.settings.game_dir}</p>
-          )}
-        </div>
-        <div className="page-head__actions">
-          <Button variant="primary" onClick={() => app.notify("info", "功能开发中")}>
-            <Icon name="plus" />
-            新建实例
-          </Button>
-          <Button variant="outline" onClick={() => app.notify("info", "功能开发中")}>
-            <Icon name="import" />
-            导入整合包
-          </Button>
-        </div>
-      </header>
-
-      {app.instances.length === 0 ? (
-        <div className="empty card">
-          <img className="empty__art" src={MIYIN.cry} alt="弥音" />
-          <h3 className="empty__title">暂无实例</h3>
-          <p className="empty__text">可从下载页安装游戏，或导入整合包。</p>
-          <div className="empty__actions">
-            <Button variant="primary" onClick={() => onNavigate("download")}>
-              前往下载
+    <div className="page instances-page">
+      <header className="instances-toolbar">
+        {searching ? (
+          <div className="instances-search">
+            <Field>
+              <input
+                type="text"
+                placeholder="搜索"
+                value={query}
+                autoFocus
+                onChange={(event) => setQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") exitSearch();
+                }}
+              />
+            </Field>
+            <Button variant="text" title="退出搜索" onClick={exitSearch}>
+              <Icon name="close" />
             </Button>
           </div>
-        </div>
-      ) : (
-        <div className="inst-grid">
-          {app.instances.map((instance) => (
-            <InstanceCard
-              key={instance.id}
-              instance={instance}
-              selected={instance.id === selectedId}
-              onSelect={() => {
-                void app.selectInstance(instance.id);
-                app.notify("success", "已切换到实例「" + instance.name + "」");
-              }}
-            />
-          ))}
-        </div>
+        ) : (
+          <>
+            <Button variant="tonal" onClick={() => void app.refresh()}>
+              <Icon name="refresh" />
+              刷新
+            </Button>
+            <Button variant="tonal" onClick={() => onNavigate("download")}>
+              <Icon name="download" />
+              安装新游戏
+            </Button>
+            <Button variant="tonal" onClick={() => app.notify("info", "功能开发中")}>
+              <Icon name="import" />
+              安装整合包
+            </Button>
+            <Button variant="tonal" onClick={() => setSearching(true)}>
+              <Icon name="search" />
+              搜索
+            </Button>
+          </>
+        )}
+      </header>
+
+      <section className="instances-panel card">
+        {app.instances.length === 0 ? (
+          <div className="instances-empty">
+            <img className="empty__art" src={MIYIN.cry} alt="" aria-hidden="true" />
+            <p className="instances-empty__title">没有游戏实例</p>
+            <Button variant="primary" onClick={() => onNavigate("download")}>
+              进入下载页安装游戏
+            </Button>
+          </div>
+        ) : visible.length === 0 ? (
+          <div className="instances-empty">
+            <p className="instances-empty__title">搜索无结果</p>
+          </div>
+        ) : (
+          <ul className="instances-list" role="listbox" aria-label="实例列表">
+            {visible.map((instance) => {
+              const selected = instance.id === selectedId;
+              return (
+                <li
+                  key={instance.id}
+                  className={"instances-row" + (selected ? " instances-row--on" : "")}
+                  role="option"
+                  aria-selected={selected}
+                  onClick={() => void app.selectInstance(instance.id)}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    setMenu({ instance, x: event.clientX, y: event.clientY });
+                  }}
+                >
+                  <span className="instances-radio" aria-hidden="true" />
+                  <span className="instances-icon">
+                    <img
+                      src={instanceIcon(instance)}
+                      alt=""
+                      aria-hidden="true"
+                      onError={(event) => {
+                        event.currentTarget.src = DECOR.craftTable;
+                      }}
+                    />
+                  </span>
+                  <span className="instances-text">
+                    <span className="instances-name" title={instance.name}>
+                      {instance.name}
+                    </span>
+                    <span className="instances-sub">{instanceSubtitle(instance)}</span>
+                  </span>
+                  <span className="instances-actions">
+                    <Button
+                      variant="text"
+                      title="实例管理"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        openManage(instance);
+                      }}
+                    >
+                      <Icon name="settings" />
+                    </Button>
+                    <Button
+                      variant="text"
+                      title="更多"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        const rect = event.currentTarget.getBoundingClientRect();
+                        setMenu({
+                          instance,
+                          x: rect.right - MENU_WIDTH,
+                          y: rect.bottom + 4,
+                        });
+                      }}
+                    >
+                      <Icon name="moreVert" />
+                    </Button>
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+
+      {menu && (
+        <FloatingMenu
+          x={menu.x}
+          y={menu.y}
+          items={menuItems(menu.instance)}
+          onClose={closeMenu}
+        />
       )}
     </div>
   );

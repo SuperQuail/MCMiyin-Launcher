@@ -1,139 +1,207 @@
-/* 实例管理：卡片网格（对齐 HMCL GameListPage 的卡片列表） */
+/* 实例管理（对齐 HMCL GameListPage / GameListCell）：顶部工具栏 + 两行式列表。
+ *
+ * 整页固定为可视区域内的长方形：列表面板填满剩余高度、内部滚动（同下载页），
+ * 实例再多也不把页面撑高。类名一律带 `instances-` 前缀 —— 全局 CSS 没有作用域，
+ * 之前用裸 `.inst` 与安装进度面板撞过名。 */
 
-.inst-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-  gap: 12px;
+.instances-page {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - var(--header-height) - 22px - 112px);
+  min-height: 320px;
 }
 
-/* 一张实例卡：外层玻璃块，里面的控件层按钮透明铺满（无描边，靠底色与阴影分层） */
-.inst {
-  border-radius: var(--radius-glass);
-  background: var(--glass-bg);
-  box-shadow: var(--glass-shadow), var(--glass-highlight);
-  transition:
-    background var(--duration) var(--ease),
-    box-shadow var(--duration) var(--ease),
-    transform var(--duration) var(--ease);
-}
+/* ---------- 顶部工具栏（对齐 HMCL toolbarNormal） ---------- */
 
-.inst:hover {
-  background: var(--glass-hover);
-  box-shadow: var(--glass-shadow-hover), var(--glass-highlight);
-  transform: translateY(-1px);
-}
-
-.inst--on {
-  background: color-mix(in srgb, var(--accent) 24%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 60%, transparent), var(--glass-shadow);
-}
-
-.inst > .btn {
+.instances-toolbar {
+  flex: none;
   display: flex;
   align-items: center;
-  justify-content: flex-start;
-  gap: 14px;
-  width: 100%;
-  height: auto;
-  padding: 14px 16px;
-  border-radius: inherit;
-  font-size: 13px;
-  font-weight: 400;
+  gap: 8px;
+  padding-bottom: 12px;
+}
+
+.instances-toolbar > .btn {
+  flex: none;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  font-size: 12.5px;
   letter-spacing: 0;
-  color: var(--on-surface);
-  text-align: left;
+  line-height: 1;
 }
 
-.inst > .btn.btn-text:not(:disabled):hover {
-  background: transparent;
+/* 搜索条（对齐 HMCL searchBar）：输入框 + 关闭按钮 */
+.instances-search {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
-.inst__icon {
+.instances-search .field {
+  flex: 1;
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+.instances-search .field input {
+  height: 30px;
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+
+.instances-search > .btn {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+}
+
+/* ---------- 列表面板 ---------- */
+
+.instances-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.instances-list {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 4px 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.instances-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 12px;
+  cursor: pointer;
+  transition: background var(--duration) var(--ease);
+}
+
+.instances-row + .instances-row {
+  box-shadow: inset 0 1px 0 0 var(--glass-line);
+}
+
+/* 悬停只做很轻的提亮，不把整行刷白 */
+.instances-row:hover {
+  background: color-mix(in srgb, var(--on-surface) 7%, transparent);
+}
+
+/* 选中行：克制的玻璃染色 */
+.instances-row--on {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.instances-row--on:hover {
+  background: color-mix(in srgb, var(--accent) 21%, transparent);
+}
+
+/* 单选圆点（对齐 HMCL 的 JFXRadioButton） */
+.instances-radio {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--on-surface) 34%, transparent);
+  transition: box-shadow var(--duration) var(--ease);
+}
+
+.instances-row--on .instances-radio {
+  box-shadow: inset 0 0 0 4px var(--accent);
+}
+
+.instances-icon {
   flex: none;
   display: grid;
   place-items: center;
-  width: 52px;
-  height: 52px;
-  border-radius: var(--radius-md);
-  background: var(--glass-input);
-  box-shadow: var(--glass-highlight-soft);
+  width: 32px;
+  height: 32px;
 }
 
-.inst__icon img {
-  width: 34px;
-  height: 34px;
+.instances-icon img {
+  width: 32px;
+  height: 32px;
   object-fit: contain;
 }
 
-.inst__body {
+.instances-text {
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 1px;
 }
 
-.inst__name {
-  font-size: 14.5px;
-  font-weight: 600;
+.instances-name,
+.instances-sub {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-.inst__meta {
+.instances-name {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.instances-sub {
+  font-size: 11.5px;
+  color: var(--on-surface-variant);
+}
+
+.instances-actions {
+  flex: none;
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 12.5px;
-  color: var(--on-surface-variant);
+  gap: 2px;
 }
 
-.inst__version {
-  font-variant-numeric: tabular-nums;
+.instances-actions > .btn {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: var(--radius-sm);
 }
 
-.inst__path {
-  font-size: 11.5px;
-  color: var(--on-surface-variant);
-  opacity: 0.85;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
+/* ---------- 空状态 / 搜索无结果 ---------- */
 
-.inst__current {
-  flex: none;
-  align-self: flex-start;
-  padding: 2px 10px;
-  border-radius: var(--radius-pill);
-  background: var(--accent);
-  color: var(--on-accent);
-  font-size: 11px;
-  font-weight: 600;
-}
-
-/* 加载器徽标 */
-.badge {
-  display: inline-flex;
+.instances-empty {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 5px;
-  padding: 1px 8px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--surface-3) 78%, transparent);
-  color: var(--on-surface-variant);
-  font-size: 11.5px;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  text-align: center;
+}
+
+.instances-empty .empty__art {
+  width: 108px;
+  height: 108px;
+}
+
+.instances-empty__title {
+  margin: 0;
+  font-size: 14px;
   font-weight: 600;
 }
 
-.badge__icon {
-  width: 14px;
-  height: 14px;
-  object-fit: contain;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .inst:hover {
-    transform: none;
-  }
+.instances-empty .btn {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  letter-spacing: 0;
 }

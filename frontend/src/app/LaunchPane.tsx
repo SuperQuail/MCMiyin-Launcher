@@ -1,31 +1,32 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
-import { useAppState } from "../state/AppState";
+import { DECOR, loaderIcon } from "../api/art";
+import { api } from "../api/bridge";
+import { cycleInstanceId, instanceSubtitle, pickLatestReleaseVersion } from "../api/instances";
+import { errorText, useAppState } from "../state/AppState";
 import { Button } from "../ui";
 import { Icon } from "./icons";
-
-/** 下拉菜单里的条目：这一批全是占位，点了只弹提示。 */
-const MENU_ITEMS = [
-  { id: "log", label: "启动日志" },
-  { id: "instance-settings", label: "实例设置" },
-  { id: "launch-script", label: "生成启动脚本" },
-] as const;
 
 /**
  * 右下角悬浮的启动区（对齐 HMCL `MainPage` 的 `launchPane`）。
  *
- * 左边是大号圆角启动按钮（有选中实例时把实例名一起写上去，没选实例就是「安装新游戏」），
- * 右边是下拉菜单按钮。启动引擎尚未接入，点击只提示「功能开发中」。
+ * - 左边大按钮：选中了实例就是「启动游戏」（副标题是实例名）；没选实例是
+ *   「开始游戏」—— 点了自动安装最新的正式版（对齐 HMCL `launchNoGame`），
+ *   安装中显示「安装游戏」。启动引擎尚未接入，有实例时点击只提示「功能开发中」。
+ * - 右边箭头按钮：展开实例选择菜单（对齐 HMCL `GameListPopupMenu`）。
+ * - 滚轮在启动区上滚动按实例顺序循环切换；右键同样展开实例选择菜单。
  *
- * 两个按钮都是控件层的 `Button`，大圆角外形来自外层 `.launch__go` /
- * `.launch__more` 的布局 CSS。
+ * 两个按钮都是控件层的 `Button`，外形来自外层 `.launch__go` / `.launch__more` 的布局 CSS。
  */
 export function LaunchPane() {
   const app = useAppState();
   const [open, setOpen] = useState(false);
+  const [picking, setPicking] = useState(false);
   const box = useRef<HTMLDivElement | null>(null);
   const instance = app.selectedInstance;
+  const installing = app.install?.status === "running";
 
+  // 菜单打开时：点外面 / Esc 关闭
   useEffect(() => {
     if (!open) return;
     const onDown = (event: MouseEvent) => {
@@ -43,39 +44,119 @@ export function LaunchPane() {
     };
   }, [open]);
 
-  function placeholder(): void {
-    setOpen(false);
-    app.notify("info", "功能开发中");
-  }
+  // 滚轮切换实例（对齐 HMCL `FXUtils.onScroll`）：要 preventDefault 只能挂非被动监听
+  const { instances, settings, selectInstance } = app;
+  useEffect(() => {
+    const node = box.current;
+    if (!node) return;
+    const onWheel = (event: WheelEvent) => {
+      // 菜单自己可以滚（实例很多时），别拿它切换实例
+      if ((event.target as HTMLElement | null)?.closest(".launch__menu")) return;
+      if (instances.length === 0) return;
+      event.preventDefault();
+      const next = cycleInstanceId(instances, settings.selected_instance, event.deltaY);
+      if (next) void selectInstance(next);
+    };
+    node.addEventListener("wheel", onWheel, { passive: false });
+    return () => node.removeEventListener("wheel", onWheel);
+  }, [instances, settings.selected_instance, selectInstance]);
+
+  const launch = useCallback(async () => {
+    if (instance) {
+      app.notify("info", "功能开发中");
+      return;
+    }
+    // 已经在装：把安装弹窗叫回来，别重复发起
+    if (installing) {
+      if (app.install) app.openInstallDialog(app.install.version);
+      return;
+    }
+    if (picking) return;
+    setPicking(true);
+    try {
+      const versionId = pickLatestReleaseVersion(await api.listGameVersions());
+      if (!versionId) {
+        app.notify("warning", "没有可安装的版本");
+        return;
+      }
+      // 先起安装再开弹窗：同一帧里两个状态一起落，弹窗直接是进度态
+      void app.startInstall(versionId, { select: true });
+      app.openInstallDialog(versionId);
+    } catch (error) {
+      app.notify("error", "读取版本清单失败：" + errorText(error));
+    } finally {
+      setPicking(false);
+    }
+  }, [app, instance, installing, picking]);
+
+  const title = instance ? "启动游戏" : installing ? "安装游戏" : "开始游戏";
 
   return (
     <div className="launch" ref={box}>
       {open && (
         <ul className="launch__menu" role="menu">
-          {MENU_ITEMS.map((item) => (
-            <li key={item.id} className="launch__menu-item">
-              <Button variant="text" onClick={() => placeholder()}>
-                {item.label}
-              </Button>
-            </li>
-          ))}
+          {app.instances.length === 0 ? (
+            <li className="launch__menu-empty">没有游戏实例</li>
+          ) : (
+            app.instances.map((item) => (
+              <li key={item.id} className="launch__menu-item">
+                <Button
+                  variant="text"
+                  onClick={() => {
+                    setOpen(false);
+                    void app.selectInstance(item.id);
+                  }}
+                >
+                  <span className="launch__menu-icon">
+                    <img
+                      src={item.icon ?? loaderIcon(item.loader) ?? DECOR.craftTable}
+                      alt=""
+                      aria-hidden="true"
+                      onError={(event) => {
+                        event.currentTarget.src = DECOR.craftTable;
+                      }}
+                    />
+                  </span>
+                  <span className="launch__menu-text">
+                    <span className="launch__menu-name">{item.name}</span>
+                    <span className="launch__menu-sub">{instanceSubtitle(item)}</span>
+                  </span>
+                </Button>
+              </li>
+            ))
+          )}
         </ul>
       )}
 
-      <div className="launch__bar">
+      <div
+        className="launch__bar"
+        onContextMenu={(event) => {
+          // 右键 = 打开实例选择菜单（对齐 HMCL 的 secondary click）
+          event.preventDefault();
+          setOpen((value) => !value);
+        }}
+      >
         <div className="launch__go">
-          <Button variant="primary" size="lg" onClick={() => placeholder()}>
+          <Button
+            variant="primary"
+            size="lg"
+            loading={picking}
+            title={instance ? undefined : "安装并启动最新正式版游戏"}
+            onClick={() => void launch()}
+          >
             <span className="launch__go-text">
-              <span className="launch__go-title">{instance ? "启动游戏" : "安装新游戏"}</span>
-              <span className="launch__go-sub">
-                {instance ? instance.name : "未选择实例"}
-              </span>
+              <span className="launch__go-title">{title}</span>
+              {instance && <span className="launch__go-sub">{instance.name}</span>}
             </span>
           </Button>
         </div>
 
-        <div className="launch__more">
-          <Button variant="outline" title="更多启动选项" onClick={() => setOpen((value) => !value)}>
+        <div className={"launch__more" + (open ? " launch__more--on" : "")}>
+          <Button
+            variant="outline"
+            title="切换实例"
+            onClick={() => setOpen((value) => !value)}
+          >
             <Icon name="caret" />
           </Button>
         </div>

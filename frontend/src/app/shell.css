@@ -661,10 +661,14 @@
   box-shadow: none;
 }
 
+/* 实例选择菜单（对齐 HMCL GameListPopupMenu）：实例多时自己滚，不把页面撑高 */
 .launch__menu {
   margin: 0;
   padding: 6px;
-  min-width: 176px;
+  width: 300px;
+  max-height: 320px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   list-style: none;
   border: none;
   border-radius: var(--radius-glass);
@@ -674,10 +678,103 @@
   -webkit-backdrop-filter: var(--glass-blur);
 }
 
+.launch__menu-empty {
+  padding: 10px;
+  font-size: 12.5px;
+  color: var(--on-surface-variant);
+}
+
 .launch__menu-item > .btn {
   display: flex;
   align-items: center;
   justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  height: auto;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--on-surface);
+  text-align: left;
+}
+
+.launch__menu-item > .btn.btn-text:not(:disabled):hover {
+  background: var(--glass-tint);
+}
+
+.launch__menu-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+}
+
+.launch__menu-icon img {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+}
+
+.launch__menu-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.launch__menu-name,
+.launch__menu-sub {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.launch__menu-name {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.launch__menu-sub {
+  font-size: 11.5px;
+  color: var(--on-surface-variant);
+}
+
+/* 菜单展开时箭头转 180°（对齐 HMCL MainPage 的 RotateTransition） */
+.launch__more .icon {
+  transition: transform 160ms var(--ease);
+}
+
+.launch__more--on .icon {
+  transform: rotate(180deg);
+}
+
+/* 提示叠在右下角 —— 启动区也在那一块，往上挪一点免得盖住 */
+.toast-stack {
+  bottom: 108px;
+}
+
+/* ---------- 浮层菜单（portal 到 body + position: fixed，对齐 HMCL PopupMenu） ---------- */
+
+.menu-float {
+  position: fixed;
+  z-index: 60;
+  min-width: 196px;
+  padding: 6px;
+  border: none;
+  border-radius: var(--radius-glass);
+  background: var(--glass-bg-strong);
+  box-shadow: var(--glass-shadow-pop), var(--glass-highlight);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+}
+
+.menu-float__item > .btn {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
   width: 100%;
   height: auto;
   padding: 8px 10px;
@@ -686,15 +783,23 @@
   font-weight: 400;
   letter-spacing: 0;
   color: var(--on-surface);
+  text-align: left;
 }
 
-.launch__menu-item > .btn.btn-text:not(:disabled):hover {
+.menu-float__item > .btn.btn-text:not(:disabled):hover {
   background: var(--glass-tint);
 }
 
-/* 提示叠在右下角 —— 启动区也在那一块，往上挪一点免得盖住 */
-.toast-stack {
-  bottom: 108px;
+.menu-float__label {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.menu-float__sep {
+  height: 1px;
+  margin: 5px 6px;
+  background: var(--glass-line);
 }
 
 /* ---------- 共用小件 ---------- */

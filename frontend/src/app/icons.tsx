@@ -22,7 +22,9 @@ export type IconName =
   | "warn"
   | "check"
   | "close"
-  | "more";
+  | "more"
+  | "moreVert"
+  | "search";
 
 const GLYPHS: Record<IconName, ReactNode> = {
   account: (
@@ -134,6 +136,13 @@ const GLYPHS: Record<IconName, ReactNode> = {
   check: <path d="M3.2 8.4 6.4 11.6 12.8 4.8" />,
   close: <path d="M4 4l8 8M12 4l-8 8" />,
   more: <path d="M3.4 8h.01M8 8h.01M12.6 8h.01" />,
+  moreVert: <path d="M8 3.4v.01M8 8v.01M8 12.6v.01" />,
+  search: (
+    <>
+      <circle cx="7.2" cy="7.2" r="4.2" />
+      <path d="M10.4 10.4 13.6 13.6" />
+    </>
+  ),
 };
 
 /** 统一风格的线性图标（描边走 currentColor，尺寸由外层 CSS 定）。 */

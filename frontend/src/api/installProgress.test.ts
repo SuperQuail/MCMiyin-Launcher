@@ -133,6 +133,21 @@ describe("安装阶段列表", () => {
     ]);
   });
 
+  it("取消：已完成的那几行算成功，当前阶段与后面都算等待（不再是进行中）", () => {
+    const rows = deriveInstallStages(makeState({ status: "canceled", speed: 0 }));
+    expect(rows.map((row) => row.status)).toEqual([
+      "success",
+      "success",
+      "success",
+      "waiting",
+      "waiting",
+      "waiting",
+      "waiting",
+    ]);
+    // 取消后当前阶段按「等待」处理：不再显示 n/total（同还没走到的阶段）
+    expect(rows[3].detail).toBe("");
+  });
+
   it("还没收到进度（stage 为空）或没有任务时全部等待", () => {
     expect(deriveInstallStages(null).every((row) => row.status === "waiting")).toBe(true);
     expect(deriveInstallStages(makeState({ stage: "" })).every((row) => row.status === "waiting")).toBe(
@@ -176,6 +191,14 @@ describe("安装进度视图", () => {
     expect(view.headline).toBe("安装完成");
     expect(view.percent).toBeNull();
     expect(view.speed).toBe("");
+  });
+
+  it("取消后不再显示速度，标题写「已取消安装」", () => {
+    const view = installProgressView(makeState({ status: "canceled", speed: 0 }));
+    expect(view.headline).toBe("已取消安装");
+    expect(view.speed).toBe("");
+    // 进度条仍停在取消前的位置
+    expect(view.percent).toBe(50);
   });
 
   it("已下载量：总大小未知时只写已下载", () => {

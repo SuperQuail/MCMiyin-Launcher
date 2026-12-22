@@ -1,0 +1,175 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  cycleInstanceId,
+  filterInstances,
+  findInstalledInstance,
+  instanceSubtitle,
+  pickLatestReleaseVersion,
+} from "./instances";
+import type { GameManifest, Instance } from "./types";
+
+function makeInstance(patch: Partial<Instance> & { id: string }): Instance {
+  return {
+    name: patch.id,
+    version: "1.20.1",
+    loader: "vanilla",
+    path: "C:\\Users\\demo\\.minecraft\\versions\\" + patch.id,
+    ...patch,
+  };
+}
+
+const INSTANCES: Instance[] = [
+  makeInstance({ id: "1.20.1-fabric", name: "1.20.1 · 弥音生存", version: "1.20.1", loader: "fabric" }),
+  makeInstance({ id: "1.19.2-forge", name: "1.19.2 · 暮色森林", version: "1.19.2", loader: "forge" }),
+  makeInstance({ id: "1.21-neoforge", name: "1.21 · 机械动力", version: "1.21", loader: "neoforge" }),
+  makeInstance({ id: "1.20.4", name: "1.20.4 · 原版", version: "1.20.4", loader: "vanilla" }),
+];
+
+describe("实例行副标题（对齐 HMCL GameItem）", () => {
+  it("装了加载器：版本 + 加载器名", () => {
+    expect(instanceSubtitle(INSTANCES[0])).toBe("1.20.1, Fabric");
+    expect(instanceSubtitle(INSTANCES[1])).toBe("1.19.2, Forge");
+    expect(instanceSubtitle(INSTANCES[2])).toBe("1.21, NeoForge");
+  });
+
+  it("原版只有版本号", () => {
+    expect(instanceSubtitle(INSTANCES[3])).toBe("1.20.4");
+  });
+});
+
+describe("实例搜索过滤（对齐 HMCL GameListPage.createPredicate）", () => {
+  it("空查询返回原列表", () => {
+    expect(filterInstances(INSTANCES, "")).toHaveLength(4);
+    expect(filterInstances(INSTANCES, "   ")).toHaveLength(4);
+  });
+
+  it("按实例名子串过滤，不区分大小写", () => {
+    expect(filterInstances(INSTANCES, "弥音").map((item) => item.id)).toEqual(["1.20.1-fabric"]);
+    expect(filterInstances(INSTANCES, "机械").map((item) => item.id)).toEqual(["1.21-neoforge"]);
+  });
+
+  it("按版本号过滤", () => {
+    expect(filterInstances(INSTANCES, "1.20").map((item) => item.id)).toEqual([
+      "1.20.1-fabric",
+      "1.20.4",
+    ]);
+    expect(filterInstances(INSTANCES, "1.21").map((item) => item.id)).toEqual(["1.21-neoforge"]);
+  });
+
+  it("按加载器过滤（中文名与原始 id 都认）", () => {
+    expect(filterInstances(INSTANCES, "forge").map((item) => item.id)).toEqual([
+      "1.19.2-forge",
+      "1.21-neoforge",
+    ]);
+    expect(filterInstances(INSTANCES, "FABRIC").map((item) => item.id)).toEqual(["1.20.1-fabric"]);
+    expect(filterInstances(INSTANCES, "原版").map((item) => item.id)).toEqual(["1.20.4"]);
+  });
+
+  it("没有命中就返回空列表（界面显示「搜索无结果」）", () => {
+    expect(filterInstances(INSTANCES, "zzz")).toEqual([]);
+  });
+});
+
+describe("启动区滚轮循环切换实例（对齐 HMCL FXUtils.onScroll）", () => {
+  it("往下滚到下一个，到头绕回第一个", () => {
+    expect(cycleInstanceId(INSTANCES, "1.20.1-fabric", 1)).toBe("1.19.2-forge");
+    expect(cycleInstanceId(INSTANCES, "1.21-neoforge", 1)).toBe("1.20.4");
+    expect(cycleInstanceId(INSTANCES, "1.20.4", 1)).toBe("1.20.1-fabric");
+  });
+
+  it("往上滚到上一个，到头绕回最后一个", () => {
+    expect(cycleInstanceId(INSTANCES, "1.19.2-forge", -1)).toBe("1.20.1-fabric");
+    expect(cycleInstanceId(INSTANCES, "1.20.1-fabric", -1)).toBe("1.20.4");
+  });
+
+  it("当前没选中：往后取第一个，往前取最后一个", () => {
+    expect(cycleInstanceId(INSTANCES, "", 1)).toBe("1.20.1-fabric");
+    expect(cycleInstanceId(INSTANCES, "missing", -1)).toBe("1.20.4");
+  });
+
+  it("列表为空时返回空串", () => {
+    expect(cycleInstanceId([], "1.20.1-fabric", 1)).toBe("");
+  });
+});
+
+describe("装完之后选中哪个实例", () => {
+  it("优先按 `vanilla-<版本>` 的 id 命中", () => {
+    const list = [
+      ...INSTANCES,
+      makeInstance({ id: "vanilla-1.21.4", name: "1.21.4", version: "1.21.4" }),
+    ];
+    expect(findInstalledInstance(list, "1.21.4")?.id).toBe("vanilla-1.21.4");
+  });
+
+  it("没有 id 命中时按名字 / 版本号 + 原版加载器找", () => {
+    const list = [
+      ...INSTANCES,
+      makeInstance({ id: "custom-id", name: "1.21.4", version: "1.21.4" }),
+    ];
+    expect(findInstalledInstance(list, "1.21.4")?.id).toBe("custom-id");
+    // 1.20.1 有一条 fabric 实例，但版本相同 → 也认（找不到原版的就退回它）
+    expect(findInstalledInstance(INSTANCES, "1.20.1")?.id).toBe("1.20.1-fabric");
+  });
+
+  it("版本号为空或没有匹配时返回 null", () => {
+    expect(findInstalledInstance(INSTANCES, "")).toBeNull();
+    expect(findInstalledInstance(INSTANCES, "9.9.9")).toBeNull();
+  });
+});
+
+describe("启动区「开始游戏」挑最新正式版（对齐 HMCL launchNoGame）", () => {
+  const manifest: GameManifest = {
+    latest: { release: "1.21.4", snapshot: "24w46a" },
+    versions: [
+      {
+        id: "1.21.4",
+        type: "release",
+        kind: "release",
+        release_time: "2024-12-03T10:00:00Z",
+        url: "",
+      },
+      {
+        id: "1.21.3",
+        type: "release",
+        kind: "release",
+        release_time: "2024-10-23T10:00:00Z",
+        url: "",
+      },
+      {
+        id: "25w14craftmine",
+        type: "snapshot",
+        kind: "april_fools",
+        release_time: "2025-04-01T10:00:00Z",
+        url: "",
+      },
+    ],
+  };
+
+  it("优先用 latest.release 对应的那一条", () => {
+    expect(pickLatestReleaseVersion(manifest)).toBe("1.21.4");
+  });
+
+  it("latest.release 认不出来时退到发布时间最新的正式版", () => {
+    expect(
+      pickLatestReleaseVersion({ ...manifest, latest: { release: "9.9.9", snapshot: "" } }),
+    ).toBe("1.21.4");
+    // 清单顺序颠倒也按发布时间取最新
+    expect(
+      pickLatestReleaseVersion({
+        latest: { release: "", snapshot: "" },
+        versions: [...manifest.versions].reverse(),
+      }),
+    ).toBe("1.21.4");
+  });
+
+  it("清单里没有正式版（只有愚人节 / 快照）就返回空串", () => {
+    expect(
+      pickLatestReleaseVersion({
+        latest: { release: "", snapshot: "24w46a" },
+        versions: manifest.versions.filter((item) => item.kind !== "release"),
+      }),
+    ).toBe("");
+    expect(pickLatestReleaseVersion(null)).toBe("");
+  });
+});

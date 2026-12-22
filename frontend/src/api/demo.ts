@@ -15,6 +15,7 @@ import {
   type DownloadTask,
   type GameManifest,
   type GameVersion,
+  type InstallCanceled,
   type InstallDone,
   type InstallErrorEvent,
   type InstallProgress,
@@ -316,6 +317,7 @@ export function createDemoApi(): LauncherApi {
   const installProgressHandlers = new Set<(progress: InstallProgress) => void>();
   const installDoneHandlers = new Set<(event: InstallDone) => void>();
   const installErrorHandlers = new Set<(event: InstallErrorEvent) => void>();
+  const installCanceledHandlers = new Set<(event: InstallCanceled) => void>();
   const downloadHandlers = new Set<(task: DownloadTask) => void>();
 
   function emitLog(message: string): void {
@@ -338,6 +340,8 @@ export function createDemoApi(): LauncherApi {
 
   /** 当前安装任务的定时器；为 `null` 表示没有任务在跑（同一时间只允许一个）。 */
   let installTimer: ReturnType<typeof setInterval> | null = null;
+  /** 正在安装的版本号（取消时要用它推 `install:canceled`）；没有任务时是空串。 */
+  let installingVersion = "";
 
   /** 整个安装的已知总字节（各阶段 `bytes` 之和）。 */
   const installBytesTotal = DEMO_INSTALL_STAGES.reduce((sum, stage) => sum + stage.bytes, 0);
@@ -400,6 +404,7 @@ export function createDemoApi(): LauncherApi {
   function startInstall(versionId: string): void {
     const ticks = buildInstallTicks();
     let index = 0;
+    installingVersion = versionId;
     const emit = () => {
       const tick = ticks[index];
       emitInstallProgress({ version: versionId, ...tick });
@@ -411,11 +416,24 @@ export function createDemoApi(): LauncherApi {
       if (index >= ticks.length) {
         if (installTimer !== null) clearInterval(installTimer);
         installTimer = null;
+        installingVersion = "";
         finishInstall(versionId);
         return;
       }
       emit();
     }, DEMO_INSTALL_TICK_MS);
+  }
+
+  /** 取消正在进行的安装：停表 + 推 `install:canceled`（之后可以再开新的安装）。 */
+  function cancelInstall(): void {
+    if (installTimer === null) throw new Error("没有进行中的安装任务");
+    clearInterval(installTimer);
+    installTimer = null;
+    const version = installingVersion;
+    installingVersion = "";
+    emitLog("（演示模式）已取消安装 " + version);
+    const event: InstallCanceled = { version };
+    for (const handler of installCanceledHandlers) handler(event);
   }
 
   // ---------- 多线程下载器：内存里的任务表 + 定时器推进 ----------
@@ -600,6 +618,10 @@ export function createDemoApi(): LauncherApi {
       startInstall(versionId);
     },
 
+    async cancelInstall() {
+      cancelInstall();
+    },
+
     async listDownloads() {
       return downloads.map((entry) => ({ ...entry.task }));
     },
@@ -696,6 +718,11 @@ export function createDemoApi(): LauncherApi {
     onInstallError(handler) {
       installErrorHandlers.add(handler);
       return () => installErrorHandlers.delete(handler);
+    },
+
+    onInstallCanceled(handler) {
+      installCanceledHandlers.add(handler);
+      return () => installCanceledHandlers.delete(handler);
     },
 
     onDownloadUpdate(handler) {

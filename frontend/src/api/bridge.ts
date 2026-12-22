@@ -55,6 +55,7 @@ export const UPDATE_PROGRESS_EVENT = "update:progress";
 export const INSTALL_PROGRESS_EVENT = "install:progress";
 export const INSTALL_DONE_EVENT = "install:done";
 export const INSTALL_ERROR_EVENT = "install:error";
+export const INSTALL_CANCELED_EVENT = "install:canceled";
 export const DOWNLOAD_UPDATE_EVENT = "download:update";
 
 /** 桌面后端：所有调用都转到 `window.go.main.App`。 */
@@ -141,6 +142,8 @@ function createDesktopApi(): LauncherApi {
 
     installVersion: (versionId) => call<void>("InstallVersion", versionId),
 
+    cancelInstall: () => call<void>("CancelInstall"),
+
     listDownloads: () => call("ListDownloads"),
 
     // 保存对话框：后端取消时返回空串，这里统一成「一定是字符串」
@@ -180,6 +183,11 @@ function createDesktopApi(): LauncherApi {
     onInstallError: eventChannel(INSTALL_ERROR_EVENT, (payload) => {
       const value = (payload ?? {}) as { version?: unknown; error?: unknown };
       return { version: String(value.version ?? ""), error: String(value.error ?? "") };
+    }),
+
+    onInstallCanceled: eventChannel(INSTALL_CANCELED_EVENT, (payload) => {
+      const value = (payload ?? {}) as { version?: unknown };
+      return { version: String(value.version ?? "") };
     }),
 
     onDownloadUpdate: eventChannel<DownloadTask>(DOWNLOAD_UPDATE_EVENT, (payload) => {

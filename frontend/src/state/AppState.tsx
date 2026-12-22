@@ -15,6 +15,7 @@ import { setCustomCursorEnabled } from "../api/customCursor";
 import { nextSpeedState, type SpeedState } from "../api/downloadSpeed";
 import { installErrorText } from "../api/installError";
 import type { InstallState } from "../api/installProgress";
+import { findInstalledInstance } from "../api/instances";
 import {
   BACKGROUND_CUSTOM,
   BACKGROUND_MIYIN,
@@ -104,10 +105,22 @@ export interface AppStateValue {
 
   /** 原版安装任务；没有装过时是 `null`。 */
   install: InstallTask | null;
-  /** 开始安装某个版本（已有任务在跑时什么都不做）。 */
-  startInstall: (versionId: string) => Promise<void>;
-  /** 关掉已经结束（完成 / 失败）的安装记录。 */
+  /**
+   * 开始安装某个版本（已有任务在跑时什么都不做）。
+   *
+   * `options.select` 为真时，装完自动选中新实例（启动区「开始游戏」的自动安装用）。
+   */
+  startInstall: (versionId: string, options?: { select?: boolean }) => Promise<void>;
+  /** 取消正在进行的安装（后端会推 `install:canceled`）。 */
+  cancelInstall: () => Promise<void>;
+  /** 关掉已经结束（完成 / 失败 / 取消）的安装记录。 */
   acknowledgeInstall: () => void;
+  /** 安装弹窗对的那个版本（`null` = 没开）；弹窗挂在窗口级，切页不丢。 */
+  installDialog: string | null;
+  /** 打开安装弹窗（确认 / 进度 / 失败都走它）。 */
+  openInstallDialog: (versionId: string) => void;
+  /** 关闭安装弹窗（安装本身不会被中断）。 */
+  closeInstallDialog: () => void;
 
   update: UpdateState;
   checkUpdate: (silent?: boolean) => Promise<void>;
@@ -192,6 +205,10 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     installRef.current = next;
     setInstall(next);
   }, []);
+  /** 安装弹窗对着的那个版本；`null` 表示弹窗关着。 */
+  const [installDialog, setInstallDialog] = useState<string | null>(null);
+  /** 这次安装完成后要自动选中的版本（启动区「开始游戏」发起的安装）。 */
+  const autoSelectRef = useRef("");
 
   /** 设置的最新值：连续两次 patch 之间不能靠旧的闭包值。 */
   const settingsRef = useRef(settings);
@@ -267,6 +284,38 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       notify("error", "读取实例 / 账号失败：" + errorText(error));
     }
   }, [notify]);
+
+  /** 装完之后选中刚装好的那个实例（刷新一次实例列表再挑）。 */
+  const selectInstalled = useCallback(
+    async (versionId: string) => {
+      try {
+        const list = await api.listInstances();
+        setInstances(list ?? []);
+        const target = findInstalledInstance(list ?? [], versionId);
+        if (target) await patchSettings({ selected_instance: target.id });
+      } catch (error) {
+        notify("error", "读取实例列表失败：" + errorText(error));
+      }
+    },
+    [notify, patchSettings],
+  );
+
+  /**
+   * 把当前安装记录落到「已取消」。
+   *
+   * 取消动作与 `install:canceled` 事件都会走到这里，所以按状态判重：只处理还在跑的那一条。
+   */
+  const markInstallCanceled = useCallback(
+    (version: string) => {
+      const prev = installRef.current;
+      if (!prev || prev.status !== "running") return;
+      if (version && prev.version !== version) return;
+      autoSelectRef.current = "";
+      applyInstall({ ...prev, speed: 0, status: "canceled" });
+      notify("info", "已取消安装");
+    },
+    [applyInstall, notify],
+  );
 
   /** 下载任务的写入：同 id 替换，新 id 追加（后端推 `download:update` 与本地新建共用）。 */
   const upsertDownload = useCallback((task: DownloadTask) => {
@@ -368,7 +417,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     [notify],
   );
 
-  // 安装事件：进度 / 完成 / 失败都由后端推过来（哪怕弹窗被关掉也在听）
+  // 安装事件：进度 / 完成 / 失败 / 取消都由后端推过来（哪怕弹窗被关掉也在听）
   useEffect(() => {
     const offProgress = api.onInstallProgress((progress) => {
       const prev = installRef.current;
@@ -403,9 +452,13 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         stageProgress: base?.stageProgress ?? {},
         status: "completed",
       });
-      notify("success", "安装完成");
+      // 从启动区「开始游戏」发起的安装：装完自动选中新实例
+      const autoSelect = autoSelectRef.current === event.version;
+      autoSelectRef.current = "";
+      notify("success", autoSelect ? "已安装 " + event.version + "，启动功能开发中" : "安装完成");
       // 装完就能在实例页看到：刷一遍实例与账号
       void refresh();
+      if (autoSelect) void selectInstalled(event.version);
     });
     const offError = api.onInstallError((event) => {
       const base = sameInstall(installRef.current, event.version);
@@ -423,19 +476,23 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         status: "failed",
         error: event.error,
       });
+      autoSelectRef.current = "";
       notify("error", installErrorText(event.error));
     });
+    const offCanceled = api.onInstallCanceled((event) => markInstallCanceled(event.version));
     return () => {
       offProgress();
       offDone();
       offError();
+      offCanceled();
     };
-  }, [applyInstall, notify, refresh]);
+  }, [applyInstall, markInstallCanceled, notify, refresh, selectInstalled]);
 
   const startInstall = useCallback(
-    async (versionId: string) => {
+    async (versionId: string, options?: { select?: boolean }) => {
       // 同一时间只允许一个安装任务在跑
       if (installRef.current?.status === "running") return;
+      autoSelectRef.current = options?.select ? versionId : "";
       applyInstall({
         version: versionId,
         stage: "",
@@ -452,6 +509,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         await api.installVersion(versionId);
       } catch (error) {
         const message = errorText(error);
+        autoSelectRef.current = "";
         applyInstall({
           version: versionId,
           stage: "",
@@ -471,7 +529,30 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     [applyInstall, notify],
   );
 
+  const cancelInstall = useCallback(async () => {
+    try {
+      await api.cancelInstall();
+    } catch (error) {
+      notify("error", "取消安装失败：" + errorText(error));
+      return;
+    }
+    // 后端推 `install:canceled` 之前先落到「已取消」（同一份记录，不重复提示）
+    markInstallCanceled(installRef.current?.version ?? "");
+  }, [markInstallCanceled, notify]);
+
   const acknowledgeInstall = useCallback(() => applyInstall(null), [applyInstall]);
+
+  const openInstallDialog = useCallback(
+    (versionId: string) => {
+      const current = installRef.current;
+      // 上一次已经结束的记录清掉，免得一打开就是旧状态
+      if (current && current.status !== "running") applyInstall(null);
+      setInstallDialog(versionId);
+    },
+    [applyInstall],
+  );
+
+  const closeInstallDialog = useCallback(() => setInstallDialog(null), []);
 
   // 首屏：版本、设置、实例、账号一起拉；设置决定指针，所以最后贴。
   useEffect(() => {
@@ -733,7 +814,11 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       removeDownload,
       install,
       startInstall,
+      cancelInstall,
       acknowledgeInstall,
+      installDialog,
+      openInstallDialog,
+      closeInstallDialog,
       update: { check, staged, progress, logs, checking, downloading },
       checkUpdate,
       downloadUpdate,
@@ -776,7 +861,11 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       removeDownload,
       install,
       startInstall,
+      cancelInstall,
       acknowledgeInstall,
+      installDialog,
+      openInstallDialog,
+      closeInstallDialog,
       check,
       staged,
       progress,

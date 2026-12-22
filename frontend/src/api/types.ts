@@ -273,6 +273,11 @@ export interface InstallErrorEvent {
   error: string;
 }
 
+/** `install:canceled` 的载荷。 */
+export interface InstallCanceled {
+  version: string;
+}
+
 /** 一个下载任务的状态。 */
 export type DownloadStatus = "pending" | "running" | "paused" | "completed" | "failed" | "canceled";
 
@@ -394,6 +399,8 @@ export interface LauncherApi {
   listGameVersions(): Promise<GameManifest>;
   /** 开始安装某个版本：立即返回，后台跑，进度走 `onInstallProgress`。 */
   installVersion(versionId: string): Promise<void>;
+  /** 取消正在进行的安装（会等安装 goroutine 收尾后返回）；没有任务时 reject。 */
+  cancelInstall(): Promise<void>;
 
   /** 当前全部下载任务（多线程下载器）。 */
   listDownloads(): Promise<DownloadTask[]>;
@@ -417,6 +424,8 @@ export interface LauncherApi {
   onInstallDone(handler: (event: InstallDone) => void): () => void;
   /** 订阅游戏安装失败；返回退订函数。 */
   onInstallError(handler: (event: InstallErrorEvent) => void): () => void;
+  /** 订阅游戏安装已取消；返回退订函数。 */
+  onInstallCanceled(handler: (event: InstallCanceled) => void): () => void;
   /** 订阅下载任务变化；返回退订函数。 */
   onDownloadUpdate(handler: (task: DownloadTask) => void): () => void;
 
