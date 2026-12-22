@@ -484,7 +484,8 @@ func TestApplyWritesAndLaunchesTheReplacementScript(t *testing.T) {
 		`set "SRC=` + staged.Executable + `"`,
 		`set "DST=` + currentExe + `"`,
 		`start "" "` + currentExe + `"`,
-		filepath.Join(filepath.Dir(currentExe), "metadata.md"),
+		// 脚本始终按 Windows 分隔符生成，期望值也用同一套规则拼。
+		winJoin(winDir(currentExe), "metadata.md"),
 		`del "%~f0"`,
 	} {
 		if !strings.Contains(script, want) {
