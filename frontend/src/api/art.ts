@@ -20,8 +20,6 @@ import {
 export const MIYIN = {
   /** 眨眼比心 —— 首页看板娘。 */
   wink: "/miyin/wink.png",
-  /** Q 版握拳 —— 标题栏图标、小尺寸吉祥物。 */
-  chibi: "/miyin/chibi.png",
   /** 特写 —— 关于页立绘。 */
   portrait: "/miyin/portrait.png",
   /** 哭脸 —— 空状态与错误提示。 */

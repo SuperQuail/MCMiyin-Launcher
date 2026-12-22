@@ -33,7 +33,7 @@ function WinButton({
  * 得自己画。Wails v2 靠 CSS 变量 `--wails-draggable` 决定哪块能拖：
  * 整条标题栏是 `drag`，窗口按钮那几块改成 `no-drag`，否则按钮点不动。
  *
- * 图标是弥音 Q 版（`/miyin/chibi.png`）—— 不用 HMCL 的 logo。
+ * 图标是弥音头像（`/miyin/avatar.png`）—— 不用 HMCL 的 logo。
  * 浏览器演示模式下窗口命令是空操作，按钮照常显示。
  *
  * 窗口按钮左边是更新按钮：**只有检查到有可更新的版本时才出现**，
