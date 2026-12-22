@@ -79,7 +79,7 @@
 
 .dl-list__head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 10px;
   padding: 14px 18px 10px;
   border-bottom: 1px solid var(--glass-line);
@@ -150,12 +150,23 @@
   width: 132px;
 }
 
+/* 控件层下拉默认 min-width: 9.5rem，会把容器撑破压到旁边按钮上；这里收回来，
+ * 并和按钮统一成 30px 高，保证同一水平线。 */
+.dl-toolbar .sel__trigger {
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+
 .dl-toolbar .btn {
+  flex: none;
   height: 30px;
   padding: 0 12px;
   border-radius: var(--radius-sm);
   font-size: 12.5px;
   letter-spacing: 0;
+  line-height: 1;
 }
 
 .dl-list__columns--game {

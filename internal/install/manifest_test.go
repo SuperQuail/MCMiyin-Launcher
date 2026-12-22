@@ -168,3 +168,24 @@ func TestParseManifest(t *testing.T) {
 		t.Fatal("类型不对的清单应当报错")
 	}
 }
+
+// TestListVersionsMirrorBadJSONFallsBack 镜像返回的内容解析失败时回退官方地址。
+func TestListVersionsMirrorBadJSONFallsBack(t *testing.T) {
+	f := newFixture(t)
+	mirror := MirrorURL(ManifestURL)
+	f.fetcher.set(ManifestURL, f.manifestJSON)
+	f.fetcher.set(mirror, []byte("{ 截断的清单"))
+
+	m, err := f.newInstaller(Options{UseMirrors: true}).ListVersions(context.Background())
+	if err != nil {
+		t.Fatalf("镜像内容损坏后应当回退官方地址，实际报错: %v", err)
+	}
+	if len(m.Versions) != 3 {
+		t.Fatalf("版本数量不符: %d", len(m.Versions))
+	}
+	urls := f.fetcher.urls()
+	if len(urls) != 2 || urls[0] != mirror || urls[1] != ManifestURL {
+		t.Fatalf("应当先镜像后官方，实际顺序: %v", urls)
+	}
+	assertNoFile(t, f.path("versions/.manifest.json.tmp"))
+}

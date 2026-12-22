@@ -179,31 +179,56 @@ func (e *engine) fetch(ctx context.Context, rawURL, dest, sha1Hex string, onProg
 		}
 	}
 
-	pr, err := e.probe(ctx, rawURL)
-	if err != nil {
-		return err
-	}
-	defer pr.closeReuse()
-
-	p := newProgress(pr.total, onProgress)
-	defer p.stop()
-
 	// 期望长度：分片路径一定等于探测到的总长度；单线程路径未知（-1）。
-	expected := int64(-1)
-	if pr.ranges {
-		expected = pr.total
-		err = e.downloadChunked(ctx, rawURL, dest, pr, sha1Hex, p)
-		if errors.Is(err, errRangeIgnored) {
-			// 探测时支持 Range、真正取分片时却忽略：清掉暂存，退回单线程整包下载。
-			_ = discardStaging(dest)
-			expected = -1
-			p.setDone(0)
+	//
+	// 镜像节点之间缓存不一致（特别是 BMCLAPI 上更新频繁的版本清单）时，探测到
+	// 的长度可能和后续分片请求看到的不一样：分片请求会收到 416 或总长度对不上。
+	// 这时把暂存全部作废、重新探测再下一遍，而不是直接失败。
+	const maxResourceRestarts = 2
+
+	var (
+		p        *progress
+		expected int64
+	)
+	defer func() {
+		if p != nil {
+			p.stop()
+		}
+	}()
+
+	for restart := 0; ; restart++ {
+		if p != nil {
+			p.stop()
+			p = nil
+		}
+		pr, err := e.probe(ctx, rawURL)
+		if err != nil {
+			return err
+		}
+		p = newProgress(pr.total, onProgress)
+		expected = -1
+		if pr.ranges {
+			expected = pr.total
+			err = e.downloadChunked(ctx, rawURL, dest, pr, sha1Hex, p)
+			if errors.Is(err, errRangeIgnored) {
+				// 探测时支持 Range、真正取分片时却忽略：清掉暂存，退回单线程整包下载。
+				_ = discardStaging(dest)
+				expected = -1
+				p.setDone(0)
+				err = e.downloadSingle(ctx, rawURL, dest, pr, p)
+			}
+		} else {
 			err = e.downloadSingle(ctx, rawURL, dest, pr, p)
 		}
-	} else {
-		err = e.downloadSingle(ctx, rawURL, dest, pr, p)
-	}
-	if err != nil {
+		pr.closeReuse()
+		if err == nil {
+			break
+		}
+		if errors.Is(err, errResourceChanged) && restart < maxResourceRestarts && ctx.Err() == nil {
+			// 远程资源在下载过程中变了：暂存里的分片不可信，全部作废重新探测。
+			_ = discardStaging(dest)
+			continue
+		}
 		return err
 	}
 
@@ -431,7 +456,11 @@ func (r *chunkRun) run(ctx context.Context) error {
 		switch {
 		case firstErr == nil:
 			firstErr = err
-		case errors.Is(err, errRangeIgnored) && !errors.Is(firstErr, errRangeIgnored):
+		case errors.Is(err, errResourceChanged) && !errors.Is(firstErr, errResourceChanged):
+			// 远程资源变化优先于其它错误：上层会清空暂存重新探测下载。
+			firstErr = err
+		case errors.Is(err, errRangeIgnored) && !errors.Is(firstErr, errRangeIgnored) &&
+			!errors.Is(firstErr, errResourceChanged):
 			// 「服务器忽略 Range」比其他错误更有用：它能降级成整包下载救回来。
 			firstErr = err
 		}
@@ -475,7 +504,7 @@ func (r *chunkRun) run(ctx context.Context) error {
 		go func() {
 			defer wg.Done()
 			for c := range jobs {
-				if err := r.eng.fetchChunk(runCtx, r.url, c, r.file, r.prog); err != nil {
+				if err := r.eng.fetchChunk(runCtx, r.url, c, r.file, r.prog, r.total); err != nil {
 					fail(err)
 					return
 				}
@@ -508,7 +537,7 @@ func (r *chunkRun) run(ctx context.Context) error {
 // 重试计数只统计「没有实质进展」的失败：服务器把区间截短（很多 CDN 单次最多给
 // 几 MB）时会继续下一个往返而不消耗重试次数，只有反复拿到 5xx/断流才真正耗尽
 // 重试预算。
-func (e *engine) fetchChunk(ctx context.Context, rawURL string, c *chunk, f *os.File, p *progress) error {
+func (e *engine) fetchChunk(ctx context.Context, rawURL string, c *chunk, f *os.File, p *progress, total int64) error {
 	attempts := e.attempts()
 	buf := make([]byte, copyBufferSize)
 	var lastErr error
@@ -562,6 +591,10 @@ func (e *engine) fetchChunk(ctx context.Context, rawURL string, c *chunk, f *os.
 		default:
 			code := resp.StatusCode
 			_ = resp.Body.Close()
+			if code == http.StatusRequestedRangeNotSatisfiable {
+				// 请求区间越界：远程文件在下载过程中变小/变了（镜像节点缓存不一致）。
+				return errResourceChanged
+			}
 			if isRetryableStatus(code) {
 				retryable(fmt.Errorf("HTTP %d", code))
 				continue
@@ -569,10 +602,16 @@ func (e *engine) fetchChunk(ctx context.Context, rawURL string, c *chunk, f *os.
 			return permanentError{fmt.Errorf("HTTP %d", code)}
 		}
 
-		if start, _, _, ok := parseContentRange(resp.Header.Get("Content-Range")); !ok || start != off {
+		start, _, gotTotal, ok := parseContentRange(resp.Header.Get("Content-Range"))
+		if !ok || start != off {
 			_ = resp.Body.Close()
 			retryable(fmt.Errorf("Content-Range 与请求区间不一致（请求 %d-%d）", off, c.end-1))
 			continue
+		}
+		if gotTotal >= 0 && gotTotal != total {
+			// 远程资源总长度和探测时不一样了。
+			_ = resp.Body.Close()
+			return errResourceChanged
 		}
 
 		cerr := copyChunk(resp.Body, f, c, p, buf)
@@ -769,6 +808,11 @@ func copyToFile(body io.Reader, f *os.File, off int64, p *progress, buf []byte) 
 // errRangeIgnored 表示服务器在探测时支持 Range，真正取分片时却返回了 200
 // （整包响应）。这时不能把整包数据写到中间偏移，要让上层退回单线程整包下载。
 var errRangeIgnored = errors.New("服务器忽略了 Range 请求")
+
+// errResourceChanged 表示下载过程中远程资源的大小发生了变化（典型场景：镜像
+// 节点之间缓存不一致，探测和分片请求落到了不同版本的文件）。这时已下载的
+// 分片不可信，上层会清空暂存并重新探测后再下一遍。
+var errResourceChanged = errors.New("远程资源已变化")
 
 // permanentError 标记重试没有意义的错误（写盘失败、4xx 等）。
 type permanentError struct{ err error }

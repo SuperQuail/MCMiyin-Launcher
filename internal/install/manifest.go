@@ -107,29 +107,49 @@ func (i *Installer) ListVersions(ctx context.Context) (Manifest, error) {
 // fetchManifest 下载并解析版本清单，同时刷新磁盘缓存。
 //
 // 下载先落到临时文件，解析成功后才改名成缓存文件，避免一次失败的拉取
-// 把上一次可用的缓存冲掉。
+// 把上一次可用的缓存冲掉。镜像返回的内容解析失败（例如镜像节点缓存不一致）
+// 同样视为失败并回退官方地址。
 func (i *Installer) fetchManifest(ctx context.Context) (manifestFile, error) {
 	cachePath := filepath.Join(i.GameDir, "versions", manifestCacheName)
 	if err := os.MkdirAll(filepath.Dir(cachePath), 0o755); err != nil {
 		return manifestFile{}, fmt.Errorf("install: 创建版本目录 %q 失败: %w", filepath.Dir(cachePath), err)
 	}
 	tmp := cachePath + ".tmp"
-	if err := i.fetchWithFallback(ctx, ManifestURL, tmp, "", nil); err != nil {
-		return manifestFile{}, fmt.Errorf("install: 拉取版本清单失败: %w", err)
+
+	try := func(url string) (manifestFile, error) {
+		if err := i.Fetcher.Fetch(ctx, url, tmp, "", noProgress); err != nil {
+			return manifestFile{}, err
+		}
+		data, err := os.ReadFile(tmp)
+		if err != nil {
+			return manifestFile{}, fmt.Errorf("install: 读取版本清单临时文件失败: %w", err)
+		}
+		return parseManifest(data)
 	}
-	data, err := os.ReadFile(tmp)
-	if err != nil {
-		return manifestFile{}, fmt.Errorf("install: 读取版本清单临时文件失败: %w", err)
+
+	urls := []string{ManifestURL}
+	if i.Options.UseMirrors {
+		if mirror := MirrorURL(ManifestURL); mirror != ManifestURL {
+			urls = []string{mirror, ManifestURL}
+		}
 	}
-	m, err := parseManifest(data)
-	if err != nil {
+
+	var lastErr error
+	for _, url := range urls {
+		m, err := try(url)
+		if err == nil {
+			if rerr := os.Rename(tmp, cachePath); rerr != nil {
+				return manifestFile{}, fmt.Errorf("install: 写入版本清单缓存 %q 失败: %w", cachePath, rerr)
+			}
+			return m, nil
+		}
 		_ = os.Remove(tmp)
-		return manifestFile{}, err
+		lastErr = err
+		if cerr := ctx.Err(); cerr != nil {
+			return manifestFile{}, cerr
+		}
 	}
-	if err := os.Rename(tmp, cachePath); err != nil {
-		return manifestFile{}, fmt.Errorf("install: 写入版本清单缓存 %q 失败: %w", cachePath, err)
-	}
-	return m, nil
+	return manifestFile{}, fmt.Errorf("install: 拉取版本清单失败: %w", lastErr)
 }
 
 // parseManifest 解析版本清单 JSON。
