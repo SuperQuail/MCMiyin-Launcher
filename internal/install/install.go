@@ -312,9 +312,7 @@ func (i *Installer) libraryPlan(v versionJSON) ([]libraryDownload, error) {
 			// 既没有 artifact.path 也没有可用的 Maven 坐标：没有可下载的内容。
 			continue
 		}
-		if url == "" {
-			url = DefaultLibraryBase + rel
-		}
+		url = libraryURL(lib, url, rel)
 		dest, err := resolveUnder(root, rel)
 		if err != nil {
 			return nil, fmt.Errorf("install: 依赖库 %q 的路径 %q 非法: %w", lib.Name, rel, err)
@@ -334,6 +332,18 @@ func isPureNativesLibrary(lib library) bool {
 		return false
 	}
 	return len(lib.Natives) > 0 || len(lib.Downloads.Classifiers) > 0
+}
+
+// libraryURL 决定一条库的下载地址：优先用下载信息里的 url，其次用库条目自身的
+// url 基址拼 Maven 相对路径，都没有时退回官方 Maven 仓库。
+func libraryURL(lib library, dlURL, rel string) string {
+	if dlURL != "" {
+		return dlURL
+	}
+	if base := strings.TrimSpace(lib.URL); base != "" {
+		return strings.TrimRight(base, "/") + "/" + strings.TrimLeft(rel, "/")
+	}
+	return DefaultLibraryBase + rel
 }
 
 // assetDownload 是一个待下载的资源对象。
@@ -573,6 +583,11 @@ func (e *progressEmitter) advance(stage, label string, total int64) {
 
 // finish 上报安装完成：先清零速度窗口（收尾后已无下载，速度归零），再发送最后一条。
 func (e *progressEmitter) finish() {
+	e.finishWith("安装完成")
+}
+
+// finishWith 用给定文案上报收尾事件（StageDone）。
+func (e *progressEmitter) finishWith(message string) {
 	if e == nil {
 		return
 	}
@@ -581,7 +596,7 @@ func (e *progressEmitter) finish() {
 	if e.meter != nil {
 		e.meter.clearSpeed()
 	}
-	e.forward(StageDone, "安装完成", 1, 1)
+	e.forward(StageDone, message, 1, 1)
 }
 
 // addTotal 累计计划内下载文件的字节数（BytesTotal），见 meter.addTotal。

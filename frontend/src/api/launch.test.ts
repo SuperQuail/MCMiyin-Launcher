@@ -5,13 +5,22 @@ import {
   crashInfoRows,
   isLaunching,
   LAUNCH_LOG_LIMIT,
+  launchEmptyHint,
+  launchPrepareView,
   launchScriptToast,
   launchStatusLabel,
   mergeLaunchLog,
   shouldOpenCrash,
+  showLaunchPrepare,
   type LaunchState,
 } from "./launch";
-import { normalizeLaunchDone, normalizeLaunchLog, type LaunchDone } from "./types";
+import {
+  normalizeLaunchDone,
+  normalizeLaunchLog,
+  normalizeLaunchProgress,
+  type LaunchDone,
+  type LaunchProgress,
+} from "./types";
 
 /** 造一份启动会话，字段按需覆盖。 */
 function session(patch: Partial<LaunchState> = {}): LaunchState {
@@ -93,8 +102,8 @@ describe("会话状态", () => {
     expect(isLaunching(undefined)).toBe(false);
   });
 
-  it("状态文字：启动中 / 运行中 / 已退出（退出码 N）/ 已结束进程 / 已崩溃 / 启动失败", () => {
-    expect(launchStatusLabel(session({ status: "starting" }))).toBe("启动中");
+  it("状态文字：准备启动 / 运行中 / 已退出（退出码 N）/ 已结束进程 / 已崩溃 / 启动失败", () => {
+    expect(launchStatusLabel(session({ status: "starting" }))).toBe("准备启动");
     expect(launchStatusLabel(session({ status: "running" }))).toBe("运行中");
     expect(
       launchStatusLabel(session({ status: "exited", exitCode: 0, done: done() })),
@@ -135,6 +144,78 @@ describe("启动脚本与崩溃信息", () => {
   });
 });
 
+describe("启动准备进度", () => {
+  /** 造一条 `launch:progress` 载荷，字段按需覆盖。 */
+  function progress(patch: Partial<LaunchProgress> = {}): LaunchProgress {
+    return {
+      instance_id: "1.20.1-fabric",
+      stage: "libraries",
+      message: "补全依赖库 2/2",
+      done: 2,
+      total: 2,
+      bytes_done: 8 * 1024 * 1024,
+      bytes_total: 12 * 1024 * 1024,
+      speed: 3 * 1024 * 1024,
+      ...patch,
+    };
+  }
+
+  it("只有还没产生日志的启动 / 运行初期才显示准备进度行", () => {
+    const withProgress = session({ status: "starting", progress: progress() });
+    expect(showLaunchPrepare(withProgress)).toBe(true);
+    // 第一条日志到达之前，即使状态已是 running 也仍然显示
+    expect(showLaunchPrepare(session({ status: "running", progress: progress() }))).toBe(true);
+    // 没有进度事件时不显示
+    expect(showLaunchPrepare(session({ status: "starting" }))).toBe(false);
+    // 日志开始滚动后不再显示
+    expect(showLaunchPrepare(session({ lines: ["a"], status: "running", progress: progress() }))).toBe(
+      false,
+    );
+    // 已结束的会话不显示
+    expect(showLaunchPrepare(session({ status: "exited", progress: progress() }))).toBe(false);
+    expect(showLaunchPrepare(session({ status: "failed", progress: progress() }))).toBe(false);
+    expect(showLaunchPrepare(null)).toBe(false);
+  });
+
+  it("日志区占位文字：启动 / 运行中是「正在启动…」，结束之后是「暂无日志」", () => {
+    expect(launchEmptyHint(session({ status: "starting" }))).toBe("正在启动…");
+    expect(launchEmptyHint(session({ status: "running" }))).toBe("正在启动…");
+    expect(launchEmptyHint(session({ status: "exited", exitCode: 0, done: done() }))).toBe("暂无日志");
+    expect(launchEmptyHint(session({ status: "crashed", exitCode: 1 }))).toBe("暂无日志");
+    expect(launchEmptyHint(null)).toBe("");
+  });
+
+  it("准备进度行：消息 + 阶段计数 + 速度 + 已下载量", () => {
+    expect(launchPrepareView(progress())).toEqual({
+      message: "补全依赖库 2/2",
+      percent: 100,
+      meta: "2/2 · 3.0 MiB/s · 8.0 MB / 12.0 MB",
+    });
+    // 总数为 0 时百分比为 null（进度条走不确定态），速度与字节都缺省时 meta 只剩计数
+    expect(
+      launchPrepareView(progress({ stage: "manifest", done: 0, total: 0, speed: 0, bytes_done: 0 })),
+    ).toEqual({ message: "补全依赖库 2/2", percent: null, meta: "" });
+    // client 阶段的计数本身就是字节，不重复附已下载量
+    expect(
+      launchPrepareView(
+        progress({
+          stage: "client",
+          message: "补全客户端",
+          done: 5 * 1024 * 1024,
+          total: 20 * 1024 * 1024,
+          speed: 512,
+        }),
+      ),
+    ).toEqual({ message: "补全客户端", percent: 25, meta: "5.0 MB / 20.0 MB · 512 B/s" });
+    // 没有消息时退回阶段标题；没有进度时返回 null
+    expect(launchPrepareView(progress({ message: "", stage: "assets" }))?.message).toBe(
+      "下载资源文件",
+    );
+    expect(launchPrepareView(progress({ message: "", stage: "" }))?.message).toBe("准备启动");
+    expect(launchPrepareView(undefined)).toBeNull();
+  });
+});
+
 describe("启动事件的字段兜底", () => {
   it("launch:done 缺字段时补缺省值", () => {
     expect(normalizeLaunchDone({ instance_id: "a" })).toEqual({
@@ -158,5 +239,50 @@ describe("启动事件的字段兜底", () => {
       line: "hello",
     });
     expect(normalizeLaunchLog(null)).toEqual({ instance_id: "", line: "" });
+  });
+
+  it("launch:progress 缺字段 / 非数时补 0", () => {
+    expect(normalizeLaunchProgress({ instance_id: "a", stage: "client" })).toEqual({
+      instance_id: "a",
+      stage: "client",
+      message: "",
+      done: 0,
+      total: 0,
+      bytes_done: 0,
+      bytes_total: 0,
+      speed: 0,
+    });
+    // 负数与 NaN 一律按 0 处理
+    expect(
+      normalizeLaunchProgress({
+        instance_id: "a",
+        stage: "assets",
+        message: "补全资源文件",
+        done: -3,
+        total: Number.NaN,
+        bytes_done: "1024",
+        bytes_total: null,
+        speed: 2048,
+      }),
+    ).toEqual({
+      instance_id: "a",
+      stage: "assets",
+      message: "补全资源文件",
+      done: 0,
+      total: 0,
+      bytes_done: 1024,
+      bytes_total: 0,
+      speed: 2048,
+    });
+    expect(normalizeLaunchProgress(null)).toEqual({
+      instance_id: "",
+      stage: "",
+      message: "",
+      done: 0,
+      total: 0,
+      bytes_done: 0,
+      bytes_total: 0,
+      speed: 0,
+    });
   });
 });

@@ -305,6 +305,46 @@ export interface LaunchErrorEvent {
   error: string;
 }
 
+/**
+ * `launch:progress` 的载荷：启动前补全游戏文件的进度。
+ *
+ * 阶段取值与安装进度一致（`manifest` … `done`），只推送实际需要补全的阶段；
+ * 文件完整时只推一条 `stage: "done"` 的「游戏文件完整」。
+ */
+export interface LaunchProgress {
+  instance_id: string;
+  stage: string;
+  message: string;
+  /** 当前阶段的已完成量；`total <= 0` 表示不确定。 */
+  done: number;
+  total: number;
+  /** 本次补全累计下载字节。 */
+  bytes_done: number;
+  /** 已知的总字节；`0` 表示未知。 */
+  bytes_total: number;
+  /** 聚合下载速度（字节 / 秒）。 */
+  speed: number;
+}
+
+/** `launch:progress` 归一化：字段缺失 / 非数时补缺省值。 */
+export function normalizeLaunchProgress(raw: unknown): LaunchProgress {
+  const value = (raw ?? {}) as Partial<LaunchProgress>;
+  const number = (input: unknown): number => {
+    const parsed = Number(input);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  };
+  return {
+    instance_id: String(value.instance_id ?? ""),
+    stage: String(value.stage ?? ""),
+    message: String(value.message ?? ""),
+    done: number(value.done),
+    total: number(value.total),
+    bytes_done: number(value.bytes_done),
+    bytes_total: number(value.bytes_total),
+    speed: number(value.speed),
+  };
+}
+
 /** `launch:log` 归一化：字段缺失时补缺省值。 */
 export function normalizeLaunchLog(raw: unknown): LaunchLogEvent {
   const value = (raw ?? {}) as Partial<LaunchLogEvent>;
@@ -463,7 +503,12 @@ export interface LauncherApi {
   /** 取消正在进行的安装（会等安装 goroutine 收尾后返回）；没有任务时 reject。 */
   cancelInstall(): Promise<void>;
 
-  /** 启动实例（缺账号 / 缺 Java / 缺文件 / 已在运行时 reject）。 */
+  /**
+   * 启动实例。
+   *
+   * 同步 reject 只覆盖实例不存在 / 已在运行 / 未选账号这类快速校验；Java 缺失、
+   * 文件补全失败等改为异步的 `launch:error`，补全进度由 `onLaunchProgress` 推送。
+   */
   launchInstance(instanceId: string): Promise<void>;
   /** 测试模式启动（游戏参数带 `--demo`）。 */
   testGame(instanceId: string): Promise<void>;
@@ -500,6 +545,8 @@ export interface LauncherApi {
   onInstallCanceled(handler: (event: InstallCanceled) => void): () => void;
   /** 订阅下载任务变化；返回退订函数。 */
   onDownloadUpdate(handler: (task: DownloadTask) => void): () => void;
+  /** 订阅启动前补全游戏文件的进度；返回退订函数。 */
+  onLaunchProgress(handler: (event: LaunchProgress) => void): () => void;
   /** 订阅游戏日志；返回退订函数。 */
   onLaunchLog(handler: (event: LaunchLogEvent) => void): () => void;
   /** 订阅游戏退出 / 崩溃；返回退订函数。 */

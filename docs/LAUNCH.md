@@ -1,22 +1,26 @@
-# 启动系统设计（internal/java + internal/launch）
+# 启动系统设计（internal/java + internal/launch + internal/install 补全）
 
 > 目标：把「启动游戏」拆成可离线单测的几个环节——探测 Java、解析版本继承链、计算 classpath
-> 与 natives、装配参数、启动进程并把 stdout/stderr 转为日志、退出后判定结果与崩溃原因。
+> 与 natives、装配参数、启动进程并把 stdout/stderr 转为日志、退出后判定结果与崩溃原因；
+> 启动前先检查本地文件并按需补全缺失或损坏的部分。
 >
-> 代码：`internal/java`（Java 探测）、`internal/launch`（启动），都只用标准库、不联网。
-> 测试：同目录 `*_test.go`（用 `t.TempDir` 搭假 `.minecraft`，不需要真实 Java，Linux 上也可运行）。
+> 代码：`internal/java`（Java 探测）、`internal/launch`（启动）、`internal/install`（文件检查与补全），
+> 都只用标准库。`internal/java` 与 `internal/launch` 不联网；`internal/install` 的下载全部经 `Fetcher`。
+> 测试：同目录 `*_test.go`（用 `t.TempDir` 搭假 `.minecraft` 与假 Fetcher，不需要真实 Java，Linux 上也可运行）。
 
 ---
 
 ## 1. 分层
 
 ```text
-前端（启动按钮 / 日志窗口 / 崩溃窗口）
+前端（启动按钮 / 补全进度 / 日志窗口 / 崩溃窗口）
    │  Wails 绑定：LaunchInstance / TestGame / StopLaunch / GetLaunchLog / GenerateLaunchScript
-   │  事件：launch:log / launch:done / launch:error
+   │  事件：launch:progress / launch:log / launch:done / launch:error
    ▼
-app.go（绑定层：同步校验、会话表、日志环形缓冲、把回调转成事件）
+app.go（绑定层：同步校验、启动前检查与补全、异常退出标记、会话表、日志环形缓冲、把回调转成事件）
    │
+   ├─▶ internal/install（RepairVersion：版本描述文件 → 客户端 jar → 依赖库 → natives 包 → 资源）
+   │      └─ Fetcher（生产环境是 internal/download 的下载管理器）
    ▼
 internal/launch（Prepare：版本链 → 规则 → classpath/natives → Java → 参数；Start：进程与日志；AnalyzeCrash）
    │
@@ -28,10 +32,12 @@ internal/java（Java 探测与选择：customPath → JAVA_HOME → PATH → 注
 | --- | --- | --- |
 | `internal/java` | 找出本机可用的 Java，解析版本号与架构，按主版本要求选择一个 | 不关心 Minecraft 版本、不下载 Java |
 | `internal/launch` | 版本 JSON 合并、rules 求值、classpath、natives 解压、参数装配、进程与日志、崩溃分析、启动脚本 | 不做 UI、不做网络下载、不读启动器配置（全部由 `Options` 传进来） |
-| `app.go` | 校验实例与账号、把 settings 转成 `launch.Options`、会话表与事件、保存对话框 | 不含装配逻辑 |
+| `internal/install` | 判断哪些文件缺失或损坏并补全（对齐 HMCL 的库 / 资源 / 客户端补下规则），上报阶段进度 | 不启动进程、不解压 natives（解压归启动流程） |
+| `app.go` | 校验实例与账号、启动前检查与补全的编排、异常退出标记、把 settings 转成 `launch.Options`、会话表与事件、保存对话框 | 不含装配逻辑 |
 
 边界约定：`launch.Prepare` 只读 `Options` 与游戏目录，返回 `*Plan`；`launch.Start` 只吃 `Plan`；
 `launch.GenerateScript` 也只吃 `Plan`——所以「启动」与「生成启动脚本」的参数装配天然一致。
+文件补全与参数装配分属两层：`install.RepairVersion` 只负责把文件补齐，`launch.Prepare` 只负责装配。
 
 ---
 
@@ -176,6 +182,10 @@ type MissingFilesError struct{ Items []string }
 虚拟资源目录（老版本 `assets/virtual/<index>`）缺失**不阻断**，只记进 `Plan.Warnings`。
 版本 JSON 本身缺失/损坏在链解析阶段就报错（错误信息里带实例 id 与「请重新安装该版本」）。
 
+`Prepare` 的校验是最后一道闸门：启动流程在它之前先执行 `install.RepairVersion`（见 §5.2），
+缺失或损坏的文件已经被补全，因此正常路径下不会再看到 `MissingFilesError`；它只在补全之后
+文件仍然缺失（例如版本 JSON 里没有下载地址）时出现。
+
 ---
 
 ## 4. 参数装配（internal/launch/args.go）
@@ -273,6 +283,44 @@ cd /d "D:\path\to\.minecraft"
 - 命令行超过 32767 字符（cmd 上限）时报错，对齐 HMCL 的 `CommandTooLongException`；
 - 非 Windows 平台生成 POSIX sh（主要给测试与跨平台调试用）。
 
+### 5.2 启动前检查与自动补全（internal/install/repair.go）
+
+`Installer.RepairVersion(ctx, versionID, integrityCheck, onProgress)` 在 `Prepare` 之前检查实例的
+本地文件并按需补全（对齐 HMCL `DefaultDependencyManager.checkGameCompletionAsync` 里的
+`GameLibrariesTask` / `GameAssetDownloadTask` / `GameDownloadTask`）：
+
+| 顺序 | `Stage` | 检查对象 | 就位判定 | 补全来源 |
+| --- | --- | --- | --- | --- |
+| 1 | `manifest` / `version` | 版本描述文件（含继承链上缺失的父版本） | 文件存在且能解析 | 版本清单里的 `url` 与 `sha1` |
+| 2 | `client` | 客户端 jar | 存在、大小一致、`integrityCheck` 时 sha1 一致 | `downloads.client` |
+| 3 | `libraries` | rules 允许的依赖库 artifact（跳过纯 natives 库） | 同上 | `artifact.url` → 库条目 `url` 基址 → `libraries.minecraft.net` |
+| 4 | `natives` | 当前平台的 natives 包 | 同上 | 分类器 `url` → 库条目 `url` 基址 → `libraries.minecraft.net` |
+| 5 | `assets` | 资源索引、去重后的资源对象、老版本虚拟资源 | 同上 | `assetIndex.url`、`resources.download.minecraft.net` |
+
+- `integrityCheck` 为 `false` 时只查存在性与已知大小；为 `true` 时额外做 sha1 校验。
+- 只处理**缺失或损坏**的文件：已就位的文件不重新下载，也不计入 `Done/Total` 与 `BytesTotal`。
+- 只发**实际发生补全**的阶段事件；全部完整时只发一条 `done`（`Message` 为「游戏文件完整」），
+  否则为「游戏文件已就绪（补全 N 个文件）」。
+- natives 包只补下载、**不解压**：解压仍由 `Prepare` 的 `prepareNativesDir` 完成。
+- 继承链按 `inheritsFrom` 加载（深度上限 16，环形继承报错）：libraries 子在前、父在后，按
+  `group:artifact[:classifier]` 去重；客户端 jar 与资源索引取根版本的字段；实例自带
+  `<id>.jar` 时以它为准。
+- 所有补全都走 `fetchWithFallback`（遵守 `Options.UseMirrors`），进度事件与 `InstallVersion` 同构，
+  失败的错误带「自动补全…」上下文，`ctx` 取消立即返回 `ctx.Err()`。
+
+### 5.3 异常退出标记与 integrityCheck
+
+`<gameDir>/versions/<id>/.launching` 是「上次启动没有正常结束」的标记（对齐 HMCL
+`LauncherHelper` 的 `unmarkLaunchedAbnormally`）：
+
+| 时机 | 动作 |
+| --- | --- |
+| 启动流程开始 | 读取并删除标记；标记存在 → 本次 `integrityCheck = true`（全量 sha1 校验），否则只查存在性与大小 |
+| `launch.Start` 创建进程前 | 写入标记 |
+| `launch:done` 且 `crashed && !user_stopped` | 保留标记，下次启动做全量校验 |
+| `launch:done` 的其它情况（正常退出、用户结束） | 删除标记 |
+| 补全 / 装配 / 创建进程失败 | 删除标记 |
+
 ---
 
 ## 6. 崩溃原因分析（internal/launch/crash.go）
@@ -302,13 +350,17 @@ cd /d "D:\path\to\.minecraft"
 
 | 方法 | 行为 |
 | --- | --- |
-| `LaunchInstance(instanceID) error` | **同步**校验（实例存在 → 未在运行 → 有选中账号 → Java → 必要文件），失败时同步返回中文 error；通过后**异步**启动进程，立即返回 `nil` |
+| `LaunchInstance(instanceID) error` | **同步**只做快速校验（实例存在 → 未在运行 → 有选中账号），失败时同步返回中文 error；通过后**异步**执行「检查并补全文件 → 装配 → 创建进程」，立即返回 `nil` |
 | `TestGame(instanceID) error` | 同 `LaunchInstance`，游戏参数追加 `--demo`（HMCL 测试模式），事件流程一致 |
-| `StopLaunch(instanceID) error` | 结束该实例进程；没有运行中的该实例时返回 error |
+| `StopLaunch(instanceID) error` | 结束该实例进程；启动准备（补全 / 装配）尚未完成时取消准备并以 `user_stopped=true` 的 `launch:done` 收尾；没有运行中的该实例时返回 error |
 | `GetLaunchLog(instanceID) []string` | 该实例最近一次会话的日志行（环形缓冲 5000 行，从旧到新）；没有会话返回空切片 |
-| `GenerateLaunchScript(instanceID) (string, error)` | 用同一套装配生成 `.bat`，弹保存对话框（默认 `启动脚本-<id>.bat`）写盘，返回保存路径；用户取消返回 `""`（nil error） |
+| `GenerateLaunchScript(instanceID) (string, error)` | 先做一次 `RepairVersion(ctx, id, false, nil)`，再用同一套装配生成 `.bat`，弹保存对话框（默认 `启动脚本-<id>.bat`）写盘，返回保存路径；用户取消返回 `""`（nil error） |
 
-校验顺序与文案（精简中文 + 可操作）：
+异步阶段依次是：读取并删除异常退出标记得到 `integrityCheck` → `install.RepairVersion`
+（进度转成 `launch:progress`）→ `prepareLaunch`（Java 与参数装配）→ `launch.Start`。
+所以 Java 找不到、文件补不上这类问题在异步阶段通过 `launch:error` 上报，而不是同步返回。
+
+同步校验与文案（精简中文 + 可操作）：
 
 | 情况 | 文案 |
 | --- | --- |
@@ -316,10 +368,16 @@ cd /d "D:\path\to\.minecraft"
 | 已在运行 | `该实例已在运行` |
 | 没有账号 | `尚未添加账号，请先在账号页添加离线账号` |
 | 有账号但没选中 | `当前没有选中的账号，请先在账号页选择一个账号` |
+
+异步阶段 `launch:error` 的文案：
+
+| 情况 | 文案 |
+| --- | --- |
 | 找不到 Java | `未找到合适的 Java：需要 Java 17，已找到 …，请在设置中指定 Java 路径` |
 | 指定 Java 不可用 | `设置中指定的 Java 路径不存在：…，请在设置中重新选择 Java 路径` |
 | 指定 Java 版本不符 | `设置中指定的 Java 与游戏不兼容：需要 Java 17，当前为 Java 8（…），请在设置中修改 Java 路径` |
-| 必要文件缺失 | `缺少 N 个必要文件，请重新安装该版本：…` |
+| 补全失败 | `自动补全游戏文件失败：…` |
+| 必要文件仍缺失 | `缺少 N 个必要文件，请重新安装该版本：…` |
 
 不同实例可以并行启动；同一实例同时只允许一个会话（`launchEntry` 占位，连点两次只会成功一次）。
 
@@ -327,14 +385,21 @@ cd /d "D:\path\to\.minecraft"
 
 | 事件 | 载荷 |
 | --- | --- |
+| `launch:progress` | `{ "instance_id", "stage", "message", "done", "total", "bytes_done", "bytes_total", "speed" }`（启动前检查与自动补全的进度，字段由 `install.StageProgress` 映射而来） |
 | `launch:log` | `{ "instance_id": string, "line": string }`（stdout/stderr 合并，去掉结尾换行，保留原始文本） |
 | `launch:done` | `{ "instance_id", "exit_code", "launched", "crashed", "user_stopped", "crash_report_path", "crash_report", "reason" }` |
-| `launch:error` | `{ "instance_id": string, "error": string }`（异步阶段失败，例如进程创建失败） |
+| `launch:error` | `{ "instance_id": string, "error": string }`（异步阶段失败：补全失败、Java 不可用、必要文件缺失、进程创建失败） |
 
 `launch:done` 的载荷就是 `launch.Result` 结构体本身（JSON tag 与上表一致），前端按字段读取即可。
 
-时序：`launch:log`（若干）→ `launch:done`。用户点「结束游戏」后同样经由 `launch:done`，
-只是 `user_stopped=true`、`crashed=false`、`reason=""`。
+`launch:progress` 的 `stage` 取 `install` 的阶段名（`manifest` / `version` / `client` / `libraries` /
+`natives` / `assets` / `done`），只有实际发生补全的阶段才会出现；`message` 是书面中文短语
+（如「补全依赖库 3/20」）；`bytes_done` / `bytes_total` / `speed` 是本次补全的聚合下载量与速度。
+
+时序：`launch:progress`（若干，文件已完整时只有一条 `done`）→ `launch:log`（若干）→ `launch:done`。
+用户点「结束游戏」后同样经由 `launch:done`，只是 `user_stopped=true`、`crashed=false`、`reason=""`；
+在补全或装配阶段被结束时，`launch:done` 为 `{ "exit_code": -1, "launched": false, "crashed": false,
+"user_stopped": true, "crash_report_path": "", "crash_report": "", "reason": "" }`。
 
 ---
 
@@ -344,8 +409,9 @@ cd /d "D:\path\to\.minecraft"
   微软登录与 authlib-injector 在 M5。
 - **没有版本隔离**：`${game_directory}` 就是 `<gameDir>`，所有实例共用一个存档/模组目录（HMCL 的
   版本隔离还没做）。
-- **不做资源/依赖补全**：缺失文件只报错（`MissingFilesError`），不自动下载补齐；
-  「补全资源」由安装流水线完成（重新安装即可）。
+- **补全只覆盖原版文件**：版本描述文件、客户端 jar、依赖库、natives 包、资源索引与资源对象；
+  加载器注入的文件（Mixin、模组、`config/` 等）不在补全范围内，缺失时由加载器安装流程负责。
+- **补全不校验 jar 内部结构**：`integrityCheck` 只比对大小与 sha1，不做 HMCL 那样的 zip 完整性检查。
 - **没有窗口设置**：`has_custom_resolution=false`，`--width/--height` 不出现，`${resolution_*}` 用默认 854×480。
 - **没有 JVM 参数预设 / 内存自动配置**：只加 `-Xmx`，不生成 HMCL 那套 G1GC / JIT 优化参数
   （它们属于 HMCL 的「自动配置」开关，后续做全局游戏设置时再补）。
@@ -375,9 +441,20 @@ cd /d "D:\path\to\.minecraft"
   - 进程（用 `os.Args[0] -test.run=TestHelperProcess` 当假游戏进程）：逐行日志、退出码、
     crash-report 发现与内容、日志尾部兜底分析、`Stop()` 得到 `user_stopped`、超长行；
   - `GenerateScript`（.bat 引号 / CRLF / 前缀、sh、命令过长报错）与 `LogRing`（容量、覆盖、并发）。
+- `internal/install` 的 `RepairVersion`（`repair_test.go`）：文件完整时零下载且只发 `done`、
+  缺客户端 jar / 依赖库 / natives 包 / 资源索引 / 资源对象时按需补全且不重下已有文件、
+  `integrityCheck` 开关的差异、大小不符必重下、`inheritsFrom` 链（子库 + 父根客户端与资源）、
+  实例自带 jar、虚拟资源重建、从零补全、镜像优先与回退、`ctx` 取消、失败错误带「自动补全…」上下文。
 
 真机验证（Windows，2026-12）：本机 8 个 Java（26.0.1 / 1.8.0_431 / 1.8.0_391 / 1.8.0_301 /
 17.0.11 / 19.0.2 / 21.0.3 / 22.0.1）全部探测到；`FindFor(8)` 选中 1.8.0_431；真实 `1.7.10.json`
 装配出 30 条 classpath（29 库 + 客户端 jar）与完整的 legacy 参数；生成的 `.bat`（路径带空格）
 用真实 Java 8 执行，命令行解析正确。`dist/.minecraft/versions/1.7.10` 只有版本 JSON 与 `.jar.part`
 时如实报「缺少 35 个必要文件」；补齐文件后离线启动 1.7.10 进入游戏。
+
+补全真机验证（Windows，2026-12，BMCLAPI 镜像）：`dist/.minecraft` 里被中断的 1.7.10
+（只有版本 JSON、客户端 jar 的 `.part` 与版本清单缓存，共 7 个文件）执行
+`RepairVersion(ctx, "1.7.10", true, …)` 后补下 709 个文件——客户端 jar 1（从 `.part` 续传完成）、
+依赖库 33、资源索引 1、资源对象 674（索引里 686 条按 hash 去重），随后 `launch.Prepare`
+解压 14 个 natives dll 并通过（classpath 30 条、参数 25 个、无 warning），目录共 728 个文件；
+再次执行 `RepairVersion` 零下载，只发一条「游戏文件完整」。

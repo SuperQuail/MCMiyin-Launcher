@@ -17,6 +17,7 @@ import {
   normalizeLaunchDone,
   normalizeLaunchError,
   normalizeLaunchLog,
+  normalizeLaunchProgress,
   normalizeSettings,
   type DownloadTask,
   type InstallProgress,
@@ -24,6 +25,7 @@ import {
   type LaunchDone,
   type LaunchErrorEvent,
   type LaunchLogEvent,
+  type LaunchProgress,
   type Settings,
 } from "./types";
 
@@ -63,6 +65,7 @@ export const INSTALL_DONE_EVENT = "install:done";
 export const INSTALL_ERROR_EVENT = "install:error";
 export const INSTALL_CANCELED_EVENT = "install:canceled";
 export const DOWNLOAD_UPDATE_EVENT = "download:update";
+export const LAUNCH_PROGRESS_EVENT = "launch:progress";
 export const LAUNCH_LOG_EVENT = "launch:log";
 export const LAUNCH_DONE_EVENT = "launch:done";
 export const LAUNCH_ERROR_EVENT = "launch:error";
@@ -231,6 +234,10 @@ function createDesktopApi(): LauncherApi {
         created_at: Number(value.created_at ?? 0),
       };
     }),
+
+    onLaunchProgress: eventChannel<LaunchProgress>(LAUNCH_PROGRESS_EVENT, (payload) =>
+      normalizeLaunchProgress(payload),
+    ),
 
     onLaunchLog: eventChannel<LaunchLogEvent>(LAUNCH_LOG_EVENT, (payload) =>
       normalizeLaunchLog(payload),

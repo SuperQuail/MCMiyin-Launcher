@@ -1,12 +1,15 @@
 /**
  * 游戏启动会话的展示口径（对齐 HMCL `LogWindow` / `GameCrashWindow`）。
  *
- * 后端 `launch:log` 一次只推一行、`launch:done` 只在结束时推一条，而界面需要
- * 日志窗口的状态、日志缓冲与崩溃弹窗的触发判定。判定逻辑集中在此（纯函数），
- * 状态本身保存在 AppState 中（切换页面或关闭窗口后仍然保留）。
+ * 后端 `launch:progress` 推启动前补全游戏文件的进度、`launch:log` 一次只推一行、
+ * `launch:done` 只在结束时推一条，而界面需要日志窗口的状态、准备进度行、日志缓冲
+ * 与崩溃弹窗的触发判定。判定逻辑集中在此（纯函数），状态本身保存在 AppState 中
+ * （切换页面或关闭窗口后仍然保留）。
  */
 
-import type { LaunchDone } from "./types";
+import { formatSpeed } from "./art";
+import { installBytesText, installStageTitle, stageDetail } from "./installProgress";
+import type { LaunchDone, LaunchProgress } from "./types";
 
 /** 每个实例的日志缓冲上限：超过就丢最前面的行（对齐 HMCL `Log.getLogLines()` 的裁剪）。 */
 export const LAUNCH_LOG_LIMIT = 2000;
@@ -22,6 +25,8 @@ export interface LaunchState {
   status: LaunchStatus;
   /** 退出码；还没退出时是 `null`。 */
   exitCode: number | null;
+  /** 启动前补全游戏文件的最新进度（`launch:progress` 推送）。 */
+  progress?: LaunchProgress;
   /** 结束事件（`status` 是 `exited` / `crashed` 时才有）。 */
   done?: LaunchDone;
   /** 启动失败的原因（`status === "failed"` 时才有）。 */
@@ -59,7 +64,7 @@ export function launchStatusLabel(state: LaunchState | null | undefined): string
   if (!state) return "";
   switch (state.status) {
     case "starting":
-      return "启动中";
+      return "准备启动";
     case "running":
       return "运行中";
     case "crashed":
@@ -70,6 +75,55 @@ export function launchStatusLabel(state: LaunchState | null | undefined): string
       if (state.done?.user_stopped) return "已结束进程";
       return "已退出（退出码 " + (state.exitCode ?? 0) + "）";
   }
+}
+
+/**
+ * 日志窗口是否显示准备进度行。
+ *
+ * 只在还没有任何日志、且会话仍处于启动 / 运行初期（后端补全游戏文件）时显示；
+ * 一旦日志开始滚动就不再显示。
+ */
+export function showLaunchPrepare(state: LaunchState | null | undefined): boolean {
+  if (!state || !state.progress) return false;
+  if (state.lines.length > 0) return false;
+  return state.status === "starting" || state.status === "running";
+}
+
+/** 日志区还没有内容时的占位文字。 */
+export function launchEmptyHint(state: LaunchState | null | undefined): string {
+  if (!state) return "";
+  return isLaunching(state) ? "正在启动…" : "暂无日志";
+}
+
+/** 准备进度行要显示的内容。 */
+export interface LaunchPrepareView {
+  /** 左侧一句状态（后端的 `message`；缺失时退回阶段标题）。 */
+  message: string;
+  /** 当前阶段百分比；`null` 表示不确定（进度条走不确定态）。 */
+  percent: number | null;
+  /** 右侧补充：阶段计数 / 体积、聚合速度、已下载量。 */
+  meta: string;
+}
+
+/** 把 `launch:progress` 转成准备进度行要显示的字段；没有进度时返回 `null`。 */
+export function launchPrepareView(
+  progress: LaunchProgress | null | undefined,
+): LaunchPrepareView | null {
+  if (!progress) return null;
+  const parts: string[] = [];
+  const detail = stageDetail(progress.stage, { done: progress.done, total: progress.total });
+  if (detail) parts.push(detail);
+  if (progress.speed > 0) parts.push(formatSpeed(progress.speed));
+  // `client` 阶段的计数本身就是字节，不再重复附已下载量
+  if (progress.bytes_done > 0 && progress.stage !== "client") {
+    parts.push(installBytesText(progress.bytes_done, progress.bytes_total));
+  }
+  return {
+    message: progress.message || installStageTitle(progress.stage) || "准备启动",
+    percent:
+      progress.total > 0 ? Math.min(100, Math.round((progress.done / progress.total) * 100)) : null,
+    meta: parts.join(" · "),
+  };
 }
 
 /**

@@ -50,6 +50,45 @@
   min-width: 0;
 }
 
+/* ---------- 启动准备进度行（启动前补全游戏文件） ---------- */
+
+.launch-prep {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: var(--radius-glass);
+  background: var(--glass-input);
+  box-shadow: var(--glass-highlight-soft);
+}
+
+.launch-prep__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.launch-prep__message {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--on-surface);
+  font-size: 12.5px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.launch-prep__meta {
+  flex: none;
+  color: var(--on-surface-variant);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transition: color var(--duration) var(--ease);
+}
+
 .launch-log__view {
   flex: 1 1 auto;
   min-height: 0;

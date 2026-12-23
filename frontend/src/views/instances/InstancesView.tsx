@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { DECOR, loaderIcon, MIYIN } from "../../api/art";
 import { filterInstances, instanceSubtitle } from "../../api/instances";
-import { isLaunching } from "../../api/launch";
+import { isLaunching, launchStatusLabel } from "../../api/launch";
 import type { Instance } from "../../api/types";
 import { useAppState, type ViewId } from "../../state/AppState";
 import { Button, Field } from "../../ui";
@@ -180,7 +180,9 @@ export function InstancesView({ onNavigate }: { onNavigate: (view: ViewId) => vo
                     <span className="instances-sub">{instanceSubtitle(instance)}</span>
                   </span>
                   {isLaunching(app.launches[instance.id]) && (
-                    <span className="tag tag--accent">运行中</span>
+                    <span className="tag tag--accent">
+                      {launchStatusLabel(app.launches[instance.id])}
+                    </span>
                   )}
                   <span className="instances-actions">
                     <Button

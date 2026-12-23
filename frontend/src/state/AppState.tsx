@@ -367,8 +367,9 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   /**
    * 启动一个实例（`test` 为真走测试模式）。
    *
-   * 先落「启动中」并**立刻打开日志窗口**（窗口里先显示「正在启动…」），再调后端；
-   * 后端 reject（缺账号 / 缺 Java / 缺文件 / 已在运行）时弹「启动失败」。
+   * 先落「准备启动」并立刻打开日志窗口（窗口先显示「正在启动…」，随后由
+   * `launch:progress` 填准备进度行），再调后端；同步 reject（实例不存在 / 已在运行 /
+   * 未选账号）时弹「启动失败」，Java 缺失与文件补全失败由 `launch:error` 走同一条路径。
    * 后端立刻返回之后补拉一次 `GetLaunchLog`，把挂载前就吐出来的行合并进来。
    */
   const runLaunch = useCallback(
@@ -444,8 +445,21 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const dismissLaunchError = useCallback(() => setLaunchError(null), []);
   const dismissCrash = useCallback(() => setCrashDialog(null), []);
 
-  // 启动事件：日志 / 结束 / 错误都由后端推送，日志窗口关闭后仍持续监听
+  // 启动事件：补全进度 / 日志 / 结束 / 错误都由后端推送，日志窗口关闭后仍持续监听
   useEffect(() => {
+    const offProgress = api.onLaunchProgress((event) => {
+      const id = event.instance_id;
+      if (!id) return;
+      const prev = launchesRef.current[id];
+      const base: LaunchState = prev ?? {
+        instanceId: id,
+        lines: [],
+        status: "starting",
+        exitCode: null,
+      };
+      // 补全阶段的进度事件不改变状态：第一条日志到达才算进入运行状态
+      setLaunch(id, { ...base, progress: event });
+    });
     const offLog = api.onLaunchLog((event) => {
       if (!event.instance_id) return;
       const prev = launchesRef.current[event.instance_id];
@@ -494,6 +508,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       setLaunchError({ instanceId: id, error: event.error });
     });
     return () => {
+      offProgress();
       offLog();
       offDone();
       offError();

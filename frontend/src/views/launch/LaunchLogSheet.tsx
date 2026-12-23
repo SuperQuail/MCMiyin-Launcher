@@ -1,8 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 
-import { isLaunching, launchStatusLabel } from "../../api/launch";
+import {
+  isLaunching,
+  launchEmptyHint,
+  launchPrepareView,
+  launchStatusLabel,
+  showLaunchPrepare,
+} from "../../api/launch";
 import { useAppState } from "../../state/AppState";
-import { Button, Checkbox, Sheet } from "../../ui";
+import { Button, Checkbox, Progress, Sheet } from "../../ui";
 import "./launch.css";
 
 /**
@@ -11,6 +17,7 @@ import "./launch.css";
  * 工具栏是「自动滚动 / 自动换行 / 状态 / 结束游戏进程」（对齐 HMCL 的
  * `logwindow.autoscroll` / `logwindow.wrap_text` / `logwindow.terminate_game`），
  * 下面是等宽日志区：默认不换行（长行横向滚动），打开自动换行后按卡片宽度断行。
+ * 启动前补全游戏文件期间，日志区上方显示一行准备进度（`launch:progress`）。
  * 关掉窗口不会结束进程（后端照常推事件，`launch:done` 仍会更新状态）。
  */
 export function LaunchLogSheet() {
@@ -23,6 +30,7 @@ export function LaunchLogSheet() {
   const view = useRef<HTMLDivElement | null>(null);
   const lines = launch?.lines ?? [];
   const running = isLaunching(launch);
+  const prepare = showLaunchPrepare(launch) ? launchPrepareView(launch?.progress) : null;
 
   // 新日志到达时滚到底（自动滚动关掉就不动）
   useEffect(() => {
@@ -58,21 +66,30 @@ export function LaunchLogSheet() {
         </Button>
       </div>
 
+      {prepare && (
+        <div className="launch-prep">
+          <div className="launch-prep__head">
+            <span className="launch-prep__message">{prepare.message}</span>
+            {prepare.meta && <span className="launch-prep__meta">{prepare.meta}</span>}
+          </div>
+          <Progress value={prepare.percent} />
+        </div>
+      )}
+
       <div
         className={"launch-log__view" + (wrap ? " launch-log__view--wrap" : "")}
         ref={view}
         role="log"
         aria-label="游戏日志"
       >
-        {lines.length === 0 ? (
-          <p className="launch-log__empty">正在启动…</p>
-        ) : (
-          lines.map((line, index) => (
-            <div className="launch-log__line" key={index}>
-              {line || " "}
-            </div>
-          ))
-        )}
+        {lines.length > 0
+          ? lines.map((line, index) => (
+              <div className="launch-log__line" key={index}>
+                {line || " "}
+              </div>
+            ))
+          : // 准备进度行已经交代当前状态，日志区不再重复提示
+            !prepare && <p className="launch-log__empty">{launchEmptyHint(launch)}</p>}
       </div>
     </Sheet>
   );

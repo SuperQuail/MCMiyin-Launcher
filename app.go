@@ -380,10 +380,12 @@ type launchEntry struct {
 	logs *launch.LogRing
 	// session 是正在运行的会话；没在运行时为 nil。
 	session *launch.Session
-	// starting 表示进程正在创建中（已占位但还没有 session）。
+	// starting 表示启动流程仍在进行中（已占位但还没有 session）。
 	starting bool
-	// stopRequested 表示「进程仍在启动中，启动完成后立即结束」。
+	// stopRequested 表示「启动流程尚未完成，就绪后立即结束」。
 	stopRequested bool
+	// cancel 结束正在进行的启动准备（检查与补全、装配阶段被 StopLaunch 打断）。
+	cancel context.CancelFunc
 }
 
 // logRing 返回这个条目的日志缓冲（可能是 nil）。
@@ -406,6 +408,7 @@ func (e *launchEntry) attach(session *launch.Session) bool {
 	defer e.mu.Unlock()
 	e.session = session
 	e.starting = false
+	e.cancel = nil
 	return e.stopRequested
 }
 
@@ -416,6 +419,14 @@ func (e *launchEntry) finish() {
 	e.session = nil
 	e.starting = false
 	e.stopRequested = false
+	e.cancel = nil
+}
+
+// stopRequestedNow 返回当前是否已经请求过结束（不清除标记）。
+func (e *launchEntry) stopRequestedNow() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.stopRequested
 }
 
 // launchSlot 返回（必要时创建）实例对应的会话条目。
@@ -440,11 +451,53 @@ func (a *App) lookupLaunch(instanceID string) *launchEntry {
 	return a.launches[instanceID]
 }
 
+// launchProgress 是 launch:progress 事件的载荷：启动前检查与自动补全的进度。
+//
+// 字段与 install.StageProgress 一一对应（Version 换成实例 id），前端按 Stage 展示
+// 当前补全阶段，按 Done / Total / BytesDone / BytesTotal / Speed 画进度与速度。
+type launchProgress struct {
+	InstanceID string `json:"instance_id"`
+	Stage      string `json:"stage"`
+	Message    string `json:"message"`
+	Done       int64  `json:"done"`
+	Total      int64  `json:"total"`
+	BytesDone  int64  `json:"bytes_done"`
+	BytesTotal int64  `json:"bytes_total"`
+	Speed      int64  `json:"speed"`
+}
+
+// launchMarkerName 是「实例正在启动」标记的文件名，位于实例目录下。
+const launchMarkerName = ".launching"
+
+// launchMarkerPath 返回实例的启动标记文件路径。
+func launchMarkerPath(gameDir, instanceID string) string {
+	return filepath.Join(gameDir, "versions", instanceID, launchMarkerName)
+}
+
+// consumeLaunchMarker 读取并删除上次启动留下的标记，返回上次是否异常退出。
+//
+// 标记存在说明上次进程没有正常结束：本次启动据此做全量 sha1 校验。
+func consumeLaunchMarker(path string) bool {
+	if _, err := os.Stat(path); err != nil {
+		return false
+	}
+	_ = os.Remove(path)
+	return true
+}
+
+// writeLaunchMarker 打上启动标记（进程创建前调用）。
+func writeLaunchMarker(path string) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return
+	}
+	_ = os.WriteFile(path, []byte(time.Now().Format(time.RFC3339)+"\n"), 0o644)
+}
+
 // LaunchInstance 启动指定实例。
 //
-// 同步阶段检查所有可提前发现的问题（实例是否存在、账号、Java、必要文件、是否已在运行），
-// 失败时返回带中文说明的 error；校验通过后异步启动进程并立即返回 nil。
-// 启动过程通过 launch:log / launch:done / launch:error 事件通知前端。
+// 同步阶段只做快速校验（实例存在、未在运行、有选中账号），失败时返回带中文说明的
+// error；通过后异步执行「检查并补全游戏文件 → 装配启动方案 → 创建进程」并立即返回 nil。
+// 过程通过 launch:progress / launch:log / launch:done / launch:error 事件通知前端。
 func (a *App) LaunchInstance(instanceID string) error {
 	return a.launchInstance(instanceID, false)
 }
@@ -466,62 +519,146 @@ func (a *App) launchInstance(instanceID string, testMode bool) error {
 	if entry.running() {
 		return errors.New("该实例已在运行")
 	}
-
-	// Java 与必要文件的校验都在 Prepare 里，同步返回错误。
-	plan, err := a.prepareLaunch(id, testMode)
-	if err != nil {
+	if _, err := a.selectedAccount(); err != nil {
 		return err
 	}
 
 	ring := launch.NewLogRing(launch.DefaultLogCapacity)
+	ctx, cancel := context.WithCancel(a.baseCtx())
 
 	entry.mu.Lock()
 	if entry.session != nil || entry.starting {
 		entry.mu.Unlock()
+		cancel()
 		return errors.New("该实例已在运行")
 	}
 	entry.starting = true
 	entry.stopRequested = false
+	entry.cancel = cancel
 	entry.logs = ring
 	entry.mu.Unlock()
 
 	go func() {
-		session, err := launch.Start(a.baseCtx(), plan, launch.Sink{
-			OnLog: func(line string) {
-				ring.Add(line)
-				a.emit("launch:log", map[string]string{
-					"instance_id": id,
-					"line":        line,
-				})
-			},
-			OnDone: func(result launch.Result) {
-				// 先清除「运行中」占位再发送事件：前端收到 launch:done 后立即再次启动
-				// 同一实例时，不会被误判为「该实例已在运行」。
-				entry.finish()
-				a.emit("launch:done", result)
-			},
-		})
-		if err != nil {
-			entry.finish()
-			a.emit("launch:error", map[string]string{
-				"instance_id": id,
-				"error":       err.Error(),
-			})
-			return
-		}
-		if entry.attach(session) {
-			// 进程创建期间用户已请求结束：会话就绪后立即停止。
-			session.Stop()
-		}
+		defer cancel()
+		a.runLaunch(ctx, entry, id, testMode, ring)
 	}()
 
 	return nil
 }
 
+// runLaunch 执行一次启动的异步阶段：检查并补全游戏文件、装配启动方案、创建进程。
+//
+// 事件时序：launch:progress（补全进度）→ launch:log（若干）→ launch:done；
+// 失败时发 launch:error；被用户中途停止时发 launch:done（user_stopped=true）。
+func (a *App) runLaunch(ctx context.Context, entry *launchEntry, id string, testMode bool, ring *launch.LogRing) {
+	settings := a.GetSettings()
+	markerPath := launchMarkerPath(settings.GameDir, id)
+	// 上次启动异常退出才会留下标记：此时做全量 sha1 校验，否则只查存在性与大小。
+	integrityCheck := consumeLaunchMarker(markerPath)
+
+	ins, err := a.repairInstaller(settings)
+	if err != nil {
+		_ = os.Remove(markerPath)
+		a.failLaunch(entry, id, ctx, err)
+		return
+	}
+	err = ins.RepairVersion(ctx, id, integrityCheck, func(p install.StageProgress) {
+		a.emit("launch:progress", launchProgress{
+			InstanceID: id,
+			Stage:      p.Stage,
+			Message:    p.Message,
+			Done:       p.Done,
+			Total:      p.Total,
+			BytesDone:  p.BytesDone,
+			BytesTotal: p.BytesTotal,
+			Speed:      p.Speed,
+		})
+	})
+	if err != nil {
+		_ = os.Remove(markerPath)
+		a.failLaunch(entry, id, ctx, fmt.Errorf("自动补全游戏文件失败：%w", err))
+		return
+	}
+
+	plan, err := a.prepareLaunch(id, testMode)
+	if err != nil {
+		_ = os.Remove(markerPath)
+		a.failLaunch(entry, id, ctx, err)
+		return
+	}
+
+	// 进程创建前打上标记：进程异常退出时保留它，下次启动据此做全量校验。
+	writeLaunchMarker(markerPath)
+	session, err := launch.Start(a.baseCtx(), plan, launch.Sink{
+		OnLog: func(line string) {
+			ring.Add(line)
+			a.emit("launch:log", map[string]string{
+				"instance_id": id,
+				"line":        line,
+			})
+		},
+		OnDone: func(result launch.Result) {
+			// 崩溃时保留启动标记，正常退出与用户结束都删掉它。
+			if !result.Crashed || result.UserStopped {
+				_ = os.Remove(markerPath)
+			}
+			// 先清除「运行中」占位再发送事件：前端收到 launch:done 后立即再次启动
+			// 同一实例时，不会被误判为「该实例已在运行」。
+			entry.finish()
+			a.emit("launch:done", result)
+		},
+	})
+	if err != nil {
+		_ = os.Remove(markerPath)
+		entry.finish()
+		a.emit("launch:error", map[string]string{
+			"instance_id": id,
+			"error":       err.Error(),
+		})
+		return
+	}
+	if entry.attach(session) {
+		// 进程创建期间用户已请求结束：会话就绪后立即停止。
+		session.Stop()
+	}
+}
+
+// failLaunch 上报启动流程的失败：用户中途停止按「用户结束」发 launch:done，
+// 其余情况发 launch:error。
+func (a *App) failLaunch(entry *launchEntry, id string, ctx context.Context, err error) {
+	if errors.Is(err, context.Canceled) && (entry.stopRequestedNow() || ctx.Err() != nil) {
+		entry.finish()
+		a.emit("launch:done", launch.Result{
+			InstanceID:  id,
+			ExitCode:    -1,
+			UserStopped: true,
+		})
+		return
+	}
+	entry.finish()
+	a.emit("launch:error", map[string]string{
+		"instance_id": id,
+		"error":       err.Error(),
+	})
+}
+
+// repairInstaller 构造本次启动使用的安装器（检查与补全游戏文件）。
+func (a *App) repairInstaller(settings config.Settings) (*install.Installer, error) {
+	if strings.TrimSpace(settings.GameDir) == "" {
+		return nil, errors.New("未设置游戏目录，请先在设置里选择游戏目录")
+	}
+	dl := a.downloaderInstance()
+	if dl == nil {
+		return nil, errors.New("下载器尚未就绪，请重新启动启动器")
+	}
+	return install.NewInstaller(settings.GameDir, dl, install.Options{UseMirrors: settings.Network.UseMirrors}), nil
+}
+
 // StopLaunch 结束指定实例正在运行的游戏进程（用户主动结束）。
 //
-// 被它结束的会话在 launch:done 里带 user_stopped=true、crashed=false，
-// 前端据此不弹出崩溃窗口。没有运行中的会话时返回错误。
+// 被它结束的会话在 launch:done 里带 user_stopped=true、crashed=false，前端据此
+// 不弹出崩溃窗口。启动流程仍在进行（检查与补全、装配阶段）时，结束请求取消正在
+// 进行的准备，同样以 user_stopped=true 的 launch:done 收尾。没有运行中的会话时返回错误。
 func (a *App) StopLaunch(instanceID string) error {
 	id := strings.TrimSpace(instanceID)
 	if id == "" {
@@ -540,9 +677,14 @@ func (a *App) StopLaunch(instanceID string) error {
 		return errors.New("该实例没有正在运行的游戏")
 	}
 	if session == nil {
-		// 进程仍在创建中：记录该请求，启动完成后立即结束。
+		// 启动流程仍在进行（补全或装配阶段）：记录该请求并取消它，
+		// 补全被取消后按「用户结束」上报 launch:done。
 		entry.stopRequested = true
+		cancel := entry.cancel
 		entry.mu.Unlock()
+		if cancel != nil {
+			cancel()
+		}
 		return nil
 	}
 	entry.mu.Unlock()
@@ -570,11 +712,19 @@ func (a *App) GetLaunchLog(instanceID string) []string {
 // GenerateLaunchScript 用与 LaunchInstance 完全相同的参数装配生成启动脚本，
 // 弹出保存对话框由用户选择路径并写盘。
 //
+// 装配前先做一次只检查存在性与大小的文件补全，使残缺的实例也能生成可用的脚本。
 // 返回保存路径；用户取消时返回空字符串（nil error）。
 func (a *App) GenerateLaunchScript(instanceID string) (string, error) {
 	id, err := a.checkInstanceID(instanceID)
 	if err != nil {
 		return "", err
+	}
+	ins, err := a.repairInstaller(a.GetSettings())
+	if err != nil {
+		return "", err
+	}
+	if err := ins.RepairVersion(context.Background(), id, false, nil); err != nil {
+		return "", fmt.Errorf("自动补全游戏文件失败：%w", err)
 	}
 	plan, err := a.prepareLaunch(id, false)
 	if err != nil {
@@ -619,12 +769,17 @@ func (a *App) stopAllLaunches() {
 	for _, entry := range entries {
 		entry.mu.Lock()
 		session := entry.session
+		var cancel context.CancelFunc
 		if session == nil && entry.starting {
 			entry.stopRequested = true
+			cancel = entry.cancel
 		}
 		entry.mu.Unlock()
 		if session != nil {
 			session.Stop()
+		}
+		if cancel != nil {
+			cancel()
 		}
 	}
 }

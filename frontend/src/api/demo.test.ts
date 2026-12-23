@@ -6,6 +6,7 @@ import {
   createDemoApi,
   DEMO_GAME_VERSIONS,
   DEMO_LAUNCH_LINES,
+  DEMO_LAUNCH_PREPARE,
   DEMO_RELEASES,
   selectLatestRelease,
 } from "./demo";
@@ -27,6 +28,7 @@ import {
   type InstallProgress,
   type LaunchDone,
   type LaunchLogEvent,
+  type LaunchProgress,
 } from "./types";
 import { filterGameVersions, matchesGameFilter } from "./versions";
 
@@ -601,21 +603,37 @@ describe("演示后端：下载任务", () => {
 });
 
 describe("演示后端：启动游戏", () => {
-  it("启动：按时间推日志，正常结束时推 launch:done，日志缓冲可补齐", async () => {
+  it("启动：先推进度事件，再按时间推日志，正常结束时推 launch:done，日志缓冲可补齐", async () => {
     vi.useFakeTimers();
     try {
       const api = createDemoApi();
+      const progress: LaunchProgress[] = [];
       const lines: LaunchLogEvent[] = [];
       const dones: LaunchDone[] = [];
+      api.onLaunchProgress((event) => progress.push(event));
       api.onLaunchLog((event) => lines.push(event));
       api.onLaunchDone((event) => dones.push(event));
 
       await api.launchInstance("1.20.1-fabric");
-      // 首行立即推送，日志窗口打开即有内容
-      expect(lines).toHaveLength(1);
+      // 准备阶段：第一条进度立即推送，此时还没有日志
+      expect(progress).toHaveLength(1);
+      expect(progress[0].instance_id).toBe("1.20.1-fabric");
+      expect(progress[0].stage).toBe("libraries");
+      expect(progress[0].total).toBeGreaterThan(0);
+      expect(progress[0].speed).toBeGreaterThan(0);
+      expect(lines).toHaveLength(0);
       expect(dones).toHaveLength(0);
 
       await vi.advanceTimersByTimeAsync(3000);
+
+      // 进度事件按 DEMO_LAUNCH_PREPARE 全部推完，最后一条是「游戏文件完整」
+      expect(progress).toHaveLength(DEMO_LAUNCH_PREPARE.length);
+      expect(progress[progress.length - 1].stage).toBe("done");
+      expect(progress[progress.length - 1].speed).toBe(0);
+      // 累计字节单调不减
+      for (let index = 1; index < progress.length; index += 1) {
+        expect(progress[index].bytes_done).toBeGreaterThanOrEqual(progress[index - 1].bytes_done);
+      }
 
       expect(lines).toHaveLength(DEMO_LAUNCH_LINES.length + 1);
       expect(lines.every((item) => item.instance_id === "1.20.1-fabric")).toBe(true);
@@ -639,7 +657,7 @@ describe("演示后端：启动游戏", () => {
     }
   });
 
-  it("测试模式启动：第一行带 --demo 标记", async () => {
+  it("测试模式启动：进入日志阶段后第一行带 --demo 标记", async () => {
     vi.useFakeTimers();
     try {
       const api = createDemoApi();
@@ -647,7 +665,40 @@ describe("演示后端：启动游戏", () => {
       api.onLaunchLog((event) => lines.push(event.line));
 
       await api.testGame("1.20.1-fabric");
+      // 准备阶段还没有日志：推完准备事件后才进入日志阶段
+      expect(lines).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(600);
       expect(lines[0]).toContain("--demo");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("准备阶段结束进程：推 user_stopped，进程尚未启动过", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = createDemoApi();
+      const lines: string[] = [];
+      const dones: LaunchDone[] = [];
+      api.onLaunchLog((event) => lines.push(event.line));
+      api.onLaunchDone((event) => dones.push(event));
+
+      await api.launchInstance("1.20.1-fabric");
+      await vi.advanceTimersByTimeAsync(200);
+      // 此时仍在准备阶段：还没有任何日志
+      expect(lines).toHaveLength(0);
+      await api.stopLaunch("1.20.1-fabric");
+
+      expect(dones).toHaveLength(1);
+      expect(dones[0].user_stopped).toBe(true);
+      expect(dones[0].crashed).toBe(false);
+      expect(dones[0].launched).toBe(false);
+      expect(dones[0].exit_code).toBe(-1);
+      expect(shouldOpenCrash(dones[0])).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(lines).toHaveLength(0);
+      expect(dones).toHaveLength(1);
     } finally {
       vi.useRealTimers();
     }
@@ -663,12 +714,16 @@ describe("演示后端：启动游戏", () => {
       api.onLaunchDone((event) => dones.push(event));
 
       await api.launchInstance("1.20.1-fabric");
-      await vi.advanceTimersByTimeAsync(200);
+      // 推进到日志阶段之后再结束进程
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(lines.length).toBeGreaterThan(0);
       await api.stopLaunch("1.20.1-fabric");
 
       expect(dones).toHaveLength(1);
       expect(dones[0].user_stopped).toBe(true);
       expect(dones[0].crashed).toBe(false);
+      expect(dones[0].launched).toBe(true);
+      expect(dones[0].exit_code).toBe(0);
       // 用户自己结束的进程不弹崩溃窗口
       expect(shouldOpenCrash(dones[0])).toBe(false);
 

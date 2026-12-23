@@ -119,10 +119,7 @@ func (i *Installer) nativesPlan(v versionJSON) ([]nativesTask, error) {
 		if rel == "" {
 			continue
 		}
-		url := dl.URL
-		if url == "" {
-			url = DefaultLibraryBase + rel
-		}
+		url := libraryURL(lib, dl.URL, rel)
 		dest, err := resolveUnder(root, rel)
 		if err != nil {
 			return nil, fmt.Errorf("install: 本地库 %q 的分类器路径 %q 非法: %w", lib.Name, rel, err)

@@ -1,7 +1,8 @@
 # 原版安装系统设计（internal/install）
 
 > 目标：把「下载并装好一个原版 Minecraft」拆成一条可观测、可取消、可续装的流水线，
-> 产出与官方启动器 / HMCL 完全兼容的 `.minecraft` 目录。
+> 产出与官方启动器 / HMCL 完全兼容的 `.minecraft` 目录；已安装的实例同样可以按需补全
+> 缺失或损坏的文件（`RepairVersion`）。
 >
 > 代码：`internal/install`（纯标准库，无网络实现）。测试：同目录 `*_test.go`（全假 Fetcher，不访问外网）。
 
@@ -10,14 +11,16 @@
 ## 1. 分层
 
 ```text
-前端（安装向导）
-   │  Wails 绑定：ListGameVersions() / InstallVersion(id)
+前端（安装向导 / 启动前的补全进度）
+   │  Wails 绑定：ListGameVersions() / InstallVersion(id) / LaunchInstance(id)
    │  事件：install:progress（StageProgress）/ install:done / install:error
+   │        launch:progress（StageProgress）/ launch:done / launch:error
    ▼
 app.go（绑定层，只做参数校验、并发闸门、把 ctx 与进度回调转成事件）
    │
    ▼
-internal/install（安装流水线：清单 → 版本 JSON → 客户端 → 库 → natives → 资源）
+internal/install（安装流水线：清单 → 版本 JSON → 客户端 → 库 → natives → 资源；
+│                 RepairVersion：检查并补全已安装实例）
    │  Fetcher 接口：Fetch(ctx, url, dest, sha1, onProgress)
    ▼
 internal/download（下载引擎：小文件单流 / 大文件多线程分片、断点续传、重试、sha1 校验）
@@ -28,7 +31,7 @@ internal/download（下载引擎：小文件单流 / 大文件多线程分片、
 | 层 | 职责 | 不做什么 |
 | --- | --- | --- |
 | `internal/download` | 把一个 URL 落到本地文件：默认单连接流式、大文件分片并发、断点续传、重试、sha1 校验、字节进度 | 不认识 Minecraft 的目录结构与业务概念 |
-| `internal/install` | 决定「要下哪些文件、放到哪里、怎么解压、按什么并发度下」，并上报阶段进度 | 不做 HTTP，不决定线程数与重试策略 |
+| `internal/install` | 决定「要下哪些文件、放到哪里、怎么解压、按什么并发度下」，并上报阶段进度；检查已安装实例并补全缺失或损坏的文件 | 不做 HTTP，不决定线程数与重试策略 |
 | `app.go` | 构造 `Installer`（注入 `download.Manager` 作为 `Fetcher`），把进度回调转成 Wails 事件，做「同一时刻只装一个版本」的闸门 | 不含安装逻辑 |
 | 前端 | 版本列表、安装进度条、错误提示 | 不拼路径、不拼 URL |
 
@@ -57,6 +60,7 @@ type Fetcher interface {
 │  └─ 1.20.1/
 │     ├─ 1.20.1.json              版本描述文件
 │     ├─ 1.20.1.jar               客户端 jar
+│     ├─ .launching               上次启动未正常结束的标记（启动流程使用，见 LAUNCH.md §5.3）
 │     └─ natives/                 natives 解压目录（java.library.path 指向它）
 │        └─ *.dll / *.so / *.jnilib
 ├─ libraries/
@@ -145,7 +149,8 @@ type StageProgress struct {
 
 下载与解压：
 
-- 缺 `path` / `url` 时按 Maven 坐标推导（`mavenPathWithClassifier` / `DefaultLibraryBase`）。
+- 缺 `path` / `url` 时按 Maven 坐标推导（`mavenPathWithClassifier` / `libraryURL`：先用下载信息里的
+  `url`，其次库条目自身的 `url` 基址拼相对路径，最后退回 `DefaultLibraryBase`）。
 - **不重复下载**：现代原生库的 jar 在 `libraries` 阶段已经下过，`natives` 阶段先检查文件是否存在
   （有 sha1 时校验内容），校验一致则就地解压，不再发起网络请求。
 - 解压到 `versions/<id>/natives/`，跳过：目录条目、`extract.exclude` 前缀、`META-INF/`；
@@ -281,6 +286,43 @@ HMCL 任务列表底部的「已下载 / 总量 + 聚合速度」。
   `stop()`（收尾后不再补发周期事件）；失败 / 取消路径由 `defer stop()` 兜底。因此
   `InstallVersion` 返回后**不会再 emit，也不会留下 goroutine**。
 - **收尾事件**：`done` 阶段发最终 `bytes_done` / `bytes_total`，`speed` 归零（`meter.clearSpeed`）。
+
+### 3.8 启动前检查与自动补全（`RepairVersion`）
+
+`RepairVersion(ctx, versionID, integrityCheck, onProgress)` 检查一个已安装实例的本地文件，只补
+**缺失或损坏**的部分，对齐 HMCL `DefaultDependencyManager.checkGameCompletionAsync` 里的
+`GameLibrariesTask` / `GameAssetDownloadTask` / `GameDownloadTask`。阶段名、`StageProgress` 结构、
+进度 emitter、meter 与 1 秒速度采样都与 `InstallVersion` 相同，区别是**只在实际发生补全时才发
+对应阶段的事件**。
+
+| # | `Stage` | 检查对象 | 就位判定 | 补全来源 |
+| --- | --- | --- | --- | --- |
+| 1 | `manifest` / `version` | 版本描述文件（含继承链上缺失的父版本） | 文件存在且能解析 | 版本清单（`fetchManifest` → `find` → `fetchWithFallback`） |
+| 2 | `client` | 客户端 jar | 存在、大小一致、`integrityCheck` 时 sha1 一致 | `downloads.client` |
+| 3 | `libraries` | rules 允许的依赖库 artifact（跳过纯 natives 库） | 同上 | `artifact.url` → 库条目 `url` 基址 → `DefaultLibraryBase` |
+| 4 | `natives` | 当前平台的 natives 包（`nativesPlan`） | 同上 | 分类器 `url` → 库条目 `url` 基址 → `DefaultLibraryBase` |
+| 5 | `assets` | 资源索引、去重后的资源对象、老版本虚拟资源 | 同上 | `assetIndex.url`、`DefaultAssetBase` |
+| 6 | `done` | 收尾 | — | `Message` 为「游戏文件完整」或「游戏文件已就绪（补全 N 个文件）」 |
+
+细节：
+
+- `integrityCheck` 为 `false` 时只检查存在性与**已知大小**；为 `true` 时额外做 sha1 校验
+  （对齐 HMCL：只有上次异常退出的那次启动才做全量 sha1，其余只看文件在不在）。
+- 继承链按 `inheritsFrom` 加载（深度上限 16，环形继承报错）：libraries 子在前、父在后，按
+  `group:artifact[:classifier]` 去重；客户端 jar 与资源索引取根版本的字段；实例自带
+  `versions/<id>/<id>.jar` 时以它为准，没有才检查根版本的 jar。
+- natives 包只补下载、**不解压**：解压归启动流程（`launch.Prepare` 的 `prepareNativesDir`）。
+- 资源索引带 `virtual` / `map_to_resources` 时调用 `rebuildVirtualAssets` 补虚拟资源目录；
+  虚拟资源齐全时不重复复制，也不发阶段事件。
+- 多文件阶段同样走 `downloadAll`（`min(NumCPU*4, 64)` 并发），只有补全清单计入 `p.addTotal`
+  与 `p.advance`；`BytesTotal` 的口径与 `InstallVersion` 一致（清单、版本 JSON、资源索引不计）。
+- 所有补全都走 `fetchWithFallback`，因此遵守 `Options.UseMirrors`（镜像失败回退官方）。
+- 失败的错误带中文上下文（「install: 自动补全依赖库 <库名> 失败: …」）；`ctx` 取消立即返回 `ctx.Err()`。
+- 下载引擎在目标已存在且 sha1 匹配时跳过、`.part` / `.part.json` 继续断点续传，本层无需额外处理。
+
+启动流程在 `launch.Prepare` 之前调用它：`app.go` 把 `integrityCheck` 取自异常退出标记
+（`<gameDir>/versions/<id>/.launching`），并把进度事件转成 `launch:progress` 推给前端，
+详见 `docs/LAUNCH.md` §5.2 与 §5.3。
 
 ---
 
@@ -448,6 +490,14 @@ BMCLAPI 资源变化重启（分片请求收到 416 或 `Content-Range` 总长�
   - `TestInstallVersionTickerStops`（成功 / 失败 / 取消三条路径）与 `TestInstallVersionNoGoroutineLeak`：
     安装返回后再等一个采样周期收不到任何事件，采样 goroutine 已退出。
 - `versionkind_test.go` 用真实清单里的代表 id 固定版本分类（含 9 个愚人节版本与各类反例）。
+- 补全（`repair_test.go`，同样全假 Fetcher）：文件完整时零下载且只发一条 `done`（「游戏文件完整」）；
+  缺客户端 jar / 依赖库 / natives 包 / 资源索引 / 资源对象时按需补下且不重下已有文件、阶段顺序与
+  「补全 N 个文件」文案正确；natives 只补下载不解压；`integrityCheck=false` 时大小一致但内容被篡改
+  的文件不重下、`true` 时重下，大小不符一律重下；`inheritsFrom` 链（子版本的库 + 根版本的客户端
+  jar 与资源索引）；实例自带 `<id>.jar` 时不再下载根版本 jar；`virtual` / `map_to_resources` 索引
+  重建虚拟资源且齐全后不再复制；从零补全等价于一次完整安装、再次补全零请求；镜像优先与回退；
+  `ctx` 取消返回 `context.Canceled`；失败错误带「自动补全…」上下文；环形继承、版本 JSON 损坏、
+  参数校验等错误路径。
 - 运行：`go test ./internal/install/... && go vet ./internal/install/...`。
 
 ---

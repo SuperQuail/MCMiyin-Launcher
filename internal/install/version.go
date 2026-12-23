@@ -26,7 +26,10 @@ type assetIndexInfo struct {
 
 // library 是版本 JSON 里 libraries 数组的一项。
 type library struct {
-	Name      string            `json:"name"`
+	Name string `json:"name"`
+	// URL 是库条目自身的仓库基址（Forge 等第三方仓库会写），下载信息里没有
+	// url 时用它拼 Maven 相对路径。
+	URL       string            `json:"url"`
 	Downloads libraryDownloads  `json:"downloads"`
 	Natives   map[string]string `json:"natives"`
 	Rules     []rule            `json:"rules"`
@@ -59,15 +62,18 @@ type extractRules struct {
 
 // versionJSON 是版本描述文件里本包关心的字段子集。
 type versionJSON struct {
-	ID         string         `json:"id"`
-	Type       string         `json:"type"`
-	MainClass  string         `json:"mainClass"`
-	Assets     string         `json:"assets"`
-	AssetIndex assetIndexInfo `json:"assetIndex"`
-	Downloads  struct {
+	ID           string         `json:"id"`
+	InheritsFrom string         `json:"inheritsFrom"`
+	Type         string         `json:"type"`
+	MainClass    string         `json:"mainClass"`
+	Assets       string         `json:"assets"`
+	AssetIndex   assetIndexInfo `json:"assetIndex"`
+	Downloads    struct {
 		Client downloadInfo `json:"client"`
 	} `json:"downloads"`
 	Libraries []library `json:"libraries"`
+	// Jar 指定客户端 jar 用哪个版本的（加载器补丁版本常常没有自己的 jar）。
+	Jar string `json:"jar"`
 }
 
 // readVersionJSON 读取并解析版本描述文件。

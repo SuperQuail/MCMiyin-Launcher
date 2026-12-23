@@ -24,6 +24,7 @@ import {
   type LaunchDone,
   type LaunchErrorEvent,
   type LaunchLogEvent,
+  type LaunchProgress,
   type ReleaseInfo,
   type Settings,
   type Staged,
@@ -201,6 +202,45 @@ export const DEMO_INSTALL_STAGES: {
 const INSTALL_STEPS_PER_STAGE = 4;
 /** 演示启动：每行日志之间的间隔（毫秒）。 */
 const DEMO_LAUNCH_TICK_MS = 180;
+/**
+ * 演示启动：准备阶段（启动前补全游戏文件）推的进度事件。
+ *
+ * 第一条在 `launchInstance` 里同步推送，其余按 {@link DEMO_LAUNCH_TICK_MS} 的间隔
+ * 逐条推出，之后才进入日志行；`stage` 取值与安装阶段一致。
+ */
+export const DEMO_LAUNCH_PREPARE: {
+  stage: string;
+  message: string;
+  done: number;
+  total: number;
+  bytes_done: number;
+  bytes_total: number;
+}[] = [
+  {
+    stage: "libraries",
+    message: "补全依赖库 1/2",
+    done: 1,
+    total: 2,
+    bytes_done: 4 * 1024 * 1024,
+    bytes_total: 12 * 1024 * 1024,
+  },
+  {
+    stage: "libraries",
+    message: "补全依赖库 2/2",
+    done: 2,
+    total: 2,
+    bytes_done: 9 * 1024 * 1024,
+    bytes_total: 12 * 1024 * 1024,
+  },
+  {
+    stage: "done",
+    message: "游戏文件完整",
+    done: 1,
+    total: 1,
+    bytes_done: 12 * 1024 * 1024,
+    bytes_total: 12 * 1024 * 1024,
+  },
+];
 /** 演示启动：正常启动会依次吐出来的日志行。 */
 export const DEMO_LAUNCH_LINES: string[] = [
   "[MCMiyin-Launcher] 检测 Java 版本…",
@@ -352,6 +392,7 @@ export function createDemoApi(): LauncherApi {
   const installErrorHandlers = new Set<(event: InstallErrorEvent) => void>();
   const installCanceledHandlers = new Set<(event: InstallCanceled) => void>();
   const downloadHandlers = new Set<(task: DownloadTask) => void>();
+  const launchProgressHandlers = new Set<(event: LaunchProgress) => void>();
   const launchLogHandlers = new Set<(event: LaunchLogEvent) => void>();
   const launchDoneHandlers = new Set<(event: LaunchDone) => void>();
   const launchErrorHandlers = new Set<(event: LaunchErrorEvent) => void>();
@@ -472,12 +513,18 @@ export function createDemoApi(): LauncherApi {
     for (const handler of installCanceledHandlers) handler(event);
   }
 
-  // ---------- 启动游戏：定时器输出日志与结束事件 ----------
+  // ---------- 启动游戏：定时器输出补全进度、日志与结束事件 ----------
 
   /** 正在启动的实例（同一实例同时只允许一次启动）。 */
   const launchTimers = new Map<string, ReturnType<typeof setInterval>>();
   /** 每个实例当前会话的日志行缓冲（`GetLaunchLog` 与后挂载的日志窗口用）。 */
   const launchLogs = new Map<string, string[]>();
+  /** 已经进入日志阶段的实例（还不在里面说明仍在准备阶段，进程尚未启动）。 */
+  const launchStarted = new Set<string>();
+
+  function emitLaunchProgress(event: LaunchProgress): void {
+    for (const handler of launchProgressHandlers) handler(event);
+  }
 
   function emitLaunchLog(event: LaunchLogEvent): void {
     for (const handler of launchLogHandlers) handler(event);
@@ -512,6 +559,8 @@ export function createDemoApi(): LauncherApi {
   /** 启动收尾：正常退出 / 用户结束进程 / 崩溃三种结果。 */
   function finishLaunch(instanceId: string, outcome: "normal" | "stopped" | "crashed"): void {
     stopLaunchTimer(instanceId);
+    const started = launchStarted.has(instanceId);
+    launchStarted.delete(instanceId);
     if (outcome === "crashed") {
       emitLaunchDone({
         instance_id: instanceId,
@@ -527,8 +576,9 @@ export function createDemoApi(): LauncherApi {
     }
     emitLaunchDone({
       instance_id: instanceId,
-      exit_code: 0,
-      launched: true,
+      // 准备阶段被结束的会话还没启动过进程：没有退出码（对齐后端 Result 的取值）
+      exit_code: started ? 0 : -1,
+      launched: started,
       crashed: false,
       user_stopped: outcome === "stopped",
       crash_report_path: "",
@@ -543,14 +593,38 @@ export function createDemoApi(): LauncherApi {
     if (launchTimers.has(instanceId)) throw new Error("该实例已经在运行中");
 
     const name = accounts.find((account) => isSelected(account))?.name ?? "Player";
-    const lines = DEMO_LAUNCH_LINES.map((line) => line.replace("{name}", name));
+    const output = [
+      test ? "（演示模式）测试模式启动（--demo）" : "（演示模式）启动 " + instance.name,
+      ...DEMO_LAUNCH_LINES.map((line) => line.replace("{name}", name)),
+    ];
     const crash = shouldCrash(instance);
     launchLogs.set(instanceId, []);
+    launchStarted.delete(instanceId);
+
+    // 准备阶段：先推补全游戏文件的进度（对齐后端 launch:progress），再进入日志行
+    let prepareIndex = 0;
+    const emitPrepare = () => {
+      const step = DEMO_LAUNCH_PREPARE[prepareIndex];
+      prepareIndex += 1;
+      emitLaunchProgress({
+        instance_id: instanceId,
+        ...step,
+        // 文件已经完整时不再下载，速度归零
+        speed: step.stage === "done" ? 0 : DEMO_INSTALL_SPEED,
+      });
+    };
+    // 第一条进度立即推送：日志窗口打开即显示准备状态
+    emitPrepare();
 
     let index = 0;
     const tick = () => {
-      if (index < lines.length) {
-        pushLaunchLine(instanceId, lines[index]);
+      if (prepareIndex < DEMO_LAUNCH_PREPARE.length) {
+        emitPrepare();
+        return;
+      }
+      if (index < output.length) {
+        launchStarted.add(instanceId);
+        pushLaunchLine(instanceId, output[index]);
         index += 1;
         return;
       }
@@ -563,8 +637,6 @@ export function createDemoApi(): LauncherApi {
       finishLaunch(instanceId, "normal");
     };
 
-    // 首行立即推送：日志窗口打开即有内容，无需等待第一个定时器周期
-    pushLaunchLine(instanceId, (test ? "（演示模式）测试模式启动（--demo）" : "（演示模式）启动 " + instance.name));
     launchTimers.set(instanceId, setInterval(tick, DEMO_LAUNCH_TICK_MS));
   }
 
@@ -887,6 +959,11 @@ export function createDemoApi(): LauncherApi {
     onDownloadUpdate(handler) {
       downloadHandlers.add(handler);
       return () => downloadHandlers.delete(handler);
+    },
+
+    onLaunchProgress(handler) {
+      launchProgressHandlers.add(handler);
+      return () => launchProgressHandlers.delete(handler);
     },
 
     onLaunchLog(handler) {
