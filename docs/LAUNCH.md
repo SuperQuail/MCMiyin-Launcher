@@ -243,9 +243,12 @@ java
 
 ## 5. 进程、日志与结果（internal/launch/process.go）
 
-`Start(ctx, plan, sink)`：`exec.CommandContext` 起 `java`，工作目录 = `<gameDir>`，
-Windows 上 `SysProcAttr.HideWindow=true`（不弹出控制台窗口），stdout 与 stderr 写进同一个 `lineWriter`
-→ 两路输出天然合并成一条日志流，按 `\n` 切行、去掉行尾 `\r`，逐行回调 `sink.OnLog`。
+`Start(ctx, plan, sink)`：`exec.CommandContext` 起 Java 进程，工作目录 = `<gameDir>`。
+Windows 上若 `java.exe` 同目录存在 `javaw.exe` 则改用 `javaw.exe`（GUI 子系统，不创建控制台窗口，
+也不影响游戏窗口显示，对齐 HMCL `LauncherHelper`）；找不到 `javaw.exe` 时继续使用 `java.exe`，
+并以进程创建标志 `CREATE_NO_WINDOW` 隐藏控制台窗口。不使用 `STARTUPINFO` 的 `HideWindow`，
+因为该标志会连带隐藏 Java 创建的首个顶层窗口（游戏窗口）。
+stdout 与 stderr 写进同一个 `lineWriter` → 两路输出天然合并成一条日志流，按 `\n` 切行、去掉行尾 `\r`，逐行回调 `sink.OnLog`。
 单行超过 64KB 时先输出已缓冲内容，避免超长堆栈占用内存。
 
 进程退出后（`cmd.Wait` 返回）：

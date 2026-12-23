@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -107,6 +108,32 @@ func (s *Session) Stop() {
 	}
 }
 
+// launchExecutable 解析实际用于启动游戏的可执行文件。
+//
+// Windows 上若 java 路径指向 java.exe 且同目录存在 javaw.exe，则改用 javaw.exe：
+// GUI 子系统的进程不会弹出控制台窗口，也不会影响游戏窗口显示（对齐 HMCL 的处理）。
+// 返回的第二个值表示是否使用了 GUI 子系统可执行文件。
+func launchExecutable(javaPath string) (string, bool) {
+	if runtime.GOOS == "windows" {
+		if exe, ok := resolveJavaw(javaPath); ok {
+			return exe, true
+		}
+	}
+	return javaPath, false
+}
+
+// resolveJavaw 在 javaPath 指向 java.exe 且同目录存在 javaw.exe 时返回后者。
+func resolveJavaw(javaPath string) (string, bool) {
+	if !strings.EqualFold(filepath.Base(javaPath), "java.exe") {
+		return "", false
+	}
+	sibling := filepath.Join(filepath.Dir(javaPath), "javaw.exe")
+	if info, err := os.Stat(sibling); err == nil && !info.IsDir() {
+		return sibling, true
+	}
+	return "", false
+}
+
 // Start 启动游戏进程并立刻返回（进程的等待与日志读取在后台 goroutine 里做）。
 //
 // stdout 与 stderr 合并成逐行日志交给 sink.OnLog；进程退出后算出 Result 交给
@@ -122,9 +149,10 @@ func Start(ctx context.Context, plan *Plan, sink Sink) (*Session, error) {
 		return nil, errors.New("launch: 缺少主类")
 	}
 
-	cmd := exec.CommandContext(ctx, plan.Java.Path, plan.Arguments...)
+	executable, guiBinary := launchExecutable(plan.Java.Path)
+	cmd := exec.CommandContext(ctx, executable, plan.Arguments...)
 	cmd.Dir = plan.GameDir
-	hideWindow(cmd)
+	configureProcess(cmd, guiBinary)
 
 	s := &Session{
 		InstanceID: plan.InstanceID,

@@ -346,3 +346,28 @@ func TestStartReportsProcessCreationError(t *testing.T) {
 		t.Error("可执行文件不存在时 Start 应当报错")
 	}
 }
+
+func TestResolveJavaw(t *testing.T) {
+	dir := t.TempDir()
+	javaExe := filepath.Join(dir, "java.exe")
+	javawExe := filepath.Join(dir, "javaw.exe")
+	if err := os.WriteFile(javaExe, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := resolveJavaw(javaExe); ok {
+		t.Fatal("同目录没有 javaw.exe 时不应命中")
+	}
+	if err := os.WriteFile(javawExe, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := resolveJavaw(javaExe)
+	if !ok || got != javawExe {
+		t.Fatalf("resolveJavaw(java.exe) = (%q, %v)，期望 (%q, true)", got, ok, javawExe)
+	}
+	if _, ok := resolveJavaw(filepath.Join(dir, "custom.exe")); ok {
+		t.Fatal("非 java.exe 的文件名不应被替换")
+	}
+	if _, ok := resolveJavaw(javawExe); ok {
+		t.Fatal("javaw.exe 自身不应再次替换")
+	}
+}
