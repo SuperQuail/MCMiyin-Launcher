@@ -6,21 +6,16 @@
 
 ## 当前状态
 
-开发进度见 [docs/PLAN.md](docs/PLAN.md) 的 M0–M6 里程碑：
+后续计划与待实现功能见 [docs/PLAN.md](docs/PLAN.md)：
 
 | 里程碑 | 内容 | 状态 |
 | --- | --- | --- |
-| M0 | 脚手架与资产搬运 | 已完成 |
-| M1 | 外壳与导航（复刻 HMCL 布局） | 已完成 |
-| M2 | 配置、实例与账号（离线可用） | 已完成 |
-| M3 | 下载与安装引擎（多线程下载器、原版安装、下载页版本列表） | 已完成 |
-| M4 | 启动（Java 探测、参数装配、日志与崩溃窗口） | 已完成 |
-| M5 | 加载器、微软账号与内容管理 | 下一步 |
-| M6 | 完善与发布（自更新、打包、文档） | 进行中 |
+| M5 | 加载器、微软账号与内容管理 | 待实现（下一步） |
+| M6 | 完善与发布（Java 自动下载、多语言、打包准备） | 待实现 |
 
 当前代码包含：**更新引擎**（`internal/update`）、**配置 / 实例 / 离线账号**（`internal/config`、`internal/game`、`internal/auth`）、**多线程下载器与原版安装**（`internal/download`、`internal/install`）、**启动**（`internal/java`、`internal/launch`）、**前端外壳**（`frontend/`）、**QuailEgg 版本管理与 CI / 发布流水线**（`.quailegg.toml`、`.changes/`、`.github/workflows/`）。
 
-> 规划文档见 [docs/PLAN.md](docs/PLAN.md)，包含功能优先级与验收标准。
+> 后续计划见 [docs/PLAN.md](docs/PLAN.md)，包含待实现功能、验收标准与风险。
 >
 > **开发约定见 [AGENTS.md](AGENTS.md)**：当前处于基础功能补齐阶段，除本项目特定要求外，后端写法与 UI 逻辑都必须尽可能复刻 HMCL。
 
@@ -82,7 +77,7 @@ MinecraftMiYinLauncher/
 ├─ .quailegg.toml            # QuailEgg 版本与发布配置（Windows 绿色版构建步骤也在其中）
 ├─ .changes/                 # 变更记录（每条用户可见改动一个 md）
 ├─ AGENTS.md                 # 开发约定（复刻 HMCL 总约定 + 项目特定要求）
-├─ docs/PLAN.md              # 实现规划（M0–M6 里程碑、优先级、风险）
+├─ docs/PLAN.md              # 后续开发计划（待实现功能、验收标准、风险）
 ├─ docs/INSTALL.md           # 原版安装系统设计（internal/install）
 ├─ docs/LAUNCH.md            # 启动系统设计（internal/java + internal/launch）
 ├─ docs/ALIGNMENT.md         # 与 HMCL 的对齐检查（已补齐的缺漏与保留差异）

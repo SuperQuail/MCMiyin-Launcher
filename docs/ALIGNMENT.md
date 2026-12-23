@@ -42,7 +42,7 @@
 | `${clientid}` / `${auth_xuid}` | 未提供（占位符原样保留） | 同左 | 微软登录（M5）尚未实现 |
 | G1GC / JIT 调优参数、log4j 加固参数、代理参数、`-Dfile.encoding`、`-Duser.home`、`-Dos.name=Windows 10 -Dos.version=10.0` | 默认追加 | 不追加 | 只保留影响运行与崩溃日志的项；`os.version` 类规则需要系统版本探测，本项目暂不采集 |
 | 内存上下限（`-Xms`、Metaspace、32 位 `-Xss`） | 可配置 | 只设置 `-Xmx`（`<=0` 用 2048） | 设置界面当前只提供最大内存 |
-| 版本隔离（`--gameDir` 指向 `versions/<id>`） | 默认隔离 | 不隔离，`--gameDir` 与 `${game_directory}` 都是 `.minecraft` | 见 `docs/PLAN.md` 的既定取舍 |
+| 版本隔离（`--gameDir` 指向 `versions/<id>`） | 默认隔离 | 不隔离，`--gameDir` 与 `${game_directory}` 都是 `.minecraft` | 计划在 M5 实例独立设置中实现，见 `docs/PLAN.md` |
 | 自定义分辨率 / 快速进入（quick play） | 支持 | 未实现，`has_custom_resolution` 等特性恒为 false | 设置与实例操作入口尚未实现 |
 | 前置 / 后置命令、`INST_NAME` 等环境变量、进程优先级、`javaw` 开关、渲染后端 | 支持 | 未实现，游戏进程继承启动器环境 | 功能范围内暂无需求 |
 | macOS 非 ASCII natives 路径的临时符号链接、`-Xdock:*` | 支持 | 未实现 | 本项目当前只发布 Windows 版 |
