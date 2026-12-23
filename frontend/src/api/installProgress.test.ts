@@ -17,6 +17,7 @@ const MB = 1024 * 1024;
 function makeState(patch: Partial<InstallState> = {}): InstallState {
   return {
     version: "1.21.4",
+    versionId: "1.21.4",
     stage: "libraries",
     message: "下载依赖库",
     done: 21,

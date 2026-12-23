@@ -4,13 +4,20 @@ import { BACKGROUND_POOL, pickRandomBackgroundId, backgroundUrl, BACKGROUND_POOL
 import {
   compareVersions,
   createDemoApi,
+  DEMO_AUTH_SERVERS,
   DEMO_GAME_VERSIONS,
   DEMO_LAUNCH_LINES,
   DEMO_LAUNCH_PREPARE,
+  DEMO_MICROSOFT_ACCOUNT_NAME,
+  DEMO_MICROSOFT_LOGIN,
+  DEMO_MICROSOFT_LOGIN_MS,
+  DEMO_MODPACK_PATH,
+  DEMO_MODPACK_PREVIEW,
   DEMO_RELEASES,
   selectLatestRelease,
 } from "./demo";
 import { fileNameFromPath, fileNameFromUrl, isHttpUrl } from "./download";
+import { installerOptions } from "./installers";
 import { shouldOpenCrash } from "./launch";
 import {
   BACKGROUND_CUSTOM,
@@ -31,6 +38,7 @@ import {
   type LaunchDone,
   type LaunchLogEvent,
   type LaunchProgress,
+  type MicrosoftLoginEvent,
 } from "./types";
 import { filterGameVersions, matchesGameFilter } from "./versions";
 
@@ -817,5 +825,481 @@ describe("演示后端：启动游戏", () => {
     const path = await api.generateLaunchScript("1.20.1-fabric");
     expect(path).toContain("启动脚本-1.20.1-fabric.bat");
     await expect(api.generateLaunchScript("nope")).rejects.toThrow();
+  });
+});
+
+describe("M5 实例操作与加载器安装", () => {
+  it("listLoaders：加载器带版本清单，不支持的加载器标记为不可用", async () => {
+    const api = createDemoApi();
+    const loaders = await api.listLoaders("1.21.4");
+    expect(loaders.find((item) => item.kind === "fabric")?.versions.length).toBeGreaterThan(0);
+    expect(loaders.find((item) => item.kind === "optifine")?.available).toBe(false);
+    // 安装向导的选项里不出现不可用的加载器
+    expect(installerOptions(loaders).some((item) => item.value === "optifine")).toBe(false);
+    expect(installerOptions(loaders)[0].value).toBe("vanilla");
+  });
+
+  it("installGame：带加载器安装，事件里的 version 是实例 id，完成后实例带加载器", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = createDemoApi();
+      const done: string[] = [];
+      const stages: string[] = [];
+      api.onInstallDone((event) => done.push(event.version));
+      api.onInstallProgress((progress) => stages.push(progress.version));
+
+      await api.installGame({
+        version: "1.21.4",
+        loader: "fabric",
+        loader_version: "0.16.10",
+        instance_name: "1.21.4-fabric",
+      });
+      await vi.advanceTimersByTimeAsync(5000);
+
+      expect(done).toEqual(["1.21.4-fabric"]);
+      expect(stages.every((item) => item === "1.21.4-fabric")).toBe(true);
+
+      const created = (await api.listInstances()).find((item) => item.id === "1.21.4-fabric");
+      expect(created?.loader).toBe("fabric");
+      expect(created?.version).toBe("1.21.4");
+
+      const detail = await api.getInstanceDetail("1.21.4-fabric");
+      expect(detail.loaders).toEqual([{ kind: "fabric", version: "0.16.10" }]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("installGame：实例名重复或已有安装任务时拒绝", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = createDemoApi();
+      await expect(
+        api.installGame({ version: "1.21.4", loader: "vanilla", instance_name: "1.20.1-fabric" }),
+      ).rejects.toThrow();
+
+      await api.installGame({ version: "1.21.4", loader: "vanilla", instance_name: "1.21.4" });
+      await expect(
+        api.installGame({ version: "1.21.3", loader: "vanilla", instance_name: "1.21.3" }),
+      ).rejects.toThrow();
+      await vi.advanceTimersByTimeAsync(5000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("renameInstance：改名后实例 id 变化，选中项跟着迁移", async () => {
+    const api = createDemoApi();
+    const before = (await api.getSettings()).selected_instance;
+    expect(before).toBe("1.20.1-fabric");
+
+    await api.renameInstance("1.20.1-fabric", "1.20.1-fabric-copy");
+    const list = await api.listInstances();
+    expect(list.some((item) => item.id === "1.20.1-fabric")).toBe(false);
+    expect(list.some((item) => item.id === "1.20.1-fabric-copy")).toBe(true);
+    expect((await api.getSettings()).selected_instance).toBe("1.20.1-fabric-copy");
+    await expect(api.renameInstance("1.20.1-fabric-copy", "1.19.2-forge")).rejects.toThrow();
+  });
+
+  it("duplicateInstance 复制出独立实例，deleteInstance 删除并清空选中", async () => {
+    const api = createDemoApi();
+    await api.duplicateInstance("1.20.1-fabric", "1.20.1-fabric-copy");
+    const list = await api.listInstances();
+    expect(list.filter((item) => item.id.startsWith("1.20.1-fabric"))).toHaveLength(2);
+    await expect(api.duplicateInstance("1.20.1-fabric", "1.20.1-fabric-copy")).rejects.toThrow();
+
+    await api.deleteInstance("1.20.1-fabric");
+    expect((await api.listInstances()).some((item) => item.id === "1.20.1-fabric")).toBe(false);
+    expect((await api.getSettings()).selected_instance).toBe("");
+    // 副本仍可用
+    expect((await api.getInstanceDetail("1.20.1-fabric-copy")).instance.id).toBe("1.20.1-fabric-copy");
+  });
+
+  it("实例独立设置：读取缺省值，保存后往返一致", async () => {
+    const api = createDemoApi();
+    const initial = await api.getInstanceSettings("1.20.4-vanilla");
+    expect(initial.version_isolation).toBe(true);
+    expect(initial.max_memory_mb).toBe(0);
+    expect(initial.jvm_args).toBeNull();
+
+    await api.saveInstanceSettings("1.20.4-vanilla", {
+      java_path: "C:\Java\jdk21\bin\javaw.exe",
+      max_memory_mb: 4096,
+      jvm_args: ["-XX:+UseG1GC"],
+      game_args: [],
+      window_width: 1280,
+      window_height: 720,
+      version_isolation: false,
+    });
+    const saved = await api.getInstanceSettings("1.20.4-vanilla");
+    expect(saved.max_memory_mb).toBe(4096);
+    expect(saved.jvm_args).toEqual(["-XX:+UseG1GC"]);
+    expect(saved.game_args).toEqual([]);
+    expect(saved.version_isolation).toBe(false);
+
+    const detail = await api.getInstanceDetail("1.20.4-vanilla");
+    expect(detail.settings.max_memory_mb).toBe(4096);
+  });
+
+  it("实例内容：读取、启用 / 禁用、删除都作用在对应分类", async () => {
+    const api = createDemoApi();
+    const content = await api.listInstanceContent("1.20.1-fabric");
+    expect(content.mods.length).toBeGreaterThan(0);
+    const fileName = content.mods[0].file_name;
+
+    await api.setContentEnabled("1.20.1-fabric", "mods", fileName, false);
+    const afterToggle = await api.listInstanceContent("1.20.1-fabric");
+    expect(afterToggle.mods.find((item) => item.file_name === fileName)?.enabled).toBe(false);
+
+    await api.deleteContent("1.20.1-fabric", "mods", fileName);
+    const afterDelete = await api.listInstanceContent("1.20.1-fabric");
+    expect(afterDelete.mods.some((item) => item.file_name === fileName)).toBe(false);
+    await expect(api.deleteContent("1.20.1-fabric", "mods", fileName)).rejects.toThrow();
+
+    // 原版实例没有模组，但仍有资源包与世界
+    const vanilla = await api.listInstanceContent("1.20.4-vanilla");
+    expect(vanilla.mods).toEqual([]);
+    expect(vanilla.worlds.length).toBeGreaterThan(0);
+  });
+
+  it("打开文件夹与移除加载器：原版实例没有加载器可移除", async () => {
+    const api = createDemoApi();
+    await expect(api.openInstanceFolder("1.20.1-fabric", "mods")).resolves.toBeUndefined();
+    await expect(api.openGameDir()).resolves.toBeUndefined();
+
+    await api.removeLoader("1.20.1-fabric");
+    expect((await api.listInstances()).find((item) => item.id === "1.20.1-fabric")?.loader).toBe(
+      "vanilla",
+    );
+    await expect(api.removeLoader("1.20.1-fabric")).rejects.toThrow();
+  });
+});
+
+describe("演示后端：微软登录与外置登录", () => {
+  it("微软登录：返回设备码，延时后推送成功事件并新增选中的账号", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = createDemoApi();
+      const events: MicrosoftLoginEvent[] = [];
+      api.onMicrosoftLogin((event) => events.push(event));
+
+      const login = await api.startMicrosoftLogin();
+      expect(login.user_code).toBe(DEMO_MICROSOFT_LOGIN.user_code);
+      expect(login.verification_uri).toMatch(/^https:\/\//);
+      expect(events).toHaveLength(0);
+
+      await vi.advanceTimersByTimeAsync(DEMO_MICROSOFT_LOGIN_MS + 10);
+      expect(events).toHaveLength(1);
+      expect(events[0].ok).toBe(true);
+      expect(events[0].account?.type).toBe("microsoft");
+      expect(events[0].account?.name).toBe(DEMO_MICROSOFT_ACCOUNT_NAME);
+
+      const accounts = await api.listAccounts();
+      const added = accounts.find((item) => item.type === "microsoft");
+      expect(added?.name).toBe(DEMO_MICROSOFT_ACCOUNT_NAME);
+      expect(added?.selected).toBe(true);
+      expect((await api.getSettings()).selected_account).toBe(added?.id);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("取消微软登录后不再推送事件", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = createDemoApi();
+      const events: MicrosoftLoginEvent[] = [];
+      api.onMicrosoftLogin((event) => events.push(event));
+
+      await api.startMicrosoftLogin();
+      await api.cancelMicrosoftLogin();
+      await vi.advanceTimersByTimeAsync(DEMO_MICROSOFT_LOGIN_MS + 10);
+      expect(events).toHaveLength(0);
+      // 没有会话时取消是空操作
+      await expect(api.cancelMicrosoftLogin()).resolves.toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("外置登录：认证服务器的增删与账号登录", async () => {
+    const api = createDemoApi();
+    const before = await api.listAuthServers();
+    expect(before).toHaveLength(DEMO_AUTH_SERVERS.length);
+
+    const added = await api.addAuthServer("https://new.example/api/yggdrasil");
+    expect(added.url).toBe("https://new.example/api/yggdrasil");
+    expect(added.name).toBe("new.example");
+    expect(await api.listAuthServers()).toHaveLength(before.length + 1);
+
+    await expect(api.addAuthServer("https://new.example/api/yggdrasil")).rejects.toThrow();
+    await expect(api.addAuthServer("new.example")).rejects.toThrow();
+
+    const account = await api.addAuthlibAccount(added.url, "Alex", "secret");
+    expect(account.type).toBe("authlib");
+    expect(account.name).toBe("Alex");
+    expect(account.auth_server).toBe(added.url);
+    await api.selectAccount(account.id);
+    expect((await api.getSettings()).selected_account).toBe(account.id);
+
+    await expect(api.addAuthlibAccount(added.url, "  ", "secret")).rejects.toThrow();
+    await expect(api.addAuthlibAccount(added.url, "Alex", "")).rejects.toThrow();
+    await expect(api.addAuthlibAccount("https://missing.example", "Alex", "secret")).rejects.toThrow();
+
+    await api.removeAuthServer(added.url);
+    expect((await api.listAuthServers()).some((item) => item.url === added.url)).toBe(false);
+    await expect(api.removeAuthServer(added.url)).rejects.toThrow();
+  });
+
+  it("打开链接只接受 http / https", async () => {
+    const api = createDemoApi();
+    await expect(api.openUrl("https://example.com")).resolves.toBeUndefined();
+    await expect(api.openUrl("file:///c:/windows")).rejects.toThrow();
+  });
+
+  it("设置里的微软客户端 ID 与 CurseForge API Key 能存取", async () => {
+    const api = createDemoApi();
+    const settings = await api.getSettings();
+    expect(settings.microsoft_client_id).toBe("");
+    expect(settings.curseforge_api_key).toBe("");
+
+    await api.saveSettings({
+      ...settings,
+      microsoft_client_id: "client-id",
+      curseforge_api_key: "curse-key",
+    });
+    const saved = await api.getSettings();
+    expect(saved.microsoft_client_id).toBe("client-id");
+    expect(saved.curseforge_api_key).toBe("curse-key");
+  });
+});
+
+describe("演示后端：整合包导入导出", () => {
+  it("选择文件与读取预览返回演示数据", async () => {
+    const api = createDemoApi();
+    const path = await api.pickModpackFile();
+    expect(path).toBe(DEMO_MODPACK_PATH);
+
+    const preview = await api.previewModpack(path);
+    expect(preview.name).toBe(DEMO_MODPACK_PREVIEW.name);
+    expect(preview.format).toBe("mrpack");
+    expect(preview.file_count).toBe(DEMO_MODPACK_PREVIEW.file_count);
+    await expect(api.previewModpack("  ")).rejects.toThrow();
+  });
+
+  it("导入整合包：走安装事件，完成后实例列表出现新实例", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = createDemoApi();
+      const done: string[] = [];
+      const stages: string[] = [];
+      api.onInstallDone((event) => done.push(event.version));
+      api.onInstallProgress((progress) => stages.push(progress.stage));
+
+      await api.importModpack(DEMO_MODPACK_PATH, "miyin-pack");
+      await vi.advanceTimersByTimeAsync(5000);
+
+      expect(stages.length).toBeGreaterThan(0);
+      expect(stages[stages.length - 1]).toBe("done");
+      expect(done).toEqual(["miyin-pack"]);
+
+      const instances = await api.listInstances();
+      const created = instances.find((item) => item.id === "miyin-pack");
+      expect(created?.version).toBe(DEMO_MODPACK_PREVIEW.minecraft_version);
+      expect(created?.loader).toBe(DEMO_MODPACK_PREVIEW.loader);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("导入整合包：名称非法或重复时拒绝", async () => {
+    const api = createDemoApi();
+    await expect(api.importModpack(DEMO_MODPACK_PATH, "1.20.1-fabric")).rejects.toThrow();
+    await expect(api.importModpack(DEMO_MODPACK_PATH, "a/b")).rejects.toThrow();
+    await expect(api.importModpack("", "new-pack")).rejects.toThrow();
+  });
+
+  it("导出整合包返回演示路径", async () => {
+    const api = createDemoApi();
+    const path = await api.exportModpack("1.20.1-fabric");
+    expect(path).toContain("1.20.1-fabric");
+    expect(path.endsWith(".mrpack")).toBe(true);
+    await expect(api.exportModpack("missing")).rejects.toThrow();
+  });
+});
+
+describe("演示后端：远程内容浏览", () => {
+  it("搜索按来源与分类过滤，并按关键词匹配", async () => {
+    const api = createDemoApi();
+    const mods = await api.searchContent({
+      source: "modrinth",
+      kind: "mod",
+      query: "",
+      game_version: "",
+      loader: "",
+      offset: 0,
+      limit: 20,
+      sort: "relevance",
+    });
+    expect(mods.items.length).toBeGreaterThan(0);
+    expect(mods.items.every((item) => item.source === "modrinth" && item.kind === "mod")).toBe(true);
+
+    const searched = await api.searchContent({
+      source: "modrinth",
+      kind: "mod",
+      query: "SODIUM",
+      game_version: "",
+      loader: "",
+      offset: 0,
+      limit: 20,
+      sort: "relevance",
+    });
+    expect(searched.items.map((item) => item.id)).toEqual(["sodium"]);
+
+    const worlds = await api.searchContent({
+      source: "curseforge",
+      kind: "world",
+      query: "",
+      game_version: "",
+      loader: "",
+      offset: 0,
+      limit: 20,
+      sort: "relevance",
+    });
+    expect(worlds.items.length).toBeGreaterThan(0);
+    expect(worlds.items.every((item) => item.kind === "world")).toBe(true);
+  });
+
+  it("搜索支持分页与按下载量排序", async () => {
+    const api = createDemoApi();
+    const all = await api.searchContent({
+      source: "curseforge",
+      kind: "mod",
+      query: "",
+      game_version: "",
+      loader: "",
+      offset: 0,
+      limit: 20,
+      sort: "downloads",
+    });
+    expect(all.items.length).toBeGreaterThan(1);
+    for (let index = 1; index < all.items.length; index += 1) {
+      expect(all.items[index - 1].downloads).toBeGreaterThanOrEqual(all.items[index].downloads);
+    }
+
+    const first = await api.searchContent({
+      source: "curseforge",
+      kind: "mod",
+      query: "",
+      game_version: "",
+      loader: "",
+      offset: 0,
+      limit: 1,
+      sort: "downloads",
+    });
+    expect(first.items).toHaveLength(1);
+    expect(first.total).toBe(all.items.length);
+    expect(first.has_more).toBe(all.items.length > 1);
+
+    const second = await api.searchContent({
+      source: "curseforge",
+      kind: "mod",
+      query: "",
+      game_version: "",
+      loader: "",
+      offset: 1,
+      limit: 1,
+      sort: "downloads",
+    });
+    expect(second.items[0].id).toBe(all.items[1].id);
+  });
+
+  it("版本列表返回多个可安装版本，主文件带大小", async () => {
+    const api = createDemoApi();
+    const versions = await api.listContentVersions({
+      source: "modrinth",
+      kind: "mod",
+      project_id: "sodium",
+      game_version: "1.21.4",
+      loader: "fabric",
+    });
+    expect(versions.length).toBeGreaterThan(1);
+    expect(versions[0].game_versions).toEqual(["1.21.4"]);
+    expect(versions[0].loaders).toEqual(["fabric"]);
+    expect(versions[0].files[0].primary).toBe(true);
+    expect(versions[0].files[0].size).toBeGreaterThan(0);
+
+    await expect(
+      api.listContentVersions({
+        source: "modrinth",
+        kind: "mod",
+        project_id: "missing",
+        game_version: "",
+        loader: "",
+      }),
+    ).rejects.toThrow();
+  });
+
+  it("安装内容：成功后写进实例内容列表", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = createDemoApi();
+      const before = await api.listInstanceContent("1.20.1-fabric");
+      const task = api.installContent({
+        source: "modrinth",
+        kind: "mod",
+        project_id: "sodium",
+        version_id: "sodium-4.0",
+        instance_id: "1.20.1-fabric",
+      });
+      await vi.advanceTimersByTimeAsync(1000);
+      await task;
+
+      const after = await api.listInstanceContent("1.20.1-fabric");
+      expect(after.mods.length).toBe(before.mods.length + 1);
+      expect(after.mods.some((item) => item.name === "Sodium" && item.file_name === "sodium-4.0.jar")).toBe(
+        true,
+      );
+
+      const worldTask = api.installContent({
+        source: "curseforge",
+        kind: "world",
+        project_id: "skyblock",
+        version_id: "skyblock-4.0",
+        instance_id: "1.20.1-fabric",
+      });
+      await vi.advanceTimersByTimeAsync(1000);
+      await worldTask;
+      expect((await api.listInstanceContent("1.20.1-fabric")).worlds.length).toBe(before.worlds.length + 1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("安装内容：实例或项目不存在时拒绝", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = createDemoApi();
+      await expect(
+        api.installContent({
+          source: "modrinth",
+          kind: "mod",
+          project_id: "sodium",
+          version_id: "sodium-4.0",
+          instance_id: "missing",
+        }),
+      ).rejects.toThrow();
+      await expect(
+        api.installContent({
+          source: "modrinth",
+          kind: "mod",
+          project_id: "missing",
+          version_id: "x-1.0",
+          instance_id: "1.20.1-fabric",
+        }),
+      ).rejects.toThrow();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

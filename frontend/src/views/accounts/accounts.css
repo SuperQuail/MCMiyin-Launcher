@@ -19,21 +19,41 @@
 
 .accounts__new {
   display: flex;
-  align-items: flex-end;
+  flex-direction: column;
   gap: 12px;
   padding: 16px 20px;
 }
 
+.accounts__row {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+}
+
 /* Field 自带 label 与输入框样式，这里只管它在卡片里的排布 */
-.accounts__new .field {
+.accounts__row .field {
   flex: 1;
   min-width: 0;
   margin-bottom: 0;
 }
 
-.accounts__new .btn {
+.accounts__row .btn {
   flex: none;
   height: 40px;
+}
+
+/* 其他登录方式：与离线表单之间用细分隔线分开 */
+.accounts__row--methods {
+  align-items: center;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--glass-line);
+}
+
+.accounts__row--methods .btn {
+  height: 34px;
+  padding: 0 16px;
+  font-size: 13px;
 }
 
 .accounts__list {
@@ -119,4 +139,142 @@
   height: 34px;
   padding: 0 14px;
   font-size: 13px;
+}
+
+/* ---------- 微软设备码登录弹窗 ---------- */
+
+.mslogin-sheet .sheet__body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mslogin__hint {
+  margin: 0;
+  font-size: 13px;
+  color: var(--on-surface-variant);
+}
+
+/* 验证码：等宽大字、可选中，方便抄到浏览器里 */
+.mslogin__code {
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--glass-input);
+  box-shadow: var(--glass-highlight-soft);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-align: center;
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+
+.mslogin__uri {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--on-surface-variant);
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+
+.mslogin__wait {
+  display: flex;
+}
+
+.mslogin__wait .progress {
+  flex: 1;
+  margin: 0;
+}
+
+.mslogin__status {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--on-surface-variant);
+}
+
+.mslogin__actions {
+  display: flex;
+}
+
+.mslogin__error {
+  margin: 0;
+  font-size: 13px;
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
+/* ---------- 外置登录弹窗 ---------- */
+
+.authlib-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.authlib-form__row {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+
+.authlib-form__label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--on-surface-variant);
+}
+
+.authlib-form__control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.authlib-form__control .sel {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 控件层下拉默认 min-width: 9.5rem，会把弹窗撑宽；这里收回来并统一高度 */
+.authlib-form__control .sel__trigger {
+  min-width: 0;
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+
+.authlib-form__control .field {
+  flex: 1;
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+.authlib-form__control .field input {
+  height: 30px;
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+
+.authlib-form__control .btn {
+  flex: none;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  font-size: 12.5px;
+  letter-spacing: 0;
+}
+
+.authlib-form .field {
+  margin-bottom: 0;
+}
+
+.authlib-form__error {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--danger);
+  overflow-wrap: anywhere;
 }

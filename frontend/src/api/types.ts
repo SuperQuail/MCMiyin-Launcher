@@ -226,6 +226,242 @@ export function normalizeGameManifest(raw: unknown): GameManifest {
   };
 }
 
+/** 可安装的加载器种类（`ListLoaders` 的 `kind` 与 `InstallGameRequest.loader`）。 */
+export type LoaderKind =
+  | "vanilla"
+  | "fabric"
+  | "quilt"
+  | "legacyfabric"
+  | "forge"
+  | "neoforge"
+  | "optifine";
+
+/** `ListLoaders` 的一个条目：某加载器对指定游戏版本可用的版本列表。 */
+export interface LoaderOption {
+  kind: string;
+  /** 该加载器是否支持这个游戏版本；不可用的不进入安装向导的下拉选项。 */
+  available: boolean;
+  /** 加载器版本号，最新在前。 */
+  versions: string[];
+}
+
+/** 加载器选项归一化：字段缺失时补缺省值。 */
+export function normalizeLoaderOption(raw: unknown): LoaderOption {
+  const value = (raw ?? {}) as Partial<LoaderOption>;
+  return {
+    kind: String(value.kind ?? ""),
+    available: value.available === true,
+    versions: Array.isArray(value.versions)
+      ? value.versions.map((item) => String(item ?? "")).filter(Boolean)
+      : [],
+  };
+}
+
+/** 加载器选项列表归一化。 */
+export function normalizeLoaders(raw: unknown): LoaderOption[] {
+  return Array.isArray(raw) ? raw.map(normalizeLoaderOption).filter((item) => item.kind !== "") : [];
+}
+
+/** `InstallGame` 的请求体：版本 + 加载器 + 加载器版本 + 实例名称。 */
+export interface InstallGameRequest {
+  version: string;
+  /** `vanilla` 表示只装原版。 */
+  loader: string;
+  /** 加载器版本号；`vanilla` 时不传。 */
+  loader_version?: string;
+  /** 实例名称（同时是实例目录名）；不传时由后端按版本与加载器生成。 */
+  instance_name?: string;
+}
+
+/** 实例里已安装的一个加载器。 */
+export interface InstalledLoader {
+  kind: string;
+  version: string;
+  /** 识别出该加载器的版本 id（可选）。 */
+  id?: string;
+}
+
+/** 实例独立设置（`GetInstanceSettings` / `SaveInstanceSettings`）。 */
+export interface InstanceSettings {
+  /** Java 路径；空串表示沿用全局设置。 */
+  java_path: string;
+  /** 最大内存（MB）；`0` 表示沿用全局设置。 */
+  max_memory_mb: number;
+  /** 附加 JVM 参数；`null` 表示沿用全局设置，`[]` 表示显式清空。 */
+  jvm_args: string[] | null;
+  /** 附加游戏参数；`null` 表示沿用全局设置，`[]` 表示显式清空。 */
+  game_args: string[] | null;
+  /** 游戏窗口宽度；`0` 表示使用默认值。 */
+  window_width: number;
+  window_height: number;
+  /** 版本隔离：启用后存档与模组使用实例目录。**默认开启**。 */
+  version_isolation: boolean;
+}
+
+/** 实例独立设置的默认值（与 Go 侧一致）。 */
+export const DEFAULT_INSTANCE_SETTINGS: InstanceSettings = {
+  java_path: "",
+  max_memory_mb: 0,
+  jvm_args: null,
+  game_args: null,
+  window_width: 0,
+  window_height: 0,
+  version_isolation: true,
+};
+
+/** 字符串数组或 `null`（`null` 与空数组含义不同，需要区分）。 */
+function normalizeNullableArgs(raw: unknown): string[] | null {
+  if (!Array.isArray(raw)) return null;
+  return raw.filter((item): item is string => typeof item === "string");
+}
+
+/** 非负整数（越界或非法按 0 处理）。 */
+function nonNegativeInt(raw: unknown): number {
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : 0;
+}
+
+/** 实例独立设置归一化。 */
+export function normalizeInstanceSettings(raw: unknown): InstanceSettings {
+  const value = (raw ?? {}) as Partial<InstanceSettings>;
+  return {
+    java_path: String(value.java_path ?? ""),
+    max_memory_mb: nonNegativeInt(value.max_memory_mb),
+    jvm_args: normalizeNullableArgs(value.jvm_args),
+    game_args: normalizeNullableArgs(value.game_args),
+    window_width: nonNegativeInt(value.window_width),
+    window_height: nonNegativeInt(value.window_height),
+    version_isolation:
+      typeof value.version_isolation === "boolean"
+        ? value.version_isolation
+        : DEFAULT_INSTANCE_SETTINGS.version_isolation,
+  };
+}
+
+/** `GetInstanceDetail` 的结果。 */
+export interface InstanceDetail {
+  instance: Instance;
+  /** 版本描述文件要求的 Java 主版本（0 表示未写明）。 */
+  java_major: number;
+  /** 按游戏版本号推断的 Java 主版本（0 表示无法推断）。 */
+  java_requirement_major: number;
+  settings: InstanceSettings;
+  loaders: InstalledLoader[];
+  /** 各类内容的数量（键与 `InstanceContent` 的字段同名）。 */
+  content_counts: Record<string, number>;
+  /** 实例目录占用的字节数。 */
+  size_bytes: number;
+}
+
+/** 实例详情归一化：`instance` 缺失时补一份空实例，其余字段给缺省值。 */
+export function normalizeInstanceDetail(raw: unknown): InstanceDetail {
+  const value = (raw ?? {}) as Partial<InstanceDetail>;
+  const instance = (value.instance ?? {}) as Partial<Instance>;
+  const counts = (value.content_counts ?? {}) as Record<string, unknown>;
+  const contentCounts: Record<string, number> = {};
+  for (const [key, item] of Object.entries(counts)) {
+    const parsed = Number(item);
+    if (Number.isFinite(parsed) && parsed >= 0) contentCounts[key] = Math.round(parsed);
+  }
+  return {
+    instance: {
+      id: String(instance.id ?? ""),
+      name: String(instance.name ?? ""),
+      version: String(instance.version ?? ""),
+      loader: String(instance.loader ?? ""),
+      path: String(instance.path ?? ""),
+      icon: instance.icon,
+      last_played: instance.last_played,
+      java_major: instance.java_major,
+    },
+    java_major: nonNegativeInt(value.java_major),
+    java_requirement_major: nonNegativeInt(value.java_requirement_major),
+    settings: normalizeInstanceSettings(value.settings),
+    loaders: Array.isArray(value.loaders)
+      ? value.loaders.map((item) => ({
+          kind: String((item as Partial<InstalledLoader>)?.kind ?? ""),
+          version: String((item as Partial<InstalledLoader>)?.version ?? ""),
+          id: (item as Partial<InstalledLoader>)?.id
+            ? String((item as Partial<InstalledLoader>)?.id)
+            : undefined,
+        }))
+      : [],
+    content_counts: contentCounts,
+    size_bytes: nonNegativeInt(value.size_bytes),
+  };
+}
+
+/** 实例内容里的一个条目（模组 / 资源包 / 世界 / 截图 / 服务器）。 */
+export interface ContentItem {
+  /** 显示名。 */
+  name: string;
+  /** 磁盘上的文件名（启用 / 禁用 / 删除都用它）。 */
+  file_name: string;
+  /** 去掉扩展名后的名字。 */
+  base_name: string;
+  /** 是否启用（模组 / 资源包 / 光影包）。 */
+  enabled: boolean;
+  /** 字节数。 */
+  size: number;
+  /** 修改时间（ISO 8601）。 */
+  modified: string;
+  /** 补充信息（模组的版本与加载器、服务器地址等）。 */
+  extra: string;
+}
+
+/** `ListInstanceContent` 的结果。 */
+export interface InstanceContent {
+  mods: ContentItem[];
+  resource_packs: ContentItem[];
+  shader_packs: ContentItem[];
+  worlds: ContentItem[];
+  screenshots: ContentItem[];
+  servers: ContentItem[];
+}
+
+/** 可启用 / 禁用或删除的内容种类（与后端 `kind` 参数一致）。 */
+export type ContentKind = "mods" | "resourcepacks" | "shaderpacks" | "screenshots" | "worlds";
+
+/** 时间字段归一化：数字按 Unix 秒或毫秒转成 ISO，字符串原样保留。 */
+function normalizeTime(raw: unknown): string {
+  if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
+    const ms = raw < 1e12 ? raw * 1000 : raw;
+    return new Date(ms).toISOString();
+  }
+  return String(raw ?? "");
+}
+
+function normalizeContentItem(raw: unknown): ContentItem {
+  const value = (raw ?? {}) as Partial<ContentItem>;
+  const fileName = String(value.file_name ?? "");
+  return {
+    name: String(value.name ?? fileName),
+    file_name: fileName,
+    base_name: String(value.base_name ?? ""),
+    enabled: value.enabled === true,
+    size: nonNegativeInt(value.size),
+    modified: normalizeTime(value.modified),
+    extra: String(value.extra ?? ""),
+  };
+}
+
+function normalizeContentList(raw: unknown): ContentItem[] {
+  return Array.isArray(raw) ? raw.map(normalizeContentItem) : [];
+}
+
+/** 实例内容归一化：缺失的分类给空列表。 */
+export function normalizeInstanceContent(raw: unknown): InstanceContent {
+  const value = (raw ?? {}) as Partial<InstanceContent>;
+  return {
+    mods: normalizeContentList(value.mods),
+    resource_packs: normalizeContentList(value.resource_packs),
+    shader_packs: normalizeContentList(value.shader_packs),
+    worlds: normalizeContentList(value.worlds),
+    screenshots: normalizeContentList(value.screenshots),
+    servers: normalizeContentList(value.servers),
+  };
+}
+
 /** `install:progress` 的载荷。 */
 export interface InstallProgress {
   version: string;
@@ -433,6 +669,10 @@ export interface Settings {
   selected_instance: string;
   /** 选中账号的 id；没选时为空串。 */
   selected_account: string;
+  /** 微软登录使用的客户端 ID（Azure 应用的公开客户端）。 */
+  microsoft_client_id: string;
+  /** CurseForge 的 API Key（远程内容浏览用）。 */
+  curseforge_api_key: string;
   network: NetworkSettings;
   /** 多线程下载器设置。 */
   download: DownloadSettings;
@@ -463,6 +703,283 @@ export interface Account {
   name: string;
   uuid: string;
   selected?: boolean;
+  /** 微软 / 外置账号的访问令牌；仅后端使用，界面不展示。 */
+  access_token?: string;
+  refresh_token?: string;
+  /** 访问令牌的过期时间（Unix 秒）。 */
+  expires_at?: number;
+  /** 外置登录使用的认证服务器地址。 */
+  auth_server?: string;
+  /** 微软登录使用的设备标识。 */
+  client_token?: string;
+}
+
+/** 微软设备码登录的会话信息（`StartMicrosoftLogin` 的结果）。 */
+export interface MicrosoftLogin {
+  device_code: string;
+  /** 用户在登录页面填写的验证码。 */
+  user_code: string;
+  /** 登录页面地址。 */
+  verification_uri: string;
+  /** 后端轮询间隔（秒）。 */
+  interval: number;
+  /** 会话有效期（秒）。 */
+  expires_in: number;
+}
+
+/** 微软登录会话归一化。 */
+export function normalizeMicrosoftLogin(raw: unknown): MicrosoftLogin {
+  const value = (raw ?? {}) as Partial<MicrosoftLogin>;
+  const number = (input: unknown): number => {
+    const parsed = Number(input);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  };
+  return {
+    device_code: String(value.device_code ?? ""),
+    user_code: String(value.user_code ?? ""),
+    verification_uri: String(value.verification_uri ?? ""),
+    interval: number(value.interval),
+    expires_in: number(value.expires_in),
+  };
+}
+
+/** `auth:microsoft-login` 的载荷：一次微软登录的最终结果。 */
+export interface MicrosoftLoginEvent {
+  ok: boolean;
+  /** 登录成功时后端已经保存并选中的账号。 */
+  account: Account | null;
+  error: string;
+}
+
+/** 微软登录结果归一化。 */
+export function normalizeMicrosoftLoginEvent(raw: unknown): MicrosoftLoginEvent {
+  const value = (raw ?? {}) as { ok?: unknown; account?: unknown; error?: unknown };
+  const account = (value.account ?? null) as Partial<Account> | null;
+  return {
+    ok: value.ok === true,
+    account:
+      account && typeof account === "object" && account.id
+        ? {
+            id: String(account.id),
+            type: String(account.type ?? "microsoft"),
+            name: String(account.name ?? ""),
+            uuid: String(account.uuid ?? ""),
+            selected: account.selected === true,
+          }
+        : null,
+    error: String(value.error ?? ""),
+  };
+}
+
+/** 一个外置登录认证服务器（`ListAuthServers` 的条目）。 */
+export interface AuthServer {
+  url: string;
+  name: string;
+  register_url: string;
+}
+
+/** 认证服务器列表归一化。 */
+export function normalizeAuthServers(raw: unknown): AuthServer[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((item) => {
+      const value = (item ?? {}) as Partial<AuthServer>;
+      return {
+        url: String(value.url ?? ""),
+        name: String(value.name ?? ""),
+        register_url: String(value.register_url ?? ""),
+      };
+    })
+    .filter((item) => item.url !== "");
+}
+
+/** 整合包格式。 */
+export type ModpackFormat = "mrpack" | "curseforge" | "multimc";
+
+/** `PreviewModpack` 的结果：导入前展示的整合包信息。 */
+export interface ModpackPreview {
+  name: string;
+  version: string;
+  format: ModpackFormat;
+  minecraft_version: string;
+  loader: string;
+  loader_version: string;
+  /** 整合包里需要安装的文件数量。 */
+  file_count: number;
+  description: string;
+}
+
+/** 整合包预览归一化：字段缺失时补缺省值。 */
+export function normalizeModpackPreview(raw: unknown): ModpackPreview {
+  const value = (raw ?? {}) as Partial<ModpackPreview>;
+  const format = value.format === "curseforge" || value.format === "multimc" ? value.format : "mrpack";
+  const count = Number(value.file_count);
+  return {
+    name: String(value.name ?? ""),
+    version: String(value.version ?? ""),
+    format,
+    minecraft_version: String(value.minecraft_version ?? ""),
+    loader: String(value.loader ?? ""),
+    loader_version: String(value.loader_version ?? ""),
+    file_count: Number.isFinite(count) && count > 0 ? Math.round(count) : 0,
+    description: String(value.description ?? ""),
+  };
+}
+
+/** 远程内容源。 */
+export type ContentSource = "modrinth" | "curseforge";
+
+/** 远程内容的分类。 */
+export type ContentKindRemote = "mod" | "resourcepack" | "shader" | "world" | "modpack";
+
+/** 搜索结果的排序方式。 */
+export type ContentSort = "relevance" | "downloads" | "updated";
+
+/** `SearchContent` 的请求。 */
+export interface ContentSearchRequest {
+  source: ContentSource;
+  kind: ContentKindRemote;
+  query: string;
+  /** 游戏版本；空串表示不限制。 */
+  game_version: string;
+  /** 加载器；空串表示不限制。 */
+  loader: string;
+  offset: number;
+  limit: number;
+  sort: ContentSort;
+}
+
+/** 远程内容浏览器里的一个项目。 */
+export interface ContentProject {
+  id: string;
+  source: string;
+  kind: string;
+  slug: string;
+  title: string;
+  description: string;
+  author: string;
+  icon_url: string;
+  downloads: number;
+  /** 最近更新时间，ISO 8601。 */
+  updated: string;
+  categories: string[];
+}
+
+/** `SearchContent` 的结果。 */
+export interface ContentSearchResult {
+  items: ContentProject[];
+  total: number;
+  has_more: boolean;
+}
+
+function normalizeContentProject(raw: unknown): ContentProject {
+  const value = (raw ?? {}) as Partial<ContentProject>;
+  const downloads = Number(value.downloads);
+  return {
+    id: String(value.id ?? ""),
+    source: String(value.source ?? ""),
+    kind: String(value.kind ?? ""),
+    slug: String(value.slug ?? ""),
+    title: String(value.title ?? ""),
+    description: String(value.description ?? ""),
+    author: String(value.author ?? ""),
+    icon_url: String(value.icon_url ?? ""),
+    downloads: Number.isFinite(downloads) && downloads > 0 ? Math.round(downloads) : 0,
+    updated: String(value.updated ?? ""),
+    categories: Array.isArray(value.categories)
+      ? value.categories.map((item) => String(item ?? "")).filter(Boolean)
+      : [],
+  };
+}
+
+/** 搜索结果归一化。 */
+export function normalizeContentSearchResult(raw: unknown): ContentSearchResult {
+  const value = (raw ?? {}) as { items?: unknown; total?: unknown; has_more?: unknown };
+  const items = Array.isArray(value.items) ? value.items.map(normalizeContentProject) : [];
+  const total = Number(value.total);
+  return {
+    items,
+    total: Number.isFinite(total) && total > 0 ? Math.round(total) : items.length,
+    has_more: value.has_more === true,
+  };
+}
+
+/** `ListContentVersions` 的请求。 */
+export interface ContentVersionRequest {
+  source: ContentSource;
+  kind: ContentKindRemote;
+  project_id: string;
+  game_version: string;
+  loader: string;
+}
+
+/** 一个可安装的远程文件。 */
+export interface ContentFile {
+  url: string;
+  file_name: string;
+  size: number;
+  sha1: string;
+  /** 是否为该版本的主文件。 */
+  primary: boolean;
+}
+
+/** 远程项目的一个版本。 */
+export interface ContentVersion {
+  id: string;
+  name: string;
+  version_number: string;
+  game_versions: string[];
+  loaders: string[];
+  files: ContentFile[];
+  date_published: string;
+  downloads: number;
+  /** 版本类型：`release` / `beta` / `alpha`。 */
+  version_type: string;
+}
+
+/** 版本列表归一化。 */
+export function normalizeContentVersions(raw: unknown): ContentVersion[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map((item) => {
+    const value = (item ?? {}) as Partial<ContentVersion>;
+    const downloads = Number(value.downloads);
+    return {
+      id: String(value.id ?? ""),
+      name: String(value.name ?? ""),
+      version_number: String(value.version_number ?? ""),
+      game_versions: Array.isArray(value.game_versions)
+        ? value.game_versions.map((entry) => String(entry ?? "")).filter(Boolean)
+        : [],
+      loaders: Array.isArray(value.loaders)
+        ? value.loaders.map((entry) => String(entry ?? "")).filter(Boolean)
+        : [],
+      files: Array.isArray(value.files)
+        ? value.files.map((entry) => {
+            const file = (entry ?? {}) as Partial<ContentFile>;
+            const size = Number(file.size);
+            return {
+              url: String(file.url ?? ""),
+              file_name: String(file.file_name ?? ""),
+              size: Number.isFinite(size) && size > 0 ? Math.round(size) : 0,
+              sha1: String(file.sha1 ?? ""),
+              primary: file.primary === true,
+            };
+          })
+        : [],
+      date_published: String(value.date_published ?? ""),
+      downloads: Number.isFinite(downloads) && downloads > 0 ? Math.round(downloads) : 0,
+      version_type: String(value.version_type ?? "release"),
+    };
+  });
+}
+
+/** `InstallContent` 的请求：把某个远程版本装进指定实例。 */
+export interface InstallContentRequest {
+  source: ContentSource;
+  kind: ContentKindRemote;
+  project_id: string;
+  version_id: string;
+  instance_id: string;
 }
 
 /**
@@ -498,12 +1015,91 @@ export interface LauncherApi {
   removeAccount(id: string): Promise<void>;
   selectAccount(id: string): Promise<void>;
 
+  /**
+   * 开始微软设备码登录：返回验证码与登录页面地址。
+   *
+   * 后端在后台轮询登录结果，完成后推送 `auth:microsoft-login` 并保存、选中账号。
+   * 未配置客户端 ID 等情况会 reject。
+   */
+  startMicrosoftLogin(): Promise<MicrosoftLogin>;
+  /** 取消正在等待的微软登录会话。 */
+  cancelMicrosoftLogin(): Promise<void>;
+  /** 用系统浏览器打开外部链接（只接受 http / https）。 */
+  openUrl(url: string): Promise<void>;
+  /** 已保存的外置登录认证服务器。 */
+  listAuthServers(): Promise<AuthServer[]>;
+  /** 添加一个外置登录认证服务器。 */
+  addAuthServer(url: string): Promise<AuthServer>;
+  /** 移除一个外置登录认证服务器。 */
+  removeAuthServer(url: string): Promise<void>;
+  /** 用认证服务器、用户名与密码登录外置账号。 */
+  addAuthlibAccount(serverUrl: string, username: string, password: string): Promise<Account>;
+
+  /** 打开文件选择框选择整合包文件；用户取消返回空串。 */
+  pickModpackFile(): Promise<string>;
+  /** 读取整合包信息（名称、格式、游戏版本、加载器等）。 */
+  previewModpack(path: string): Promise<ModpackPreview>;
+  /**
+   * 导入整合包：同步校验错误 reject，之后走与安装相同的 `install:*` 事件，
+   * 事件里的 `version` 是新实例的 id。
+   */
+  importModpack(path: string, instanceName: string): Promise<void>;
+  /** 导出实例为整合包（弹保存对话框），返回保存路径；用户取消返回空串。 */
+  exportModpack(instanceId: string): Promise<string>;
+
+  /** 搜索远程内容（模组 / 资源包 / 光影 / 世界 / 整合包）。 */
+  searchContent(request: ContentSearchRequest): Promise<ContentSearchResult>;
+  /** 读取某个远程项目的可安装版本。 */
+  listContentVersions(request: ContentVersionRequest): Promise<ContentVersion[]>;
+  /** 把某个远程版本安装到指定实例。 */
+  installContent(request: InstallContentRequest): Promise<void>;
+
   /** 可安装的原版游戏版本清单。 */
   listGameVersions(): Promise<GameManifest>;
   /** 开始安装某个版本：立即返回，后台执行，进度通过 `onInstallProgress` 推送。 */
   installVersion(versionId: string): Promise<void>;
   /** 取消正在进行的安装（会等安装 goroutine 收尾后返回）；没有任务时 reject。 */
   cancelInstall(): Promise<void>;
+
+  /** 某个游戏版本可用的加载器与各自的版本列表。 */
+  listLoaders(mcVersion: string): Promise<LoaderOption[]>;
+  /**
+   * 安装游戏（原版或带加载器）：立即返回，后台执行。
+   *
+   * 进度与结果走与 `installVersion` 相同的事件，事件里的 `version` 是**实例 id**。
+   */
+  installGame(request: InstallGameRequest): Promise<void>;
+
+  /** 重命名实例（实例目录名随之改变）。 */
+  renameInstance(id: string, newName: string): Promise<void>;
+  /** 复制实例目录，生成一个新实例。 */
+  duplicateInstance(id: string, newName: string): Promise<void>;
+  /** 删除实例及其目录。 */
+  deleteInstance(id: string): Promise<void>;
+  /** 在系统文件管理器里打开实例目录（可指定子目录）。 */
+  openInstanceFolder(id: string, sub?: string): Promise<void>;
+  /** 在系统文件管理器里打开游戏目录。 */
+  openGameDir(): Promise<void>;
+  /** 移除实例上已安装的加载器。 */
+  removeLoader(instanceId: string): Promise<void>;
+
+  /** 实例详情：加载器列表、Java 版本、占用体积与独立设置。 */
+  getInstanceDetail(id: string): Promise<InstanceDetail>;
+  /** 读取实例独立设置。 */
+  getInstanceSettings(id: string): Promise<InstanceSettings>;
+  /** 保存实例独立设置。 */
+  saveInstanceSettings(id: string, settings: InstanceSettings): Promise<void>;
+  /** 读取实例内容（模组 / 资源包 / 世界 / 截图 / 服务器）。 */
+  listInstanceContent(id: string): Promise<InstanceContent>;
+  /** 启用或禁用某个内容文件（模组 / 资源包 / 光影包）。 */
+  setContentEnabled(
+    instanceId: string,
+    kind: ContentKind,
+    fileName: string,
+    enabled: boolean,
+  ): Promise<void>;
+  /** 删除某个内容文件。 */
+  deleteContent(instanceId: string, kind: ContentKind, fileName: string): Promise<void>;
 
   /**
    * 启动实例。
@@ -547,6 +1143,8 @@ export interface LauncherApi {
   onInstallCanceled(handler: (event: InstallCanceled) => void): () => void;
   /** 订阅下载任务变化；返回退订函数。 */
   onDownloadUpdate(handler: (task: DownloadTask) => void): () => void;
+  /** 订阅微软登录结果；返回退订函数。 */
+  onMicrosoftLogin(handler: (event: MicrosoftLoginEvent) => void): () => void;
   /** 订阅启动前补全游戏文件的进度；返回退订函数。 */
   onLaunchProgress(handler: (event: LaunchProgress) => void): () => void;
   /** 订阅游戏日志；返回退订函数。 */
@@ -576,6 +1174,8 @@ export function defaultSettings(): Settings {
     jvm_args: [],
     selected_instance: "",
     selected_account: "",
+    microsoft_client_id: "",
+    curseforge_api_key: "",
     network: {
       proxy_mode: "auto",
       proxy_url: null,
@@ -608,6 +1208,8 @@ export function normalizeSettings(raw: unknown): Settings {
       : base.jvm_args,
     selected_instance: value.selected_instance ?? base.selected_instance,
     selected_account: value.selected_account ?? base.selected_account,
+    microsoft_client_id: value.microsoft_client_id ?? base.microsoft_client_id,
+    curseforge_api_key: value.curseforge_api_key ?? base.curseforge_api_key,
     network: {
       proxy_mode: normalizeProxyMode(value.network?.proxy_mode),
       proxy_url: value.network?.proxy_url ?? null,

@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/SuperQuail/MCMiyin-Launcher/internal/java"
 )
 
 // 启动器标识：写进 -Dminecraft.launcher.brand / -Dminecraft.launcher.version，
@@ -16,7 +18,8 @@ const (
 	defaultMaxMemoryMB = 2048
 	// defaultLanguage 是 ${language} 的取值（与界面语言一致）。
 	defaultLanguage = "zh-CN"
-	// 窗口设置尚未实现：关闭自定义分辨率特性，占位符取 Minecraft 的默认窗口尺寸。
+	// 未启用自定义分辨率时 ${resolution_width} / ${resolution_height} 取
+	// Minecraft 的默认窗口尺寸（对齐 HMCL 的默认值）。
 	defaultResolutionWidth  = "854"
 	defaultResolutionHeight = "480"
 )
@@ -46,9 +49,18 @@ type argsContext struct {
 	maxMemoryMB  int
 	userJVMArgs  []string
 	userGameArgs []string
+	javaAgents   []string
 
-	accountName string
-	accountUUID string
+	accountName     string
+	accountUUID     string
+	accountToken    string
+	accountUserType string
+	accountClientID string
+	accountXUID     string
+
+	// windowWidth / windowHeight 是自定义分辨率；都为 0 表示不启用。
+	windowWidth  int
+	windowHeight int
 
 	// logConfigPath 是日志配置文件的本地路径（assets/log_configs/<id>）；空表示版本
 	// 描述文件没有 logging.client 或不需要日志配置。
@@ -58,6 +70,10 @@ type argsContext struct {
 
 	// javaMajor 是选中 Java 的主版本，用于决定日志输出编码参数的写法。
 	javaMajor int
+
+	// bootstrapVersion 是 Forge / NeoForge 依赖的 BootstrapLauncher 版本；
+	// 空表示版本链里没有它（不是 Forge / NeoForge 1.17+ 实例）。
+	bootstrapVersion string
 
 	launcherName    string
 	launcherVersion string
@@ -69,18 +85,20 @@ type argsContext struct {
 // 顺序对齐 HMCL DefaultLauncher.generateCommandLine：
 //  1. -Xmx<MB>m（设置里的最大内存，<=0 时用默认 2048）
 //  2. 用户附加 JVM 参数（settings.JVMArgs）
-//  3. 默认 JVM 属性：-Djava.library.path / -Dminecraft.launcher.brand /
+//  3. -javaagent:<路径>（JavaAgents，authlib-injector 等代理包）
+//  4. 默认 JVM 属性：-Djava.library.path / -Dminecraft.launcher.brand /
 //     -Dminecraft.launcher.version / -Dminecraft.client.jar，版本 JSON 的
 //     logging.client.argument（-Dlog4j.configurationFile=${path}），日志输出编码，
 //     以及 -XX:-OmitStackTraceInFastThrow（版本 JSON 的 arguments.jvm 里已经写了
 //     同名参数时不重复加，对齐 HMCL 的 addDefault）
-//  4. 版本 JSON 的 arguments.jvm（rules 过滤 + 占位符替换）
-//  5. -cp <classpath>：arguments.jvm 里已经有 -cp / --class-path 就不补（现代版本自带
+//  5. 版本 JSON 的 arguments.jvm（rules 过滤 + 占位符替换）
+//  6. -cp <classpath>：arguments.jvm 里已经有 -cp / --class-path 就不补（现代版本自带
 //     "-cp ${classpath}"）；legacy 版本没有 arguments 段，由这里补在 mainClass 前面
-//  6. 主类
-//  7. 游戏参数：legacy 用 minecraftArguments（按空白切分），现代用 arguments.game
-//  8. 测试模式追加 --demo（已有就不重复）
-//  9. 用户附加游戏参数
+//  7. 主类
+//  8. 游戏参数：legacy 用 minecraftArguments（按空白切分），现代用 arguments.game；
+//     自定义分辨率启用时再补 --width / --height（参数里已有就不重复）
+//  9. 测试模式追加 --demo（已有就不重复）
+//  10. 用户附加游戏参数
 func buildArguments(c *argsContext) []string {
 	values := placeholderValues(c)
 	if c.logConfigPath != "" {
@@ -103,7 +121,14 @@ func buildArguments(c *argsContext) []string {
 		}
 	}
 
-	// 3. 默认 JVM 属性。先看版本 JSON 的 jvm 参数里有没有同名的，避免重复。
+	// 3. Java 代理包（authlib-injector 等）：必须在主类之前注入。
+	for _, agent := range c.javaAgents {
+		if a := strings.TrimSpace(agent); a != "" {
+			args = append(args, "-javaagent:"+a)
+		}
+	}
+
+	// 4. 默认 JVM 属性。先看版本 JSON 的 jvm 参数里有没有同名的，避免重复。
 	var jvmArgs []string
 	if c.arguments != nil {
 		jvmArgs = resolveArguments(c.arguments.JVM, values, c.env)
@@ -113,13 +138,13 @@ func buildArguments(c *argsContext) []string {
 	args = appendDefaultProp(args, jvmArgs, "-Dminecraft.launcher.version=", "-Dminecraft.launcher.version="+c.launcherVersion)
 	args = appendDefaultProp(args, jvmArgs, "-Dminecraft.client.jar=", "-Dminecraft.client.jar="+c.clientJar)
 
-	// 3.1 版本 JSON 的 logging.client.argument：官方清单从 1.7 起写作
+	// 4.1 版本 JSON 的 logging.client.argument：官方清单从 1.7 起写作
 	// -Dlog4j.configurationFile=${path}，指向 assets/log_configs/<id> 的日志配置文件。
 	if c.logConfigArg != "" && c.logConfigPath != "" {
 		args = appendDefaultArg(args, jvmArgs, substitute(c.logConfigArg, values))
 	}
 
-	// 3.2 日志输出编码：本项目的日志窗口按 UTF-8 解码进程输出，因此把游戏标准输出的
+	// 4.2 日志输出编码：本项目的日志窗口按 UTF-8 解码进程输出，因此把游戏标准输出的
 	// 编码固定为 UTF-8（对齐 HMCL 用 -Dfile.encoding / -Dsun.stdout.encoding 统一输出
 	// 编码的做法）。Java 19 起用 stdout.encoding / stderr.encoding，更早的版本用
 	// sun.stdout.encoding / sun.stderr.encoding。
@@ -131,24 +156,26 @@ func buildArguments(c *argsContext) []string {
 		args = appendDefaultProp(args, jvmArgs, "-Dsun.stderr.encoding=", "-Dsun.stderr.encoding=UTF-8")
 	}
 
-	// 3.3 崩溃日志保真：HMCL 默认关闭 OmitStackTraceInFastThrow，避免 HotSpot 把反复
+	// 4.3 崩溃日志保真：HMCL 默认关闭 OmitStackTraceInFastThrow，避免 HotSpot 把反复
 	// 抛出的异常优化成没有堆栈的异常（日志与崩溃报告里看不到出错位置）。
 	if !hasOption(args, "OmitStackTraceInFastThrow") && !hasOption(jvmArgs, "OmitStackTraceInFastThrow") {
 		args = append(args, "-XX:-OmitStackTraceInFastThrow")
 	}
 
-	// 4. 版本 JSON 的 jvm 参数。
+	// 5. 版本 JSON 的 jvm 参数。Forge / NeoForge 的 BootstrapLauncher 需要修正
+	// -DignoreList（见 repairIgnoreList）。
+	jvmArgs = repairIgnoreList(jvmArgs, c)
 	args = append(args, jvmArgs...)
 
-	// 5. classpath：现代版本的 arguments.jvm 里已经有 -cp ${classpath}，不重复补。
+	// 6. classpath：现代版本的 arguments.jvm 里已经有 -cp ${classpath}，不重复补。
 	if !hasClasspathFlag(args) {
 		args = append(args, "-cp", strings.Join(c.classpath, classpathSeparator(c.env.OS)))
 	}
 
-	// 6. 主类。
+	// 7. 主类。
 	args = append(args, c.mainClass)
 
-	// 7. 游戏参数。
+	// 8. 游戏参数。
 	if strings.TrimSpace(c.minecraftArguments) != "" {
 		// legacy（1.12 及更早）：整串参数按空白切分，再逐个替换占位符。
 		for _, token := range tokenize(c.minecraftArguments) {
@@ -158,13 +185,18 @@ func buildArguments(c *argsContext) []string {
 	if c.arguments != nil {
 		args = append(args, resolveArguments(c.arguments.Game, values, c.env)...)
 	}
+	// 自定义分辨率：版本 JSON 里带 has_custom_resolution 规则的参数已经给出
+	// --width / --height（老版本没有这段参数），参数里没有时在这里补上。
+	if c.windowWidth > 0 && c.windowHeight > 0 && !containsArg(args, "--width") {
+		args = append(args, "--width", strconv.Itoa(c.windowWidth), "--height", strconv.Itoa(c.windowHeight))
+	}
 
-	// 8. 测试模式（HMCL 的「测试游戏」）：追加 --demo 进入试玩模式。
+	// 9. 测试模式（HMCL 的「测试游戏」）：追加 --demo 进入试玩模式。
 	if c.testMode && !containsArg(args, "--demo") {
 		args = append(args, "--demo")
 	}
 
-	// 9. 用户附加游戏参数（原样追加）。
+	// 10. 用户附加游戏参数（原样追加）。
 	for _, a := range c.userGameArgs {
 		if strings.TrimSpace(a) != "" {
 			args = append(args, a)
@@ -174,14 +206,104 @@ func buildArguments(c *argsContext) []string {
 	return args
 }
 
+// bootstrapLauncherMain 是 Forge / NeoForge 1.17+ 的主类。
+const bootstrapLauncherMain = "cpw.mods.bootstraplauncher.BootstrapLauncher"
+
+// bootstrapExactIgnoreListVersion 是 BootstrapLauncher 采用「只按 classpath 文件名匹配
+// ignoreList」的版本（对齐 HMCL 的判定）。
+const bootstrapExactIgnoreListVersion = "0.1.17"
+
+// repairIgnoreList 修正 Forge / NeoForge（BootstrapLauncher）的 -DignoreList 参数。
+//
+// BootstrapLauncher 用 ignoreList 决定哪些 classpath 条目不当成模块加载。Forge 生成的
+// 清单里写的是 ${version_name}.jar，实例改名后与实际的客户端 jar 名对不上，原版客户端
+// jar 就会被当成模块加载，并与打过补丁的客户端 jar 冲突（模块解析失败）。
+//
+// 处理方式对齐 HMCL：
+//   - BootstrapLauncher 0.1.17 及以上只按文件名匹配，把客户端 jar 的文件名补进列表即可；
+//   - 更早的版本按完整路径做子串匹配，把列表里的词换成命中的 classpath 绝对路径，
+//     避免游戏目录路径里的普通单词（如 asm）把无关的库也忽略掉。
+func repairIgnoreList(jvmArgs []string, c *argsContext) []string {
+	if strings.TrimSpace(c.mainClass) != bootstrapLauncherMain {
+		return jvmArgs
+	}
+	clientName := filepath.Base(c.clientJar)
+	if clientName == "" {
+		return jvmArgs
+	}
+	legacy := c.bootstrapVersion != "" &&
+		java.CompareVersions(c.bootstrapVersion, bootstrapExactIgnoreListVersion) < 0
+
+	for i, arg := range jvmArgs {
+		if !strings.HasPrefix(arg, "-DignoreList=") {
+			continue
+		}
+		list := arg[len("-DignoreList="):]
+		fixed := appendIgnoreName(list, clientName)
+		if legacy {
+			fixed = exactIgnoreList(list, c.classpath, c.clientJar)
+		}
+		if fixed == list {
+			return jvmArgs
+		}
+		out := make([]string, len(jvmArgs))
+		copy(out, jvmArgs)
+		out[i] = "-DignoreList=" + fixed
+		return out
+	}
+	return jvmArgs
+}
+
+// appendIgnoreName 在 ignoreList 里补上客户端 jar 的文件名（已有就不重复添加）。
+func appendIgnoreName(list, clientName string) string {
+	for _, item := range strings.Split(list, ",") {
+		if strings.TrimSpace(item) == clientName {
+			return list
+		}
+	}
+	return list + "," + clientName
+}
+
+// exactIgnoreList 把按子串匹配的 ignoreList 换成精确的 classpath 路径。
+//
+// 第一个条目固定是客户端 jar（对齐 HMCL 保留 ${primary_jar} 的做法），其余是文件名
+// 命中任意忽略词的库。
+func exactIgnoreList(list string, classpath []string, clientJar string) string {
+	tokens := make([]string, 0, 8)
+	for _, token := range strings.Split(list, ",") {
+		if token = strings.TrimSpace(token); token != "" {
+			tokens = append(tokens, token)
+		}
+	}
+	entries := make([]string, 0, len(classpath)+1)
+	entries = append(entries, clientJar)
+	seen := map[string]bool{clientJar: true}
+	for _, entry := range classpath {
+		if seen[entry] {
+			continue
+		}
+		name := filepath.Base(entry)
+		for _, token := range tokens {
+			if strings.Contains(name, token) {
+				entries = append(entries, entry)
+				seen[entry] = true
+				break
+			}
+		}
+	}
+	return strings.Join(entries, ",")
+}
+
 // placeholderValues 生成占位符取值表（键带 ${}，与参数里的写法一致）。
 //
 // 取值对齐 HMCL DefaultLauncher.getConfigurations：
 //   - 离线账号：${auth_access_token} / ${auth_session} 用 "0"，${user_type} 用 "legacy"，
-//     ${user_properties} 用 "{}"；
+//     ${user_properties} 用 "{}"；提供了 AccessToken / UserType 时按账号取值；
+//   - ${clientid} / ${auth_xuid} 只在账号给出对应字段时提供（微软登录），否则保持原样；
 //   - ${game_assets}：老版本（virtual / map_to_resources 索引）用 assets/virtual/<index>，
 //     该目录存在时才用，否则退回 assets_root（对齐 HMCL getActualAssetDirectory）；
-//   - ${version_name} 用实例 id（版本隔离尚未实现，${game_directory} 就是 <gameDir>）。
+//   - ${game_directory} 是实际工作目录：版本隔离时为 <gameDir>/versions/<id>；
+//   - ${resolution_width} / ${resolution_height} 在启用自定义分辨率时取设置的尺寸。
 func placeholderValues(c *argsContext) map[string]string {
 	assetsRoot := c.assetsDir
 	gameAssets := assetsRoot
@@ -200,26 +322,45 @@ func placeholderValues(c *argsContext) map[string]string {
 		assetsIndex = "legacy"
 	}
 
+	accessToken := c.accountToken
+	if accessToken == "" {
+		accessToken = "0"
+	}
+	session := "0"
+	if c.accountToken != "" {
+		// 官方启动器的旧版参数写法：token:<accessToken>:<uuid>。
+		session = "token:" + c.accountToken + ":" + c.accountUUID
+	}
+	userType := c.accountUserType
+	if userType == "" {
+		userType = "legacy"
+	}
+	resolutionWidth, resolutionHeight := defaultResolutionWidth, defaultResolutionHeight
+	if c.windowWidth > 0 && c.windowHeight > 0 {
+		resolutionWidth = strconv.Itoa(c.windowWidth)
+		resolutionHeight = strconv.Itoa(c.windowHeight)
+	}
+
 	sep := classpathSeparator(c.env.OS)
 	fileSep := fileSeparator(c.env.OS)
 
 	values := map[string]string{
 		// 官方启动器定义的占位符。
 		"${auth_player_name}":    c.accountName,
-		"${auth_session}":        "0",
-		"${auth_access_token}":   "0",
+		"${auth_session}":        session,
+		"${auth_access_token}":   accessToken,
 		"${auth_uuid}":           c.accountUUID,
 		"${version_name}":        c.instanceID,
 		"${profile_name}":        "Minecraft",
 		"${version_type}":        versionType,
 		"${game_directory}":      c.gameDir,
-		"${user_type}":           "legacy",
+		"${user_type}":           userType,
 		"${user_properties}":     "{}",
 		"${assets_root}":         assetsRoot,
 		"${game_assets}":         gameAssets,
 		"${assets_index_name}":   assetsIndex,
-		"${resolution_width}":    defaultResolutionWidth,
-		"${resolution_height}":   defaultResolutionHeight,
+		"${resolution_width}":    resolutionWidth,
+		"${resolution_height}":   resolutionHeight,
 		"${library_directory}":   c.librariesDir,
 		"${classpath_separator}": sep,
 		"${classpath}":           strings.Join(c.classpath, sep),
@@ -238,6 +379,13 @@ func placeholderValues(c *argsContext) map[string]string {
 		"${quickPlaySingleplayer}": "",
 		"${quickPlayMultiplayer}":  "",
 		"${quickPlayRealms}":       "",
+	}
+	// 微软登录才有的字段：账号没给出时保持 ${...} 原文。
+	if c.accountClientID != "" {
+		values["${clientid}"] = c.accountClientID
+	}
+	if c.accountXUID != "" {
+		values["${auth_xuid}"] = c.accountXUID
 	}
 	return values
 }

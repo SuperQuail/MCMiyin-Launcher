@@ -127,6 +127,7 @@ const LOADER_LABELS: Record<string, string> = {
   optifine: "OptiFine",
   cleanroom: "Cleanroom",
   liteloader: "LiteLoader",
+  iris: "Iris",
 };
 
 /** 加载器图标；`vanilla` 或无法识别的取值返回 `null`（界面不绘制徽标）。 */

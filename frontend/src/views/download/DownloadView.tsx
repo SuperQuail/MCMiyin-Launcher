@@ -2,16 +2,18 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { DECOR, formatDate } from "../../api/art";
 import { api } from "../../api/bridge";
-import { normalizeGameFilter, type GameVersion } from "../../api/types";
+import { normalizeGameFilter, type ContentKindRemote, type GameVersion } from "../../api/types";
 import {
   GAME_FILTER_OPTIONS,
   filterGameVersions,
   gameKindIcon,
   gameKindLabel,
 } from "../../api/versions";
-import { errorText, useAppState } from "../../state/AppState";
+import { errorText, useAppState, type ViewId } from "../../state/AppState";
 import { Button, Choice, Field, Progress, Select } from "../../ui";
 import { Icon, type IconName } from "../../app/icons";
+import { ContentBrowser } from "./ContentBrowser";
+import { useModpackImport } from "./ModpackImport";
 import "./download.css";
 
 interface Category {
@@ -53,7 +55,7 @@ const CATEGORIES: Category[] = CATEGORY_GROUPS.flatMap((group) => group.items);
  * 点行或箭头都先确认，确认后走 `InstallVersion`，进度 / 完成 / 失败由 `install:*`
  * 事件推过来（监听在 AppState 里，所以关掉弹窗也不会丢）。
  */
-function GamePanel({ category }: { category: Category }) {
+function GamePanel({ art }: { art: string }) {
   const app = useAppState();
   const { notify, install, settings } = app;
 
@@ -96,8 +98,9 @@ function GamePanel({ category }: { category: Category }) {
     if (list.current) list.current.scrollTop = 0;
   }, [filter, query]);
 
-  // 同一时间只允许一个安装任务运行：其他版本的按钮禁用
-  const installingId = install?.status === "running" ? install.version : null;
+  // 同一时间只允许一个安装任务运行：其他版本的按钮禁用。
+  // 事件里的 version 是实例 id，这里按发起安装的游戏版本号匹配列表行。
+  const installingId = install?.status === "running" ? install.versionId : null;
   const searching = query.trim().length > 0;
 
   function changeFilter(next: string): void {
@@ -107,18 +110,13 @@ function GamePanel({ category }: { category: Category }) {
     void app.patchSettings({ download: { ...settings.download, game_filter: value } });
   }
 
-  /** 打开安装弹窗（确认 / 进度 / 失败都在窗口级的 `InstallDialog` 里）。 */
+  /** 打开安装弹窗（安装向导 / 进度 / 失败都在窗口级的 `InstallDialog` 里）。 */
   function openInstall(version: GameVersion): void {
-    app.openInstallDialog(version.id);
+    app.openInstallDialog(version.id, version.kind);
   }
 
   return (
     <>
-      <header className="dl-list__head">
-        <h3 className="dl-list__title">{category.label}</h3>
-        <span className="dl-list__hint">{category.hint}</span>
-      </header>
-
       <div className="dl-search">
         <span className="dl-search__label">名称</span>
         <Field>
@@ -147,7 +145,7 @@ function GamePanel({ category }: { category: Category }) {
         </div>
       ) : loadError && versions.length === 0 ? (
         <div className="dl-list__empty">
-          <img className="dl-list__art" src={category.art} alt="" aria-hidden="true" />
+          <img className="dl-list__art" src={art} alt="" aria-hidden="true" />
           <p className="dl-list__empty-title">加载数据失败</p>
           <Button variant="primary" onClick={() => void load()}>
             重试
@@ -155,7 +153,7 @@ function GamePanel({ category }: { category: Category }) {
         </div>
       ) : visible.length === 0 ? (
         <div className="dl-list__empty">
-          <img className="dl-list__art" src={category.art} alt="" aria-hidden="true" />
+          <img className="dl-list__art" src={art} alt="" aria-hidden="true" />
           <p className="dl-list__empty-title">{searching ? "搜索无结果" : "暂无内容"}</p>
         </div>
       ) : (
@@ -203,16 +201,47 @@ function GamePanel({ category }: { category: Category }) {
 }
 
 /**
+ * 整合包分类：本地整合包导入（对齐 HMCL 的整合包安装流程）。
+ *
+ * 远程整合包浏览不在这一页提供，导入的预览与进度分别由预览弹窗与窗口级安装弹窗显示。
+ */
+function PackPanel({ onImport, busy }: { onImport: () => void; busy: boolean }) {
+  return (
+    <>
+      <div className="dl-search">
+        <Button variant="primary" loading={busy} onClick={onImport}>
+          导入整合包
+        </Button>
+      </div>
+
+      <div className="dl-list__empty">
+        <p className="dl-list__empty-text">支持从本地导入 .mrpack、CurseForge 与 MultiMC 整合包。</p>
+      </div>
+    </>
+  );
+}
+
+/** 分类 id → 远程内容的分类（整合包与游戏不走远程内容浏览）。 */
+const CONTENT_KINDS: Record<string, ContentKindRemote> = {
+  mod: "mod",
+  resourcepack: "resourcepack",
+  shader: "shader",
+  world: "world",
+};
+
+/**
  * 下载页（对齐 HMCL `DownloadPage`）：**左侧分类 tab + 右侧列表**。
  *
  * 左侧 tab 复用控件层的 `Choice`（原生 radio），通过布局样式排列为纵向导航栏，
- * 两组（新游戏 / 游戏内容）共用同一个 radio 组名。右侧「游戏」栏接入原版版本清单
- * 与安装，其余分类暂无远端下载源。
+ * 两组（新游戏 / 游戏内容）共用同一个 radio 组名。右侧「游戏」栏是版本清单与安装，
+ * 「整合包」栏是本地导入，其余四栏是远程内容浏览（模组 / 资源包 / 光影 / 世界）。
  */
-export function DownloadView() {
+export function DownloadView({ onNavigate }: { onNavigate: (view: ViewId) => void }) {
   const app = useAppState();
   const [active, setActive] = useState(CATEGORIES[0].id);
   const category = CATEGORIES.find((item) => item.id === active) ?? CATEGORIES[0];
+  const modpack = useModpackImport();
+  const contentKind = CONTENT_KINDS[active] ?? null;
 
   return (
     <div className="page download">
@@ -250,24 +279,28 @@ export function DownloadView() {
 
         {/* 右侧列表 */}
         <section className="dl-list card">
-          {active === "game" ? (
-            <GamePanel category={category} />
-          ) : (
-            <>
-              <header className="dl-list__head">
-                <h3 className="dl-list__title">{category.label}</h3>
-                <span className="dl-list__hint">{category.hint}</span>
-              </header>
+          <header className="dl-list__head">
+            <h3 className="dl-list__title">{category.label}</h3>
+            <span className="dl-list__hint">{category.hint}</span>
+          </header>
 
-              <div className="dl-list__empty">
-                <img className="dl-list__art" src={category.art} alt="" aria-hidden="true" />
-                <p className="dl-list__empty-title">暂无内容</p>
-                <p className="dl-list__empty-text">远端下载源尚未接入。</p>
-              </div>
-            </>
-          )}
+          {active === "game" ? (
+            <GamePanel art={category.art} />
+          ) : active === "pack" ? (
+            <PackPanel busy={modpack.busy} onImport={() => void modpack.start()} />
+          ) : contentKind ? (
+            <ContentBrowser
+              key={active}
+              kind={contentKind}
+              icon={category.icon}
+              art={category.art}
+              onNavigate={onNavigate}
+            />
+          ) : null}
         </section>
       </div>
+
+      {modpack.sheet}
     </div>
   );
 }

@@ -37,13 +37,13 @@
 | 项 | HMCL | 本项目 | 保留原因 |
 | --- | --- | --- | --- |
 | `${auth_uuid}` | 紧凑 UUID（无横线） | 带横线的 UUID（官方启动器写法） | 离线服务器按玩家名重算 UUID，两种写法都被接受；带横线是规范写法 |
-| `${auth_access_token}` / `${auth_session}` | 每次登录生成的随机紧凑 UUID | 固定 `"0"` | 离线账号不联网校验；固定值让启动脚本与日志可复现 |
-| `${user_type}` | `msa` | `legacy` | `legacy` 不触发客户端向 Mojang 用户 API 发请求，离线更干净 |
-| `${clientid}` / `${auth_xuid}` | 未提供（占位符原样保留） | 同左 | 微软登录（M5）尚未实现 |
+| `${auth_access_token}` / `${auth_session}` | 每次登录生成的随机紧凑 UUID | 离线账号固定 `"0"`；账号提供 `AccessToken` 时 `${auth_session}` 取 `token:<令牌>:<UUID>` | 离线账号不联网校验；固定值让启动脚本与日志可复现 |
+| `${user_type}` | `msa` | 离线账号 `legacy`；账号提供 `UserType` 时取该值 | `legacy` 不触发客户端向 Mojang 用户 API 发请求，离线更干净 |
+| `${clientid}` / `${auth_xuid}` | 未提供（占位符原样保留） | 账号提供 `ClientID` / `XUID` 时取值，否则保持占位符原样 | 账号记录不保存这两个字段（`docs/M5.md` §6.1） |
 | G1GC / JIT 调优参数、log4j 加固参数、代理参数、`-Dfile.encoding`、`-Duser.home`、`-Dos.name=Windows 10 -Dos.version=10.0` | 默认追加 | 不追加 | 只保留影响运行与崩溃日志的项；`os.version` 类规则需要系统版本探测，本项目暂不采集 |
 | 内存上下限（`-Xms`、Metaspace、32 位 `-Xss`） | 可配置 | 只设置 `-Xmx`（`<=0` 用 2048） | 设置界面当前只提供最大内存 |
-| 版本隔离（`--gameDir` 指向 `versions/<id>`） | 默认隔离 | 不隔离，`--gameDir` 与 `${game_directory}` 都是 `.minecraft` | 计划在 M5 实例独立设置中实现，见 `docs/PLAN.md` |
-| 自定义分辨率 / 快速进入（quick play） | 支持 | 未实现，`has_custom_resolution` 等特性恒为 false | 设置与实例操作入口尚未实现 |
+| 版本隔离（`--gameDir` 指向 `versions/<id>`） | 默认隔离 | 默认隔离，可在实例独立设置里关闭（见 `docs/M5.md` §3） | 与 HMCL 一致 |
+| 自定义分辨率 / 快速进入（quick play） | 支持 | 自定义分辨率在实例设置里给出宽高后启用；快速进入未实现，`has_quick_plays_support` 等特性恒为 false | 快速进入还没有入口 |
 | 前置 / 后置命令、`INST_NAME` 等环境变量、进程优先级、`javaw` 开关、渲染后端 | 支持 | 未实现，游戏进程继承启动器环境 | 功能范围内暂无需求 |
 | macOS 非 ASCII natives 路径的临时符号链接、`-Xdock:*` | 支持 | 未实现 | 本项目当前只发布 Windows 版 |
 
@@ -88,12 +88,12 @@
 | `releaseTime` / `complianceLevel` | 已解析；实例页暂无展示字段 |
 | `arguments.jvm` 的 rules 与占位符全集 | 已对齐（`${launcher_name}` / `${launcher_version}` / `${classpath}` / `${classpath_separator}` / `${library_directory}` / `${natives_directory}` / `${version_name}` 等） |
 | 离线账号参数 | 与官方启动器一致，差异见 §2.1 |
-| 游戏目录 / 版本隔离 | 保持全局 `.minecraft`，`--gameDir` 与 `${game_directory}` 一致 |
+| 游戏目录 / 版本隔离 | 隔离开启时 `--gameDir` 与 `${game_directory}` 指向 `versions/<id>`，关闭时是 `.minecraft` |
 | rules 的 `os.name` / `os.arch` / `os.version` / `features` / 缺省 `action` | 已对齐（第 4、5 项）；`os.version` 在没有系统版本信息时忽略 |
 | natives 解压：`extract.exclude`、`META-INF/`、`.sha1`/`.git`、`${arch}`、架构过滤 | 已对齐（第 6、7 项） |
 | 进程：`cmd.Dir`、`CREATE_NO_WINDOW`、`javaw`、stdout/stderr 合并、`launch:done` 语义 | 已对齐；环境变量与优先级差异见 §2.1 |
 | 崩溃原因覆盖 | 已补齐常见项（第 12 项） |
 | 启动脚本引号、工作目录、`.bat` 编码 | 已对齐；引号规则与 HMCL 相同，反斜杠处理有注释说明（第 13 项） |
-| `Prepare` 校验（assets index、classpath、natives 包、版本 JSON、日志配置） | 日志配置改为「缺失时跳过参数并提示」（第 3 项），其余必要文件仍返回 `MissingFilesError` |
+| `Prepare` 校验（assets index、classpath、natives 包、版本 JSON、日志配置） | 日志配置按「缺失时跳过参数并提示」处理（第 3 项），其余必要文件仍返回 `MissingFilesError` |
 | 下载引擎（`Accept-Encoding`、状态码、重定向、超时、Range 降级、416、sha1、`.part` 侧车、校验器、协议校验、任务持久化、镜像回退、并发上限） | 已对齐；差异见 §2.2（第 14 项补齐 408 与 `Retry-After`） |
 | `RepairVersion`（版本 JSON、客户端 jar、依赖库、natives 包、资源索引 sha1、资源对象、虚拟资源、继承链） | 已补齐日志配置（第 1 项），其余与安装一致 |

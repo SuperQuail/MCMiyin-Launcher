@@ -3,10 +3,14 @@ import { describe, expect, it } from "vitest";
 import {
   cycleAccountId,
   cycleInstanceId,
+  defaultInstanceName,
+  duplicateInstanceName,
   filterInstances,
   findInstalledInstance,
   instanceSubtitle,
+  isInstanceNameTaken,
   pickLatestReleaseVersion,
+  validateInstanceName,
 } from "./instances";
 import type { Account, GameManifest, Instance } from "./types";
 
@@ -204,5 +208,40 @@ describe("启动区「开始游戏」挑最新正式版（对齐 HMCL launchNoGa
       }),
     ).toBe("");
     expect(pickLatestReleaseVersion(null)).toBe("");
+  });
+});
+
+describe("实例名称（安装向导与重命名共用）", () => {
+  it("默认名称：原版就是版本号，装了加载器的拼上加载器名", () => {
+    expect(defaultInstanceName("1.21.4", "vanilla")).toBe("1.21.4");
+    expect(defaultInstanceName("1.21.4", "fabric")).toBe("1.21.4-fabric");
+    expect(defaultInstanceName("", "fabric")).toBe("fabric");
+  });
+
+  it("复制实例的默认名称带 -copy 后缀", () => {
+    expect(duplicateInstanceName("1.21.4-fabric")).toBe("1.21.4-fabric-copy");
+  });
+
+  it("名称校验：空串、路径分隔符与非法字符都被拒绝", () => {
+    expect(validateInstanceName("1.21.4-fabric")).toBe("");
+    expect(validateInstanceName("my_game.v2")).toBe("");
+    expect(validateInstanceName("  ")).toBe("请输入实例名称");
+    expect(validateInstanceName("a/b")).toBe("名称不能包含路径分隔符");
+    expect(validateInstanceName("a\\b")).toBe("名称不能包含路径分隔符");
+    expect(validateInstanceName("中文名")).toBe("仅支持字母、数字与 . _ -");
+    expect(validateInstanceName("a b")).toBe("仅支持字母、数字与 . _ -");
+  });
+
+  it("重名检查不区分大小写", () => {
+    expect(isInstanceNameTaken("1.20.1-Fabric", ["1.20.1-fabric"])).toBe(true);
+    expect(isInstanceNameTaken("1.20.1-fabric-copy", ["1.20.1-fabric"])).toBe(false);
+    expect(isInstanceNameTaken("", ["1.20.1-fabric"])).toBe(false);
+  });
+});
+
+describe("装完选中的实例：实例 id 优先", () => {
+  it("安装事件给出实例 id 时直接命中该实例", () => {
+    const list = [...INSTANCES, makeInstance({ id: "1.21.4-fabric", name: "1.21.4-fabric", version: "1.21.4", loader: "fabric" })];
+    expect(findInstalledInstance(list, "1.21.4-fabric")?.id).toBe("1.21.4-fabric");
   });
 });

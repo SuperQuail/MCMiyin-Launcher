@@ -569,11 +569,16 @@ func TestListAcceptsNullFile(t *testing.T) {
 // Account 的 JSON 字段名是对前端的契约，改动要谨慎。
 func TestAccountJSONTags(t *testing.T) {
 	want := map[string]string{
-		"ID":       "id",
-		"Type":     "type",
-		"Name":     "name",
-		"UUID":     "uuid",
-		"Selected": "selected",
+		"ID":           "id",
+		"Type":         "type",
+		"Name":         "name",
+		"UUID":         "uuid",
+		"Selected":     "selected",
+		"AccessToken":  "access_token,omitempty",
+		"RefreshToken": "refresh_token,omitempty",
+		"ExpiresAt":    "expires_at,omitempty",
+		"AuthServer":   "auth_server,omitempty",
+		"ClientToken":  "client_token,omitempty",
 	}
 
 	typ := reflect.TypeOf(Account{})

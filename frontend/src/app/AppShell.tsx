@@ -75,7 +75,7 @@ export function AppShell() {
               {view === "home" && <HomeView />}
               {view === "instance" && <InstanceView onNavigate={go} />}
               {view === "instances" && <InstancesView onNavigate={go} />}
-              {view === "download" && <DownloadView />}
+              {view === "download" && <DownloadView onNavigate={go} />}
               {view === "accounts" && <AccountsView />}
               {view === "settings" && <SettingsView />}
             </div>

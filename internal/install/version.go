@@ -27,9 +27,13 @@ type assetIndexInfo struct {
 // library 是版本 JSON 里 libraries 数组的一项。
 type library struct {
 	Name string `json:"name"`
-	// URL 是库条目自身的仓库基址（Forge 等第三方仓库会写），下载信息里没有
-	// url 时用它拼 Maven 相对路径。
-	URL       string            `json:"url"`
+	// URL 是库条目自身的仓库基址（Forge / Fabric 等第三方仓库会写），下载信息里
+	// 没有 url 时用它拼 Maven 相对路径。
+	URL string `json:"url"`
+	// SHA1 / Size 是部分仓库（Fabric / Quilt 的 profile）直接写在库条目上的摘要与
+	// 文件大小；没有 downloads.artifact 时用它们校验下载结果。
+	SHA1      string            `json:"sha1"`
+	Size      int64             `json:"size"`
 	Downloads libraryDownloads  `json:"downloads"`
 	Natives   map[string]string `json:"natives"`
 	Rules     []rule            `json:"rules"`

@@ -24,9 +24,9 @@ const PROXY_OPTIONS: { value: ProxyMode; label: string; hint: string }[] = [
  * 启动器设置页（对齐 HMCL `SettingsPage`）：**纵向分组列表** ——
  * 分组小标题 + 每行左侧标题/副标题、右侧控件或开关。
  *
- * 五个分组：更新（检查 / 下载 / 安装 + 预发行开关 + 代理与镜像）、
- * 下载（多线程下载器 + 自定义链接 + 任务列表）、
- * 外观（自定义指针 + 背景缩略图网格）、游戏（目录 / Java / 内存 / 虚拟机参数）、关于。
+ * 六个分组：更新（检查 / 下载 / 安装 + 预发行开关 + 代理与镜像）、
+ * 下载（多线程下载器 + 自定义链接 + 任务列表）、外观（自定义指针 + 背景缩略图网格）、
+ * 账号（微软登录客户端 ID / CurseForge API Key）、游戏（目录 / Java / 内存 / 虚拟机参数）、关于。
  * 界面**固定夜间调色**，因此不提供主题选项。所有改动都提交到 `SaveSettings`，
  * 文本输入在失焦或回车时提交。
  */
@@ -43,6 +43,8 @@ export function SettingsView() {
   const [javaPath, setJavaPath] = useState(app.settings.java_path);
   const [memory, setMemory] = useState(String(app.settings.max_memory_mb));
   const [jvmArgs, setJvmArgs] = useState(joinJvmArgs(app.settings.jvm_args));
+  const [clientId, setClientId] = useState(app.settings.microsoft_client_id);
+  const [curseKey, setCurseKey] = useState(app.settings.curseforge_api_key);
 
   useEffect(() => {
     setProxyUrl(app.settings.network.proxy_url ?? "");
@@ -50,12 +52,16 @@ export function SettingsView() {
     setJavaPath(app.settings.java_path);
     setMemory(String(app.settings.max_memory_mb));
     setJvmArgs(joinJvmArgs(app.settings.jvm_args));
+    setClientId(app.settings.microsoft_client_id);
+    setCurseKey(app.settings.curseforge_api_key);
   }, [
     app.settings.network.proxy_url,
     app.settings.game_dir,
     app.settings.java_path,
     app.settings.max_memory_mb,
     app.settings.jvm_args,
+    app.settings.microsoft_client_id,
+    app.settings.curseforge_api_key,
   ]);
 
   const memoryNumber = Number.parseInt(memory, 10);
@@ -85,6 +91,16 @@ export function SettingsView() {
     const next = splitJvmArgs(jvmArgs);
     if (joinJvmArgs(next) === joinJvmArgs(app.settings.jvm_args)) return;
     void app.patchSettings({ jvm_args: next });
+  }
+
+  function commitClientId(): void {
+    if (clientId.trim() === app.settings.microsoft_client_id) return;
+    void app.patchSettings({ microsoft_client_id: clientId.trim() });
+  }
+
+  function commitCurseKey(): void {
+    if (curseKey.trim() === app.settings.curseforge_api_key) return;
+    void app.patchSettings({ curseforge_api_key: curseKey.trim() });
   }
 
   return (
@@ -239,6 +255,39 @@ export function SettingsView() {
         </div>
       </SettingGroup>
 
+      <SettingGroup title="账号">
+        <div className="set-list card">
+          <SettingRow title="微软登录客户端 ID" sub="微软账号登录所用的 Azure 应用 ID">
+            <Field>
+              <input
+                type="text"
+                placeholder="00000000-0000-0000-0000-000000000000"
+                value={clientId}
+                onChange={(event) => setClientId(event.target.value)}
+                onBlur={commitClientId}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") commitClientId();
+                }}
+              />
+            </Field>
+          </SettingRow>
+
+          <SettingRow title="CurseForge API Key" sub="浏览 CurseForge 远程内容时使用">
+            <Field>
+              <input
+                type="text"
+                value={curseKey}
+                onChange={(event) => setCurseKey(event.target.value)}
+                onBlur={commitCurseKey}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") commitCurseKey();
+                }}
+              />
+            </Field>
+          </SettingRow>
+        </div>
+      </SettingGroup>
+
       <SettingGroup title="游戏">
         <div className="set-list card">
           <SettingRow title="游戏目录">
@@ -254,6 +303,9 @@ export function SettingsView() {
                 }}
               />
             </Field>
+            <Button variant="tonal" onClick={() => void app.openGameDir()}>
+              打开
+            </Button>
           </SettingRow>
 
           <SettingRow title="Java 路径" sub="留空则自动探测">

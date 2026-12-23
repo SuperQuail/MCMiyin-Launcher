@@ -81,6 +81,35 @@ type library struct {
 	URL  string `json:"url"`
 }
 
+// ValidInstanceID 判断实例 id 是否合法：它会被直接当作目录名与文件名，
+// 因此不允许路径分隔符、盘符、「..」与控制字符。
+func ValidInstanceID(id string) bool {
+	if id == "" || id == "." || id == ".." {
+		return false
+	}
+	if strings.ContainsAny(id, `/\:`) || hasDrivePrefix(id) {
+		return false
+	}
+	if strings.Contains(id, "..") {
+		return false
+	}
+	for _, r := range id {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+// hasDrivePrefix 判断路径是否带 Windows 盘符（如 C:foo）。
+func hasDrivePrefix(path string) bool {
+	if len(path) < 2 || path[1] != ':' {
+		return false
+	}
+	c := path[0]
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
 // Scan 扫描 versionsDir 下的每个子目录，返回实例列表。
 //
 // 版本 JSON 的查找规则：优先 <目录名>/<目录名>.json，否则用目录里唯一的 *.json；

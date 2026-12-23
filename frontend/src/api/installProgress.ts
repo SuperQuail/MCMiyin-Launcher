@@ -38,7 +38,10 @@ export interface StageCount {
 
 /** 一次安装任务的状态（AppState 里只保留一条）。 */
 export interface InstallState {
+  /** 后端事件里的 `version`：原版安装是版本号，带加载器的安装是实例 id。 */
   version: string;
+  /** 发起这次安装的游戏版本号；安装弹窗按它匹配任务。 */
+  versionId: string;
   /** 当前阶段（`manifest` … `done`）；还没收到进度时是空串。 */
   stage: string;
   message: string;

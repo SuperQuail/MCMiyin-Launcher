@@ -8,6 +8,12 @@ import { useAppState, type ViewId } from "../../state/AppState";
 import { Button, Field } from "../../ui";
 import { FloatingMenu, type MenuEntry } from "../../app/FloatingMenu";
 import { Icon } from "../../app/icons";
+import { useModpackImport } from "../download/ModpackImport";
+import {
+  InstanceDeleteSheet,
+  InstanceNameSheet,
+  type InstanceAction,
+} from "./InstanceActionSheets";
 import "./instances.css";
 
 /** 搜索防抖时长（对齐 HMCL `GameListPage` 的 100ms `PauseTransition`）。 */
@@ -43,7 +49,10 @@ export function InstancesView({ onNavigate }: { onNavigate: (view: ViewId) => vo
   const [query, setQuery] = useState("");
   const [debounced, setDebounced] = useState("");
   const [menu, setMenu] = useState<MenuState | null>(null);
+  /** 管理菜单里需要弹窗确认的动作（重命名 / 复制 / 删除）。 */
+  const [action, setAction] = useState<InstanceAction | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const modpack = useModpackImport();
   const selectedId = app.settings.selected_instance;
   const closeMenu = useCallback(() => setMenu(null), []);
   /** 选中行的节点：切换选中项后滚动到它。 */
@@ -88,7 +97,6 @@ export function InstancesView({ onNavigate }: { onNavigate: (view: ViewId) => vo
 
   /** 管理菜单的条目：顺序与中文文案取自 HMCL `GameListCell.createPopup`。 */
   function menuItems(instance: Instance): MenuEntry[] {
-    const placeholder = () => app.notify("info", "功能开发中");
     return [
       { id: "test", label: "测试游戏", onSelect: () => void app.testGame(instance.id) },
       {
@@ -97,12 +105,28 @@ export function InstancesView({ onNavigate }: { onNavigate: (view: ViewId) => vo
         onSelect: () => void app.generateLaunchScript(instance.id),
       },
       { id: "sep-1", separator: true },
-      { id: "rename", label: "重命名该实例", onSelect: placeholder },
-      { id: "duplicate", label: "复制游戏实例", onSelect: placeholder },
-      { id: "remove", label: "删除该实例", onSelect: placeholder },
-      { id: "export", label: "导出整合包", onSelect: placeholder },
+      {
+        id: "rename",
+        label: "重命名该实例",
+        onSelect: () => setAction({ kind: "rename", instance }),
+      },
+      {
+        id: "duplicate",
+        label: "复制游戏实例",
+        onSelect: () => setAction({ kind: "duplicate", instance }),
+      },
+      {
+        id: "remove",
+        label: "删除该实例",
+        onSelect: () => setAction({ kind: "delete", instance }),
+      },
+      { id: "export", label: "导出整合包", onSelect: () => void app.exportModpack(instance.id) },
       { id: "sep-2", separator: true },
-      { id: "folder", label: "实例运行文件夹", onSelect: placeholder },
+      {
+        id: "folder",
+        label: "实例运行文件夹",
+        onSelect: () => void app.openInstanceFolder(instance.id),
+      },
       { id: "sep-3", separator: true },
       { id: "manage", label: "实例管理", onSelect: () => openManage(instance) },
     ];
@@ -139,7 +163,7 @@ export function InstancesView({ onNavigate }: { onNavigate: (view: ViewId) => vo
               <Icon name="download" />
               安装新游戏
             </Button>
-            <Button variant="tonal" onClick={() => app.notify("info", "功能开发中")}>
+            <Button variant="tonal" loading={modpack.busy} onClick={() => void modpack.start()}>
               <Icon name="import" />
               安装整合包
             </Button>
@@ -249,6 +273,26 @@ export function InstancesView({ onNavigate }: { onNavigate: (view: ViewId) => vo
           y={menu.y}
           items={menuItems(menu.instance)}
           onClose={closeMenu}
+        />
+      )}
+
+      {modpack.sheet}
+
+      {action?.kind === "delete" && (
+        <InstanceDeleteSheet
+          key={action.instance.id}
+          instance={action.instance}
+          onClose={() => setAction(null)}
+        />
+      )}
+
+      {(action?.kind === "rename" || action?.kind === "duplicate") && (
+        <InstanceNameSheet
+          key={action.kind + action.instance.id}
+          mode={action.kind}
+          instance={action.instance}
+          existing={app.instances.map((item) => item.id)}
+          onClose={() => setAction(null)}
         />
       )}
     </div>

@@ -1,8 +1,14 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
-import { DECOR, formatDate, loaderIcon, loaderLabel, MIYIN } from "../../api/art";
-import { useAppState, type ViewId } from "../../state/AppState";
+import { DECOR, formatBytes, formatDate, loaderIcon, loaderLabel, MIYIN } from "../../api/art";
+import { api } from "../../api/bridge";
+import type { ContentTab } from "../../api/instanceContent";
+import type { InstanceDetail } from "../../api/types";
+import { errorText, useAppState, type ViewId } from "../../state/AppState";
 import { Button, Choice } from "../../ui";
+import { InstanceContentPanel } from "./InstanceContentPanel";
+import { InstanceSettingsPanel } from "./InstanceSettingsPanel";
+import { InstallersPanel } from "./InstallersPanel";
 import "./instance.css";
 
 /** 实例设置页的页签（顺序与中文文案取自 HMCL `GameInstancePage`）。 */
@@ -19,28 +25,53 @@ const TABS = [
 
 type TabId = (typeof TABS)[number]["value"];
 
-/** 每个页签的占位文案与配图。 */
-const TAB_PLACEHOLDER: Record<TabId, { art: string; text: string }> = {
-  settings: { art: DECOR.craftTable, text: "" },
-  installers: { art: DECOR.furnace, text: "已安装的加载器。" },
-  mods: { art: DECOR.chest, text: "实例 mods 目录下的模组。" },
-  resourcepacks: { art: DECOR.unknownPack, text: "实例资源包。" },
-  saves: { art: DECOR.grass, text: "实例存档。" },
-  schematics: { art: DECOR.craftTable, text: "实例 schematics 目录下的原理图。" },
-  screenshots: { art: DECOR.command, text: "实例 screenshots 目录的图片。" },
-  servers: { art: DECOR.unknownServer, text: "servers.dat 中的服务器。" },
-};
+/** 内容类页签（走 `InstanceContentPanel`）。 */
+const CONTENT_TABS: ContentTab[] = [
+  "mods",
+  "resourcepacks",
+  "saves",
+  "screenshots",
+  "servers",
+  "schematics",
+];
+
+function isContentTab(tab: TabId): tab is ContentTab {
+  return (CONTENT_TABS as string[]).includes(tab);
+}
 
 /**
  * 实例设置页（对齐 HMCL `GameInstancePage`）：**顶部横向页签** + 下方内容。
  *
  * 页签复用控件层的 `Choice`（原生 radio，自带键盘与读屏支持），横向 tab 外观
- * 由 `.tabs` 的布局 CSS 实现。目前只有「游戏设置」有真实数据，其余为占位。
+ * 由 `.tabs` 的布局 CSS 实现。顶部实例卡的数据来自 `GetInstanceDetail`
+ * （加载器、Java 版本与占用体积）；各页签分别渲染独立设置、加载器列表与内容清单。
  */
 export function InstanceView({ onNavigate }: { onNavigate: (view: ViewId) => void }) {
   const app = useAppState();
   const [tab, setTab] = useState<TabId>("settings");
   const instance = app.selectedInstance;
+  const instanceId = instance?.id ?? "";
+
+  const [detail, setDetail] = useState<InstanceDetail | null>(null);
+
+  const loadDetail = useCallback(async () => {
+    if (!instanceId) {
+      setDetail(null);
+      return;
+    }
+    try {
+      setDetail(await api.getInstanceDetail(instanceId));
+    } catch (error) {
+      app.notify("error", "读取实例详情失败：" + errorText(error));
+    }
+    // notify 是稳定引用，不参与依赖
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [instanceId]);
+
+  useEffect(() => {
+    setDetail(null);
+    void loadDetail();
+  }, [loadDetail]);
 
   if (!instance) {
     return (
@@ -59,8 +90,17 @@ export function InstanceView({ onNavigate }: { onNavigate: (view: ViewId) => voi
     );
   }
 
+  const info = detail && detail.instance.id === instance.id ? detail : null;
   const badge = loaderIcon(instance.loader);
-  const placeholder = TAB_PLACEHOLDER[tab];
+  const installed = info?.loaders ?? [];
+  const loaderText =
+    installed.length > 0
+      ? installed.map((item) => [loaderLabel(item.kind), item.version].filter(Boolean).join(" ")).join(" · ")
+      : loaderLabel(instance.loader);
+  const metaParts = [instance.version, loaderText];
+  if (info?.java_major) metaParts.push("Java " + info.java_major);
+  if (info?.size_bytes) metaParts.push(formatBytes(info.size_bytes));
+  if (instance.last_played) metaParts.push("上次游玩 " + formatDate(instance.last_played));
 
   return (
     <div className="page instance">
@@ -77,10 +117,12 @@ export function InstanceView({ onNavigate }: { onNavigate: (view: ViewId) => voi
         </span>
         <span className="inst-head__text">
           <span className="inst-head__name">{instance.name}</span>
-          <span className="inst-head__meta">
-            {instance.version} · {loaderLabel(instance.loader)}
-            {instance.last_played ? " · 上次游玩 " + formatDate(instance.last_played) : ""}
-          </span>
+          <span className="inst-head__meta">{metaParts.join(" · ")}</span>
+          {instance.path && (
+            <span className="inst-head__path" title={instance.path}>
+              {instance.path}
+            </span>
+          )}
         </span>
         <Button variant="outline" onClick={() => onNavigate("instances")}>
           实例管理
@@ -97,49 +139,20 @@ export function InstanceView({ onNavigate }: { onNavigate: (view: ViewId) => voi
         />
       </div>
 
-      {tab === "settings" ? (
-        <section className="panel card inst-panel">
-          <header className="panel__head">
-            <h4 className="panel__title">游戏设置</h4>
-          </header>
-          <dl className="kv">
-            <dt>实例名称</dt>
-            <dd>{instance.name}</dd>
-            <dt>游戏版本</dt>
-            <dd>{instance.version}</dd>
-            <dt>加载器</dt>
-            <dd>{loaderLabel(instance.loader)}</dd>
-            {instance.java_major ? (
-              <>
-                <dt>Java 版本</dt>
-                <dd>Java {instance.java_major}</dd>
-              </>
-            ) : null}
-            <dt>游戏目录</dt>
-            <dd className="kv__path">{app.settings.game_dir || "（未设置）"}</dd>
-            <dt>实例路径</dt>
-            <dd className="kv__path">{instance.path}</dd>
-            <dt>Java 路径</dt>
-            <dd className="kv__path">{app.settings.java_path || "（自动探测）"}</dd>
-            <dt>最大内存</dt>
-            <dd>{app.settings.max_memory_mb} MB</dd>
-          </dl>
-          <div className="row-actions">
-            <Button variant="tonal" onClick={() => app.notify("info", "功能开发中")}>
-              独立设置
-            </Button>
-            <Button variant="outline" onClick={() => app.notify("info", "功能开发中")}>
-              打开目录
-            </Button>
-            <Button onClick={() => onNavigate("settings")}>全局游戏设置</Button>
-          </div>
-        </section>
-      ) : (
-        <div className="empty card">
-          <img className="empty__art empty__art--sm" src={placeholder.art} alt="" aria-hidden="true" />
-          <h3 className="empty__title">{TABS.find((item) => item.value === tab)?.label}</h3>
-          <p className="empty__text">{placeholder.text}</p>
-        </div>
+      {tab === "settings" && (
+        <InstanceSettingsPanel instanceId={instance.id} onSaved={() => void loadDetail()} />
+      )}
+
+      {tab === "installers" && (
+        <InstallersPanel
+          instanceId={instance.id}
+          loaders={info?.loaders ?? []}
+          onChanged={() => void loadDetail()}
+        />
+      )}
+
+      {isContentTab(tab) && (
+        <InstanceContentPanel key={instance.id + tab} instanceId={instance.id} tab={tab} />
       )}
     </div>
   );

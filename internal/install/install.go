@@ -3,9 +3,13 @@
 // 下载并解压 natives，最终在游戏目录里拼出与官方启动器 / HMCL 一致的
 // .minecraft 目录布局。
 //
-// 本包不含任何网络实现：所有下载都委托给 Fetcher 接口（由 internal/download 的
-// 多线程下载器实现），因此本包只依赖标准库，也便于用假 Fetcher 做单元测试。
-// 开启 Options.UseMirrors 时优先走 BMCLAPI 镜像，镜像失败自动回退官方 URL。
+// 本包不含下载实现：所有文件下载都委托给 Fetcher 接口（由 internal/download 的
+// 多线程下载器实现），因此便于用假 Fetcher 做单元测试。开启 Options.UseMirrors 时
+// 优先走 BMCLAPI 镜像，镜像失败自动回退官方 URL。
+//
+// 加载器安装（InstallGame）在同一个流水线上接着装加载器：Fabric / Quilt /
+// LegacyFabric 走 meta 的 profile JSON 接口（internal/modloader），Forge / NeoForge
+// 下载安装器 jar 并调用 Java 执行 --installClient。
 //
 // 目录布局（GameDir 即 .minecraft）：
 //
@@ -32,12 +36,14 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/SuperQuail/MCMiyin-Launcher/internal/modloader"
 )
 
 // 阶段名常量，取值即 StageProgress.Stage。
 //
-// 一次成功的安装会依次经过：manifest → version → client → libraries →
-// natives → assets → done。
+// 一次成功的原版安装会依次经过：manifest → version → client → libraries →
+// natives → assets → done；安装加载器时在 done 之前多一段 loader。
 const (
 	StageManifest  = "manifest"  // 拉取版本清单并定位目标版本
 	StageVersion   = "version"   // 下载并解析版本描述文件
@@ -45,6 +51,7 @@ const (
 	StageLibraries = "libraries" // 下载依赖库
 	StageNatives   = "natives"   // 下载并解压 natives
 	StageAssets    = "assets"    // 下载资源索引与资源对象
+	StageLoader    = "loader"    // 下载并安装加载器（Fabric / Forge 等）
 	StageDone      = "done"      // 安装完成
 )
 
@@ -62,6 +69,16 @@ type Fetcher interface {
 type Options struct {
 	// UseMirrors 为 true 时优先使用 BMCLAPI 镜像下载，失败回退官方 URL。
 	UseMirrors bool
+	// Loader 是加载器元数据客户端；nil 时使用直连官方源的默认客户端。
+	Loader *modloader.Client
+	// JavaPath 是用户指定的 java 可执行文件，运行 Forge / NeoForge 安装器时使用；
+	// 空表示按版本要求自动探测。
+	JavaPath string
+	// JavaFor 选择运行安装器所需的 Java；nil 时按版本要求自动探测。
+	JavaFor func(requiredMajor int) (string, error)
+	// RunInstaller 运行 Forge / NeoForge 安装器；nil 时执行
+	// `java -jar <安装器> --installClient <游戏目录>`。
+	RunInstaller InstallerRunner
 }
 
 // StageProgress 是一次安装进度事件。
@@ -138,6 +155,20 @@ func (i *Installer) InstallVersion(ctx context.Context, versionID string, onProg
 	stopTicker := p.startTicker()
 	defer stopTicker()
 
+	if err := i.installVanilla(ctx, p, id); err != nil {
+		return err
+	}
+	// 先停掉速度采样（收尾后不该再补发周期事件），再发最后一条。
+	stopTicker()
+	p.finish()
+	return nil
+}
+
+// installVanilla 执行原版安装的全部阶段（不含收尾的 done 事件）。
+//
+// 单独拆出来是为了让 InstallGame 在同一个进度序列里先装原版、再装加载器，
+// 最后只发一条 done。
+func (i *Installer) installVanilla(ctx context.Context, p *progressEmitter, id string) error {
 	// 阶段 1：版本清单 —— 定位目标版本，并取到版本 JSON 的 sha1。
 	p.emit(StageManifest, "拉取版本清单", 0, 1)
 	manifest, err := i.fetchManifest(ctx)
@@ -179,13 +210,7 @@ func (i *Installer) InstallVersion(ctx context.Context, versionID string, onProg
 		return err
 	}
 	// 阶段 6：资源索引与资源对象。
-	if err := i.downloadAssets(ctx, p, version); err != nil {
-		return err
-	}
-	// 阶段 7：完成。先停掉速度采样（收尾后不该再补发周期事件），再发最后一条。
-	stopTicker()
-	p.finish()
-	return nil
+	return i.downloadAssets(ctx, p, version)
 }
 
 // check 校验安装器的基本前提。
@@ -312,6 +337,14 @@ func (i *Installer) libraryPlan(v versionJSON) ([]libraryDownload, error) {
 		if rel == "" {
 			// 既没有 artifact.path 也没有可用的 Maven 坐标：没有可下载的内容。
 			continue
+		}
+		// 没有 downloads.artifact 的库（Fabric / Quilt 的 profile）：摘要与大小写在
+		// 库条目上，有就用来校验下载结果。
+		if sha1 == "" {
+			sha1 = strings.TrimSpace(lib.SHA1)
+		}
+		if size == 0 {
+			size = lib.Size
 		}
 		url = libraryURL(lib, url, rel)
 		dest, err := resolveUnder(root, rel)

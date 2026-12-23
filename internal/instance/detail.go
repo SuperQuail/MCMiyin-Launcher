@@ -1,0 +1,278 @@
+package instance
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/SuperQuail/MCMiyin-Launcher/internal/game"
+	"github.com/SuperQuail/MCMiyin-Launcher/internal/java"
+)
+
+// InstalledLoader 是实例版本链上识别出的一个加载器。
+type InstalledLoader struct {
+	// Kind 加载器类型：fabric / quilt / legacyfabric / forge / neoforge /
+	// optifine / cleanroom。
+	Kind string `json:"kind"`
+	// Version 加载器版本号（解析不出时为空）。
+	Version string `json:"version"`
+	// ID 识别出该加载器的版本 id。
+	ID string `json:"id"`
+}
+
+// InstanceDetail 是实例设置页需要的实例详情。
+type InstanceDetail struct {
+	Instance game.Instance `json:"instance"`
+	// JavaMajor 版本描述文件要求的 Java 主版本（0 表示未写明）。
+	JavaMajor int `json:"java_major"`
+	// JavaRequirementMajor 按游戏版本号推断的 Java 主版本。
+	JavaRequirementMajor int              `json:"java_requirement_major"`
+	Settings             InstanceSettings `json:"settings"`
+	// Loaders 版本链上识别出的加载器（子版本在前）。
+	Loaders []InstalledLoader `json:"loaders"`
+	// ContentCounts 各类内容的数量：mods / resourcepacks / shaderpacks /
+	// worlds / screenshots。
+	ContentCounts map[string]int `json:"content_counts"`
+	// SizeBytes 实例目录大小（字节，尽力统计）。
+	SizeBytes int64 `json:"size_bytes"`
+}
+
+// Detail 返回实例详情：扫描结果、加载器、独立设置、内容数量与目录大小。
+func (m *Manager) Detail(id string) (InstanceDetail, error) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return InstanceDetail{}, fmt.Errorf("未指定实例")
+	}
+	if !game.ValidInstanceID(id) {
+		return InstanceDetail{}, fmt.Errorf("实例 id %q 非法", id)
+	}
+	instances, err := game.Scan(m.versionsDir())
+	if err != nil {
+		return InstanceDetail{}, err
+	}
+	var found *game.Instance
+	for i := range instances {
+		if instances[i].ID == id {
+			found = &instances[i]
+			break
+		}
+	}
+	if found == nil {
+		return InstanceDetail{}, fmt.Errorf("未找到实例 %s", id)
+	}
+
+	settings, err := m.store.Get(id)
+	if err != nil {
+		settings = DefaultSettings()
+	}
+	chain := m.versionChain(id)
+
+	content, err := m.Content(id)
+	if err != nil {
+		return InstanceDetail{}, err
+	}
+	counts := map[string]int{
+		KindMods:         len(content.Mods),
+		KindResourcePack: len(content.ResourcePacks),
+		KindShaderPack:   len(content.ShaderPacks),
+		KindWorlds:       len(content.Worlds),
+		KindScreenshots:  len(content.Screenshots),
+	}
+
+	return InstanceDetail{
+		Instance:             *found,
+		JavaMajor:            found.JavaMajor,
+		JavaRequirementMajor: java.RequiredMajorForGameVersion(found.Version),
+		Settings:             settings,
+		Loaders:              detectLoaders(chain),
+		ContentCounts:        counts,
+		SizeBytes:            dirSize(found.Path),
+	}, nil
+}
+
+// chainEntry 是继承链上的一环。
+type chainEntry struct {
+	id      string
+	version versionJSON
+}
+
+// versionChain 沿 inheritsFrom 读取实例的版本描述链（子在前、根在后）。
+// 读取失败或环形继承时返回已经读到的部分，不报错。
+func (m *Manager) versionChain(id string) []chainEntry {
+	chain := make([]chainEntry, 0, 4)
+	seen := make(map[string]bool, 4)
+	current := id
+	for depth := 0; depth < maxChainDepth; depth++ {
+		if current == "" || seen[current] {
+			break
+		}
+		seen[current] = true
+		path, ok := versionJSONPath(m.InstanceDir(current), current)
+		if !ok {
+			break
+		}
+		v, err := readVersionJSON(path)
+		if err != nil {
+			break
+		}
+		chain = append(chain, chainEntry{id: current, version: v})
+		current = strings.TrimSpace(v.InheritsFrom)
+	}
+	return chain
+}
+
+// detectLoaders 从版本链上识别加载器：每一环独立判定，识别出的加载器按
+// 「子版本在前」的顺序返回（例如 Fabric + OptiFine 的实例会得到两条）。
+func detectLoaders(chain []chainEntry) []InstalledLoader {
+	out := make([]InstalledLoader, 0, 2)
+	seen := map[string]bool{}
+	mcVersion := ""
+	if len(chain) > 0 {
+		mcVersion = chain[len(chain)-1].id
+	}
+	for _, entry := range chain {
+		loader, ok := detectLoaderOfEntry(entry.id, entry.version.Libraries, mcVersion)
+		if !ok {
+			continue
+		}
+		key := loader.Kind + "/" + loader.ID
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, loader)
+	}
+	return out
+}
+
+// detectLoaderOfEntry 判定单条版本描述属于哪种加载器并解析版本号。
+//
+// 判定顺序与 internal/game 的实例扫描一致：neoforge → forge → legacyfabric →
+// fabric → quilt → optifine → cleanroom。版本号优先从库的 Maven 坐标里取
+// （net.fabricmc:fabric-loader:<版本>），其次从版本 id 里取。Forge 的库版本带
+// 游戏版本前缀（1.20.1-47.2.0），这里去掉前缀只留加载器版本。
+func detectLoaderOfEntry(id string, libs []versionLibrary, mcVersion string) (InstalledLoader, bool) {
+	lowerID := strings.ToLower(strings.TrimSpace(id))
+
+	libNames := make([]string, 0, len(libs))
+	libURLs := make([]string, 0, len(libs))
+	for _, lib := range libs {
+		libNames = append(libNames, strings.ToLower(strings.TrimSpace(lib.Name)))
+		libURLs = append(libURLs, strings.ToLower(strings.TrimSpace(lib.URL)))
+	}
+	joinedNames := strings.Join(libNames, "\n")
+	joinedURLs := strings.Join(libURLs, "\n")
+
+	hasLibPrefix := func(prefix string) bool {
+		for _, name := range libNames {
+			if strings.HasPrefix(name, prefix) {
+				return true
+			}
+		}
+		return false
+	}
+	// libVersion 取坐标里 group:artifact 匹配的那条库的版本段（第 3 段）。
+	libVersion := func(prefix string) string {
+		for _, lib := range libs {
+			name := strings.TrimSpace(lib.Name)
+			lower := strings.ToLower(name)
+			if !strings.HasPrefix(lower, prefix) {
+				continue
+			}
+			parts := strings.Split(name, ":")
+			if len(parts) >= 3 {
+				return stripMCVersion(strings.TrimSpace(parts[2]), mcVersion)
+			}
+		}
+		return ""
+	}
+
+	switch {
+	case hasLibPrefix("net.neoforged") || strings.Contains(lowerID, "neoforge"):
+		version := libVersion("net.neoforged:neoforge:")
+		if version == "" {
+			version = libVersion("net.neoforged:forge:")
+		}
+		if version == "" {
+			version = idSuffix(id, "neoforge-")
+		}
+		return InstalledLoader{Kind: "neoforge", Version: version, ID: id}, true
+
+	case hasLibPrefix("net.minecraftforge") || (strings.Contains(lowerID, "forge") && !strings.Contains(lowerID, "neo")):
+		version := libVersion("net.minecraftforge:forge:")
+		if version == "" {
+			version = libVersion("net.minecraftforge:fmlloader:")
+		}
+		if version == "" {
+			version = idSuffix(id, "forge-")
+		}
+		return InstalledLoader{Kind: "forge", Version: version, ID: id}, true
+
+	case strings.Contains(lowerID, "legacyfabric") ||
+		strings.Contains(joinedNames, "legacyfabric") ||
+		strings.Contains(joinedURLs, "legacyfabric"):
+		version := libVersion("net.fabricmc:fabric-loader:")
+		if version == "" {
+			version = idSuffix(id, "fabric-loader-")
+		}
+		return InstalledLoader{Kind: "legacyfabric", Version: version, ID: id}, true
+
+	case hasLibPrefix("net.fabricmc:fabric-loader"):
+		version := libVersion("net.fabricmc:fabric-loader:")
+		if version == "" {
+			version = idSuffix(id, "fabric-loader-")
+		}
+		return InstalledLoader{Kind: "fabric", Version: version, ID: id}, true
+
+	case hasLibPrefix("org.quiltmc"):
+		version := libVersion("org.quiltmc:quilt-loader:")
+		if version == "" {
+			version = idSuffix(id, "quilt-loader-")
+		}
+		return InstalledLoader{Kind: "quilt", Version: version, ID: id}, true
+
+	case strings.Contains(lowerID, "optifine") || strings.Contains(joinedNames, "optifine"):
+		version := libVersion("optifine:optifine:")
+		if version == "" {
+			version = idSuffix(id, "optifine_")
+		}
+		if version == "" {
+			version = idSuffix(id, "optifine-")
+		}
+		return InstalledLoader{Kind: "optifine", Version: version, ID: id}, true
+
+	case strings.Contains(lowerID, "cleanroom") || strings.Contains(joinedNames, "cleanroom"):
+		return InstalledLoader{Kind: "cleanroom", Version: "", ID: id}, true
+	}
+	return InstalledLoader{}, false
+}
+
+// stripMCVersion 去掉加载器版本号前面的游戏版本前缀（1.20.1-47.2.0 → 47.2.0）。
+func stripMCVersion(version, mcVersion string) string {
+	if mcVersion == "" {
+		return version
+	}
+	prefix := mcVersion + "-"
+	if strings.HasPrefix(version, prefix) {
+		return strings.TrimPrefix(version, prefix)
+	}
+	return version
+}
+
+// idSuffix 取版本 id 里某个标记之后的部分（标记本身不区分大小写），
+// 找不到标记时返回空串。
+func idSuffix(id, marker string) string {
+	lower := strings.ToLower(id)
+	idx := strings.Index(lower, strings.ToLower(marker))
+	if idx < 0 {
+		return ""
+	}
+	rest := strings.TrimSpace(id[idx+len(marker):])
+	// Fabric 的版本 id 形如 fabric-loader-0.15.11-1.20.1：取到下一个 '-' 之前。
+	if strings.HasPrefix(strings.ToLower(marker), "fabric-loader-") ||
+		strings.HasPrefix(strings.ToLower(marker), "quilt-loader-") {
+		if cut := strings.Index(rest, "-"); cut > 0 {
+			return rest[:cut]
+		}
+	}
+	return rest
+}

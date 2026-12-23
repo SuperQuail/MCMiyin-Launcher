@@ -96,10 +96,12 @@ type Fetcher interface {
 | 6 | `assets` | 下日志配置（`logging.client`），再下资源索引，然后**并发**下资源对象（sha1 = hash），必要时重建虚拟资源 | `assets/log_configs/`、`assets/indexes/`、`assets/objects/`、`assets/virtual/`、`resources/` | 索引 0/1 → **对象个数** |
 | 7 | `done` | 收尾 | — | 1/1，`Message = "安装完成"` |
 
+`InstallGame` 在 `done` 之前多一段 `loader`（见 §6.1），其余阶段与原版安装完全相同。
+
 ```go
 type StageProgress struct {
 	Version string // 版本 id
-	Stage   string // manifest / version / client / libraries / assets / natives / done
+	Stage   string // manifest / version / client / libraries / natives / assets / loader / done
 	Message string // 简短书面中文，如 "下载依赖库 3/12"
 	Done    int64  // 当前阶段已完成数
 	Total   int64  // 当前阶段总数（0 表示不确定）
@@ -260,6 +262,11 @@ type StageProgress struct {
 | 没有 `artifact`，但有 `natives` 映射或 `downloads.classifiers` | **纯 natives 库**：跳过，交给 `natives` 阶段按当前平台的分类器下载 |
 | `downloads` 完全为空（legacy 只写了 `name`） | 按 Maven 坐标推导路径，从 `libraries.minecraft.net` 下载 |
 
+第三方仓库的库条目（Fabric / Quilt 的 profile）把摘要与文件大小直接写在库条目上
+（顶层 `sha1` / `size`）而不是 `downloads.artifact` 里：`libraryPlan` 在缺少
+`downloads.artifact` 时用它们校验下载结果并计入聚合字节。库条目的 `url` 是仓库基址，
+按 Maven 相对路径拼接后直连（这类地址不在镜像表里，不走 BMCLAPI）。
+
 为什么第二档必须跳过：1.7.10 的 `org.lwjgl.lwjgl:lwjgl-platform:2.9.1` 在版本 JSON 里只有
 `downloads.classifiers`（`natives-linux` / `natives-osx` / `natives-windows`）与 `natives` 映射，
 **没有 `artifact`**。按 Maven 坐标推导出的 `lwjgl-platform-2.9.1.jar` 在镜像与官方都不存在，
@@ -338,6 +345,9 @@ HMCL 任务列表底部的「已下载 / 总量 + 聚合速度」。
 - 继承链按 `inheritsFrom` 加载（深度上限 16，环形继承报错）：libraries 子在前、父在后，按
   `group:artifact[:classifier]` 去重；客户端 jar 与资源索引取根版本的字段；实例自带
   `versions/<id>/<id>.jar` 时以它为准，没有才检查根版本的 jar。
+- 加载器实例（Fabric / Quilt / Forge / NeoForge）不需要特殊处理：加载器库的地址来自库条目的
+  `url` 基址或 `downloads.artifact`，摘要与大小取 `downloads.artifact` 或库条目上的 `sha1` /
+  `size`；没有摘要时只按存在性判定。
 - natives 包只补下载、**不解压**：解压归启动流程（`launch.Prepare` 的 `prepareNativesDir`）。
 - 资源索引带 `virtual` / `map_to_resources` 时调用 `rebuildVirtualAssets` 补虚拟资源目录；
   虚拟资源齐全时不重复复制，也不发阶段事件。
@@ -443,31 +453,40 @@ BMCLAPI 资源变化重启（分片请求收到 416 或 `Content-Range` 总长�
 
 ---
 
-## 6. 扩展点
+## 6. 加载器安装与扩展点
 
-### 6.1 加载器（Fabric / Quilt / Forge / NeoForge）
+### 6.1 加载器安装（`InstallGame`）
 
-原版安装完后，加载器安装是**再往后追加的阶段**，复用同一个 `Installer`（同一个 `GameDir`、
-同一个 `Fetcher`、同一套镜像回退）：
+`Installer.InstallGame(ctx, req, onProgress)` 先装原版、再装加载器，全部阶段串在一条进度序列里
+（`manifest → version → client → libraries → natives → assets → loader → done`）。请求体与实例 id
+规则见 `docs/M5.md` §1.2；加载器的版本清单与 profile 元数据由 `internal/modloader` 提供（直连
+各官方 meta / maven，不走 BMCLAPI）。
 
-- **Fabric / Quilt / LegacyFabric**：调各自的 meta API 取 profile JSON，下载加载器库，
-  生成 `versions/<自定义 id>/<id>.json`（带 `inheritsFrom: <原版 id>`）与 `libraries/` 下的 jar。
-  这类实例的版本目录名与原版 id 不同，`internal/game` 靠 `inheritsFrom` 回溯真实版本号。
-- **Forge / NeoForge**：下载安装器 jar，交给 `internal/java` + `internal/launch` 的进程器以
-  `--installClient <GameDir>` 运行，产物同样是一个 `inheritsFrom` 的版本 JSON。
-- 建议在 `Stage*` 常量后追加 `StageLoader = "loader"`、`StageModpack = "modpack"`，
-  `StageProgress` 结构不用改；前端按 `Stage` 前缀区分「原版 / 加载器」即可。
-- 加载器阶段同样调用 `fetchWithFallback`，因此 BMCLAPI 镜像与官方回退自动生效（Forge 的 maven
-  地址 `https://maven.minecraftforge.net/…` 目前不在镜像表里，要镜像就扩 `mirrorRules`）。
+- **Fabric / Quilt / LegacyFabric**：调各自的 meta profile 接口取一份完整的版本 JSON，把其中
+  的依赖库下载到共享的 `libraries/`（库条目的 `url` 基址 + Maven 相对路径，摘要与大小取库条目
+  上的 `sha1` / `size`），再写出 `versions/<实例id>/<实例id>.json`：`id` 改成实例 id、
+  `inheritsFrom` 改成 `<原版 id>`，`mainClass` / `arguments` / `libraries` 原样保留。这类实例的
+  版本目录名与原版 id 不同，`internal/game` 靠 `inheritsFrom` 回溯真实版本号。
+- **Forge / NeoForge**：下载安装器 jar 到临时目录，按目标版本要求选 Java
+  （`java.RequiredMajorForGameVersion`），以 `java -jar <安装器> --installClient <游戏目录>` 运行
+  （工作目录为游戏目录，stdout/stderr 合并捕获，失败时错误带最后 5 行输出）；安装器要求游戏目录里
+  存在 `launcher_profiles.json`，缺失时先写一份最小内容。运行前后对比 `versions/` 目录快照识别
+  安装器生成的版本目录，把它改名为 `versions/<实例id>/` 并同步版本 JSON 的 `id` 与 jar 文件名。
+  临时安装器 jar 用完删除。
+- **失败清理**：加载器阶段失败时删除本次创建的实例目录与安装器新建的版本目录，基础版本保持完好。
+- 进度：加载器阶段统一用 `StageLoader`，`StageProgress` 结构不变；`Done` / `Total` 在库下载时是
+  文件个数，运行安装器时是 0/0（表示不确定）。
+- 镜像：加载器元数据与 maven 都不在 `mirrorRules` 里，按原地址直连；原版阶段的下载仍然走
+  `fetchWithFallback`，BMCLAPI 镜像与官方回退自动生效。
 
 ### 6.2 整合包（.mrpack / CurseForge / MultiMC）
 
 整合包 = 「一个已装好的版本 + 一份文件清单」：
 
-- 先把整合包声明的 `minecraft.version` 交给 `InstallVersion` 装原版，再叠加加载器；
-- 然后按 manifest 把 `mods/`、`resourcepacks/`、`config/` 等文件下载到 `GameDir` 或实例目录；
+- 先把整合包声明的 `minecraft.version` 交给 `InstallGame` 装原版与加载器；
+- 然后按 manifest 把 `mods/`、`resourcepacks/`、`config/` 等文件下载到实例目录；
 - 可复用 `install` 现有能力（`Fetcher`、`fetchWithFallback`、`resolveUnder`、`StageProgress`），
-  只需新增一个 `InstallModpack` 入口与对应阶段。
+  只需新增一个 `InstallModpack` 入口与对应阶段（`StageModpack = "modpack"`）。
 
 ### 6.3 其它可扩展点
 
@@ -477,6 +496,7 @@ BMCLAPI 资源变化重启（分片请求收到 416 或 `Content-Range` 总长�
 | 按需下载资源（只下当前用到的） | `downloadAssets` 增加 filter 参数（`assets` 全量与按需两条路径） |
 | 调整并发度 | `parallel.go` 的 `downloadWorkers()`（对齐 HMCL 的 `min(NumCPU*4, 64)`） |
 | 安装进度重试 / 失败重试单个文件 | `fetchWithFallback` 里再包一层重试（重试策略仍归下载引擎更合适） |
+| 新增加载器种类 | `modloader.Kinds` 与 `install.installLoader` 的分支 |
 
 ---
 
@@ -525,7 +545,30 @@ BMCLAPI 资源变化重启（分片请求收到 416 或 `Content-Range` 总长�
   重建虚拟资源且齐全后不再复制；从零补全等价于一次完整安装、再次补全零请求；镜像优先与回退；
   `ctx` 取消返回 `context.Canceled`；失败错误带「自动补全…」上下文；环形继承、版本 JSON 损坏、
   参数校验等错误路径。
+- 加载器安装（`loader_test.go`，假 Fetcher + 假 meta 服务 + 注入的安装器运行函数）：
+  - `TestInstallGameVanilla`：vanilla 请求等价于 `InstallVersion`，事件里的 `version` 是实例 id；
+  - `TestInstallGameFabric` / `TestInstallGameCustomInstanceName`：profile 解析、依赖库下载到
+    共享 `libraries/` 并按库条目上的 sha1 校验、实例 JSON 的 `id` / `inheritsFrom` / `mainClass`
+    / `libraries`、`loader` 阶段在 `done` 之前、默认与自定义实例名；
+  - `TestInstallGameFabricFailureCleansUp`：依赖库下载失败时报错并清理半成品实例目录、基础版本完好；
+  - `TestCheckInstallGameValidation`：缺版本 / 非法版本 / 非法实例名 / 实例名与基础版本相同 /
+    缺加载器版本 / 不支持的加载器 / 实例已存在；
+  - `TestInstallGameForge` / `TestInstallGameForgeSameInstanceName` / `TestInstallGameNeoForgeURL`：
+    安装器地址、Java 选择（按版本要求）、`launcher_profiles.json`、生成的版本目录改名为实例目录
+    并同步 `id` 与 jar 名、安装器生成 id 与实例名相同时不改名；
+  - `TestInstallGameForgeInstallerFailure` / `TestInstallGameForgeNoGeneratedVersion`：安装器失败时
+    错误带输出、清理生成的版本目录；安装器什么都没生成时报错；
+  - `TestInstallGameJavaSelection`：没有注入 `JavaFor` 时用设置里指定的 Java 并校验；
+  - `TestLastLines` / `TestTailBufferKeepsLastBytes`：安装器输出截取。
 - 运行：`go test ./internal/install/... && go vet ./internal/install/...`。
+
+真机验证（Windows，2026-12，临时目录）：`InstallGame` 安装 1.20.1 + Fabric 0.16.10（原版 64 个
+依赖库 + 7 个 natives 包 + 资源对象 + 加载器 2 个库），随后 `launch.Prepare` 通过、`RepairVersion`
+零补全；`InstallGame` 安装 1.20.1 + Forge 47.4.32（安装器约 155 秒完成，生成
+`versions/1.20.1-forge-47.4.32` 后改名为实例名），`Prepare` 通过。`ListLoaders("1.20.1")` 返回
+fabric / quilt / forge 可用（各 30 个版本，最新在前），legacyfabric 与 neoforge 不可用
+（前者不支持 1.20.1，后者因为测试网络连不上 `maven.neoforged.net`）；`ListLoaders("1.8.9")`
+返回 legacyfabric 与 forge 可用。
 
 ---
 

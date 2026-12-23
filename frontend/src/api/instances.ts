@@ -11,6 +11,44 @@ import type { Account, GameManifest, Instance } from "./types";
 /** 搜索框里的正则前缀（对齐 HMCL `GameListPage.createPredicate`）。 */
 const REGEX_QUERY_PREFIX = "regex:";
 
+/** 原版加载器的标识（实例的 `loader` 与安装向导的加载器取值都用它）。 */
+export const VANILLA_LOADER = "vanilla";
+
+/** 实例名称允许的字符（与后端实例目录名规则一致）：字母、数字、`.`、`_`、`-`。 */
+const INSTANCE_NAME_PATTERN = /^[A-Za-z0-9._-]+$/;
+
+/** 实例名称的默认值：原版就是版本号，装了加载器的拼上加载器名。 */
+export function defaultInstanceName(version: string, loader: string): string {
+  const base = version.trim();
+  if (loader === VANILLA_LOADER) return base;
+  return base ? base + "-" + loader : loader;
+}
+
+/**
+ * 实例名称校验：合法返回空串，否则返回提示文字。
+ *
+ * 名称同时用作实例目录名，因此不允许空串、路径分隔符与空白。
+ */
+export function validateInstanceName(name: string): string {
+  const value = name.trim();
+  if (!value) return "请输入实例名称";
+  if (/[\\/]/.test(value)) return "名称不能包含路径分隔符";
+  if (!INSTANCE_NAME_PATTERN.test(value)) return "仅支持字母、数字与 . _ -";
+  return "";
+}
+
+/** 实例名称是否与已有实例冲突（不区分大小写）。 */
+export function isInstanceNameTaken(name: string, existing: string[]): boolean {
+  const value = name.trim().toLowerCase();
+  if (!value) return false;
+  return existing.some((id) => id.toLowerCase() === value);
+}
+
+/** 复制实例时的默认名称。 */
+export function duplicateInstanceName(id: string): string {
+  return id + "-copy";
+}
+
 /** 实例参与搜索的字段：实例名、版本号、加载器标识与中文名。 */
 function searchFields(instance: Instance): string[] {
   return [instance.name, instance.version, instance.loader, loaderLabel(instance.loader)];
@@ -83,14 +121,15 @@ export function cycleAccountId(accounts: Account[], currentId: string, delta: nu
 /**
  * 装完之后要选中的那个实例。
  *
- * 后端装原版会在实例列表里加一条（demo 是 `vanilla-<版本>`，名字就是版本号），
- * 所以按 id / 名字 / 版本号 + 原版加载器依次匹配，取第一条命中的。
+ * 安装事件里的 `version` 是版本号（原版安装）或实例 id（带加载器的安装），
+ * 因此按 id / `vanilla-<版本>` / 名字 / 版本号 + 原版加载器依次匹配，取第一条命中的。
  */
 export function findInstalledInstance(instances: Instance[], versionId: string): Instance | null {
   const id = versionId.trim();
   if (!id) return null;
   const lower = id.toLowerCase();
   return (
+    instances.find((item) => item.id.toLowerCase() === lower) ??
     instances.find((item) => item.id.toLowerCase() === "vanilla-" + lower) ??
     instances.find((item) => item.name.toLowerCase() === lower) ??
     instances.find((item) => item.version.toLowerCase() === lower && item.loader === "vanilla") ??

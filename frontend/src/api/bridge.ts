@@ -12,20 +12,46 @@
 
 import { createDemoApi } from "./demo";
 import {
+  normalizeAuthServers,
+  normalizeContentSearchResult,
+  normalizeContentVersions,
   normalizeGameManifest,
   normalizeInstallProgress,
+  normalizeInstanceContent,
+  normalizeInstanceDetail,
+  normalizeInstanceSettings,
   normalizeLaunchDone,
   normalizeLaunchError,
   normalizeLaunchLog,
   normalizeLaunchProgress,
+  normalizeLoaders,
+  normalizeMicrosoftLogin,
+  normalizeMicrosoftLoginEvent,
+  normalizeModpackPreview,
   normalizeSettings,
+  type Account,
+  type AuthServer,
+  type ContentKind,
+  type ContentSearchRequest,
+  type ContentSearchResult,
+  type ContentVersion,
+  type ContentVersionRequest,
   type DownloadTask,
+  type InstallContentRequest,
+  type InstallGameRequest,
   type InstallProgress,
+  type InstanceContent,
+  type InstanceDetail,
+  type InstanceSettings,
   type LauncherApi,
   type LaunchDone,
   type LaunchErrorEvent,
   type LaunchLogEvent,
   type LaunchProgress,
+  type LoaderOption,
+  type MicrosoftLogin,
+  type MicrosoftLoginEvent,
+  type ModpackPreview,
   type Settings,
 } from "./types";
 
@@ -65,6 +91,7 @@ export const INSTALL_DONE_EVENT = "install:done";
 export const INSTALL_ERROR_EVENT = "install:error";
 export const INSTALL_CANCELED_EVENT = "install:canceled";
 export const DOWNLOAD_UPDATE_EVENT = "download:update";
+export const MICROSOFT_LOGIN_EVENT = "auth:microsoft-login";
 export const LAUNCH_PROGRESS_EVENT = "launch:progress";
 export const LAUNCH_LOG_EVENT = "launch:log";
 export const LAUNCH_DONE_EVENT = "launch:done";
@@ -150,11 +177,90 @@ function createDesktopApi(): LauncherApi {
 
     selectAccount: (id) => call<void>("SelectAccount", id),
 
+    async startMicrosoftLogin(): Promise<MicrosoftLogin> {
+      return normalizeMicrosoftLogin(await call("StartMicrosoftLogin"));
+    },
+
+    cancelMicrosoftLogin: () => call<void>("CancelMicrosoftLogin"),
+
+    openUrl: (url) => call<void>("OpenUrl", url),
+
+    listAuthServers: async (): Promise<AuthServer[]> =>
+      normalizeAuthServers(await call("ListAuthServers")),
+
+    addAuthServer: async (url: string): Promise<AuthServer> => {
+      const list = normalizeAuthServers([await call("AddAuthServer", url)]);
+      return list[0] ?? { url, name: url, register_url: "" };
+    },
+
+    removeAuthServer: (url) => call<void>("RemoveAuthServer", url),
+
+    addAuthlibAccount: (serverUrl, username, password) =>
+      call<Account>("AddAuthlibAccount", serverUrl, username, password),
+
+    // 文件选择框：用户取消时返回空串，这里统一成「一定是字符串」
+    async pickModpackFile(): Promise<string> {
+      const value = await call<string>("PickModpackFile");
+      return typeof value === "string" ? value : "";
+    },
+
+    previewModpack: async (path: string): Promise<ModpackPreview> =>
+      normalizeModpackPreview(await call("PreviewModpack", path)),
+
+    importModpack: (path, instanceName) => call<void>("ImportModpack", path, instanceName),
+
+    async exportModpack(instanceId: string): Promise<string> {
+      const value = await call<string>("ExportModpack", instanceId);
+      return typeof value === "string" ? value : "";
+    },
+
+    searchContent: async (request: ContentSearchRequest): Promise<ContentSearchResult> =>
+      normalizeContentSearchResult(await call("SearchContent", request)),
+
+    listContentVersions: async (request: ContentVersionRequest): Promise<ContentVersion[]> =>
+      normalizeContentVersions(await call("ListContentVersions", request)),
+
+    installContent: (request: InstallContentRequest) => call<void>("InstallContent", request),
+
     listGameVersions: async () => normalizeGameManifest(await call("ListGameVersions")),
 
     installVersion: (versionId) => call<void>("InstallVersion", versionId),
 
     cancelInstall: () => call<void>("CancelInstall"),
+
+    listLoaders: async (mcVersion: string): Promise<LoaderOption[]> =>
+      normalizeLoaders(await call("ListLoaders", mcVersion)),
+
+    installGame: (request: InstallGameRequest) => call<void>("InstallGame", request),
+
+    renameInstance: (id, newName) => call<void>("RenameInstance", id, newName),
+
+    duplicateInstance: (id, newName) => call<void>("DuplicateInstance", id, newName),
+
+    deleteInstance: (id) => call<void>("DeleteInstance", id),
+
+    openInstanceFolder: (id, sub) => call<void>("OpenInstanceFolder", id, sub ?? ""),
+
+    openGameDir: () => call<void>("OpenGameDir"),
+
+    removeLoader: (instanceId) => call<void>("RemoveLoader", instanceId),
+
+    getInstanceDetail: async (id: string): Promise<InstanceDetail> =>
+      normalizeInstanceDetail(await call("GetInstanceDetail", id)),
+
+    getInstanceSettings: async (id: string): Promise<InstanceSettings> =>
+      normalizeInstanceSettings(await call("GetInstanceSettings", id)),
+
+    saveInstanceSettings: (id, settings) => call<void>("SaveInstanceSettings", id, settings),
+
+    listInstanceContent: async (id: string): Promise<InstanceContent> =>
+      normalizeInstanceContent(await call("ListInstanceContent", id)),
+
+    setContentEnabled: (instanceId, kind: ContentKind, fileName, enabled) =>
+      call<void>("SetContentEnabled", instanceId, kind, fileName, enabled),
+
+    deleteContent: (instanceId, kind: ContentKind, fileName) =>
+      call<void>("DeleteContent", instanceId, kind, fileName),
 
     launchInstance: (instanceId) => call<void>("LaunchInstance", instanceId),
 
@@ -234,6 +340,10 @@ function createDesktopApi(): LauncherApi {
         created_at: Number(value.created_at ?? 0),
       };
     }),
+
+    onMicrosoftLogin: eventChannel<MicrosoftLoginEvent>(MICROSOFT_LOGIN_EVENT, (payload) =>
+      normalizeMicrosoftLoginEvent(payload),
+    ),
 
     onLaunchProgress: eventChannel<LaunchProgress>(LAUNCH_PROGRESS_EVENT, (payload) =>
       normalizeLaunchProgress(payload),

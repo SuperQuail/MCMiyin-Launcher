@@ -70,7 +70,7 @@ export function LaunchPane() {
     }
     // 安装进行中：重新打开安装弹窗，不重复发起
     if (installing) {
-      if (app.install) app.openInstallDialog(app.install.version);
+      if (app.install) app.openInstallDialog(app.install.versionId);
       return;
     }
     if (picking) return;
@@ -82,7 +82,7 @@ export function LaunchPane() {
         return;
       }
       // 先发起安装再打开弹窗：同一帧内两个状态同时更新，弹窗直接呈现进度
-      void app.startInstall(versionId, { select: true });
+      void app.startInstall(versionId, { select: true, launch: true });
       app.openInstallDialog(versionId);
     } catch (error) {
       app.notify("error", "读取版本清单失败：" + errorText(error));

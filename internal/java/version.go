@@ -153,6 +153,93 @@ func NormalizeArch(raw string) string {
 	}
 }
 
+// RequiredMajorForGameVersion 按游戏版本号推断运行所需的 Java 主版本。
+//
+// 规则对齐 Mojang 的版本要求：
+//
+//	1.20.5 及以上 → 21（Mojang 从 1.20.5 起要求 Java 21）
+//	1.17 – 1.20.4 → 17（1.17 官方要求 Java 16、1.18 起要求 Java 17；这里统一按 17，
+//	                  避免用户为 1.17 额外安装一份 Java 16）
+//	其余（1.16 及更早、快照、无法解析）→ 8
+func RequiredMajorForGameVersion(gameVersion string) int {
+	switch {
+	case GameVersionAtLeast(gameVersion, "1.20.5"):
+		return 21
+	case GameVersionAtLeast(gameVersion, "1.17"):
+		return 17
+	default:
+		return 8
+	}
+}
+
+// GameVersionAtLeast 判断 "1.x[.y]" 形式的游戏版本号是否 >= target。
+//
+// 仅接受以数字开头的正式版写法（1.7.10、1.20.4、1.20.5…）；快照（21w13a）、
+// 加载器自定义版本号等无法解析的写法返回 false。
+func GameVersionAtLeast(v, target string) bool {
+	a, ok := parseReleaseVersion(v)
+	if !ok {
+		return false
+	}
+	b, ok := parseReleaseVersion(target)
+	if !ok {
+		return false
+	}
+	n := len(a)
+	if len(b) > n {
+		n = len(b)
+	}
+	for i := 0; i < n; i++ {
+		av, bv := 0, 0
+		if i < len(a) {
+			av = a[i]
+		}
+		if i < len(b) {
+			bv = b[i]
+		}
+		if av != bv {
+			return av > bv
+		}
+	}
+	return true
+}
+
+// parseReleaseVersion 取版本号开头连续的数字段（"1.20.4-forge" → [1 20 4]）。
+//
+// 仅接受 "1.x" 这种正式版写法：快照（23w14a）与加载器自定义的版本号返回 false。
+func parseReleaseVersion(v string) ([]int, bool) {
+	v = strings.TrimSpace(v)
+	if !strings.HasPrefix(v, "1.") {
+		return nil, false
+	}
+	parts := make([]int, 0, 3)
+	cur := 0
+	hasDigit := false
+scan:
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		switch {
+		case c >= '0' && c <= '9':
+			cur = cur*10 + int(c-'0')
+			hasDigit = true
+		case c == '.' && hasDigit:
+			parts = append(parts, cur)
+			cur = 0
+			hasDigit = false
+		default:
+			// 遇到非数字且非点号的字符（如 "-forge"、"w13a"）时结束扫描。
+			break scan
+		}
+	}
+	if hasDigit {
+		parts = append(parts, cur)
+	}
+	if len(parts) == 0 {
+		return nil, false
+	}
+	return parts, true
+}
+
 // CompareVersions 比较两个版本号字符串：按 `.` `_` `-` `+` 切段，逐段比较数字，
 // 数字段比完再比字符串。返回 -1（a<b）、0（相等）或 1（a>b）。
 //

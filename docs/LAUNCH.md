@@ -30,14 +30,16 @@ internal/java（Java 探测与选择：customPath → JAVA_HOME → PATH → 注
 
 | 层 | 职责 | 不做什么 |
 | --- | --- | --- |
-| `internal/java` | 找出本机可用的 Java，解析版本号与架构，按主版本要求选择一个 | 不关心 Minecraft 版本、不下载 Java |
+| `internal/java` | 找出本机可用的 Java，解析版本号与架构，按主版本要求选择一个；按游戏版本号推断所需的 Java 主版本 | 不关心 Minecraft 版本的其他细节、不下载 Java |
 | `internal/launch` | 版本 JSON 合并、rules 求值、classpath、natives 解压、参数装配、进程与日志、崩溃分析、启动脚本 | 不做 UI、不做网络下载、不读启动器配置（全部由 `Options` 传进来） |
 | `internal/install` | 判断哪些文件缺失或损坏并补全（对齐 HMCL 的库 / 资源 / 客户端补下规则），上报阶段进度 | 不启动进程、不解压 natives（解压归启动流程） |
-| `app.go` | 校验实例与账号、启动前检查与补全的编排、异常退出标记、把 settings 转成 `launch.Options`、会话表与事件、保存对话框 | 不含装配逻辑 |
+| `internal/instance` | 实例独立设置的存储与合并、实例重命名 / 复制 / 删除 / 移除加载器、实例详情、内容扫描与管理 | 不装配启动参数、不启动进程 |
+| `app.go` | 校验实例与账号、启动前检查与补全的编排、异常退出标记、把全局设置与实例设置合并后转成 `launch.Options`、会话表与事件、保存对话框 | 不含装配逻辑 |
 
 边界约定：`launch.Prepare` 只读 `Options` 与游戏目录，返回 `*Plan`；`launch.Start` 只吃 `Plan`；
 `launch.GenerateScript` 也只吃 `Plan`——所以「启动」与「生成启动脚本」的参数装配天然一致。
 文件补全与参数装配分属两层：`install.RepairVersion` 只负责把文件补齐，`launch.Prepare` 只负责装配。
+实例独立设置由 `internal/instance` 读写与合并，`launch` 只通过 `Options` 接收合并后的取值。
 
 ---
 
@@ -200,8 +202,9 @@ type MissingFilesError struct{ Items []string }
 
 ```text
 java
-├─ -Xmx<MaxMemoryMB>m                      （settings.MaxMemoryMB；<=0 用 2048）
-├─ 用户附加 JVM 参数                        （settings.JVMArgs，原样追加）
+├─ -Xmx<MaxMemoryMB>m                      （合并后的 MaxMemoryMB；<=0 用 2048）
+├─ 用户附加 JVM 参数                        （合并后的 JVMArgs，原样追加）
+├─ -javaagent:<路径>                        （JavaAgents，authlib-injector 等代理包）
 ├─ -Djava.library.path=<natives>           ┐
 ├─ -Dminecraft.launcher.brand=MCMiyin-Launcher │ 版本 JSON 的 arguments.jvm 里已经写了同名参数就不重复
 ├─ -Dminecraft.launcher.version=<version>  │
@@ -210,17 +213,25 @@ java
 ├─ -Dsun.stdout.encoding=UTF-8             │ 日志输出编码（Java 19 起改用 -Dstdout.encoding）
 ├─ -Dsun.stderr.encoding=UTF-8             │
 ├─ -XX:-OmitStackTraceInFastThrow          ┘ 崩溃日志保真（用户已指定同名选项时不加）
-├─ 版本 JSON 的 arguments.jvm              （rules 过滤 + 占位符替换）
+├─ 版本 JSON 的 arguments.jvm              （rules 过滤 + 占位符替换 + ignoreList 修正，见 §4.3）
 ├─ -cp <classpath>                         （arguments.jvm 里已有 -cp / --class-path 就不补）
 ├─ <mainClass>
 ├─ 游戏参数                                 （legacy: minecraftArguments 切分；现代: arguments.game）
+├─ --width <宽> --height <高>               （启用自定义分辨率且参数里没有时补上）
 ├─ --demo                                  （仅测试模式，已有就不重复）
-└─ 用户附加游戏参数                         （settings 里未实现的额外游戏参数，预留）
+└─ 用户附加游戏参数                         （合并后的 GameArgs，原样追加）
 ```
 
 - legacy（1.12 及更早）没有 `arguments` 段，`-cp` 由本项目补在主类前面；
   现代版本自带 `-cp ${classpath}`，不会重复。
-- 未实现的窗口设置：`has_custom_resolution=false`，所以带该特性规则的 `--width` / `--height` 不出现。
+- 自定义分辨率：`WindowWidth` 与 `WindowHeight` 都大于 0 时 `has_custom_resolution` 为 true
+  （对齐 HMCL `DefaultLauncher.getFeatures` 的「宽高都非零」判定），版本 JSON 里带该特性规则
+  的 `--width ${resolution_width} --height ${resolution_height}` 因此生效；老版本 JSON 没有这段
+  参数时由这里补上，参数里已经有 `--width` 就不重复。
+- Java 代理包：`Options.JavaAgents` 里的每一项写成 `-javaagent:<路径>`，紧跟在用户 JVM 参数之后、
+  默认 JVM 属性与版本 JSON 的 jvm 参数之前；空白项忽略，列表为空时什么都不加。
+- 内存、JVM 参数与游戏参数都是**合并后**的取值：实例独立设置覆盖全局设置，未覆盖项沿用全局
+  （见 `docs/M5.md` §3）。
 
 ### 4.1 占位符
 
@@ -231,12 +242,14 @@ java
 | --- | --- |
 | `${auth_player_name}` | 账号玩家名 |
 | `${auth_uuid}` | 账号 UUID（离线账号 = `auth.OfflineUUID(name)`，带横线） |
-| `${auth_access_token}` / `${auth_session}` | 离线账号固定 `"0"` |
-| `${user_type}` | `legacy` |
+| `${auth_access_token}` | 账号 `AccessToken`；离线账号（未提供）取 `"0"` |
+| `${auth_session}` | 离线账号取 `"0"`；提供了 `AccessToken` 时取 `token:<AccessToken>:<UUID>`（官方启动器的旧版写法） |
+| `${user_type}` | 账号 `UserType`；离线账号（未提供）取 `legacy` |
 | `${user_properties}` | `{}` |
+| `${clientid}` / `${auth_xuid}` | 账号的 `ClientID` / `XUID`（微软登录）；未提供时保持 `${...}` 原文 |
 | `${version_name}` | 实例 id |
 | `${version_type}` | 版本 JSON 的 `type`，缺省 `release` |
-| `${game_directory}` | `<gameDir>`（版本隔离未实现，就是全局游戏目录） |
+| `${game_directory}` | 实际工作目录：版本隔离时为 `<gameDir>/versions/<id>`，否则 `<gameDir>` |
 | `${assets_root}` | `<gameDir>/assets` |
 | `${game_assets}` | 老版本 `assets/virtual/<index>` 存在时用它，否则同 `assets_root` |
 | `${assets_index_name}` | `assetIndex.id` → `assets` → 缺省 `legacy` |
@@ -245,11 +258,11 @@ java
 | `${classpath}` / `${classpath_separator}` | classpath 与分隔符（Windows `;`，其它 `:`） |
 | `${primary_jar}` / `${primary_jar_name}` | 客户端 jar 的路径 / 文件名 |
 | `${launcher_name}` / `${launcher_version}` | `MCMiyin-Launcher` / `version.Current()` |
-| `${resolution_width}` / `${resolution_height}` | `854` / `480`（默认窗口尺寸，未启用自定义分辨率） |
+| `${resolution_width}` / `${resolution_height}` | 自定义分辨率启用时取设置的尺寸，否则 `854` / `480` |
 | `${file_separator}` | Windows `\`，其它 `/` |
 | `${language}` | `zh-CN` |
 | `${path}` | 日志配置文件路径（仅 `logging.client.argument` 里使用） |
-| `${clientid}` / `${auth_xuid}` / `${quickPlay*}` | 未提供（保持原样 / 留空） |
+| `${quickPlay*}` | 未实现快速进入，取空串 |
 
 ### 4.2 默认 JVM 参数
 
@@ -273,11 +286,30 @@ java
 `-Djava.rmi.server.useCodebaseOnly` 等 log4j 加固参数、代理参数与 `-Dfile.encoding`。
 本项目只保留影响运行与日志的项，其余交给用户自己配置。
 
+### 4.3 Forge / NeoForge 的 `-DignoreList` 修正
+
+Forge / NeoForge 1.17+ 的主类是 `cpw.mods.bootstraplauncher.BootstrapLauncher`，它用
+`-DignoreList` 决定哪些 classpath 条目不当成模块加载。Forge 生成的清单里写的是
+`${version_name}.jar`，实例改名后与实际的客户端 jar 名对不上，原版客户端 jar 就会被当成
+模块加载，并与打过补丁的客户端 jar 冲突（`java.lang.module.ResolutionException`）。
+`buildArguments` 在替换占位符之后按 HMCL 的做法修正这个参数：
+
+- BootstrapLauncher 0.1.17 及以上只按 classpath 的**文件名**匹配，把客户端 jar 的文件名
+  补进列表即可（`repairIgnoreList` → `appendIgnoreName`）；
+- 更早的版本按**完整路径**做子串匹配，把列表里的词换成命中的 classpath 绝对路径
+  （第一个条目固定是客户端 jar，对齐 HMCL 保留 `${primary_jar}` 的做法），避免游戏目录
+  路径里的普通单词（如 `asm`）把无关的库也忽略掉。
+
+BootstrapLauncher 版本从合并后的库列表里取（`cpw.mods:bootstraplauncher:<版本>`）；
+不是 BootstrapLauncher 主类的实例不做任何改动。
+
 ---
 
 ## 5. 进程、日志与结果（internal/launch/process.go）
 
-`Start(ctx, plan, sink)`：`exec.CommandContext` 起 Java 进程，工作目录 = `<gameDir>`。
+`Start(ctx, plan, sink)`：`exec.CommandContext` 起 Java 进程，工作目录 = `plan.GameDir`
+（实际工作目录：版本隔离开启时是 `<gameDir>/versions/<id>`，否则是 `<gameDir>`；`crash-reports`
+与日志也在这个目录下找）。
 Windows 上若 `java.exe` 同目录存在 `javaw.exe` 则改用 `javaw.exe`（GUI 子系统，不创建控制台窗口，
 也不影响游戏窗口显示，对齐 HMCL `LauncherHelper`）；找不到 `javaw.exe` 时继续使用 `java.exe`，
 并以进程创建标志 `CREATE_NO_WINDOW` 隐藏控制台窗口。不使用 `STARTUPINFO` 的 `HideWindow`，
@@ -404,8 +436,13 @@ pause
 | `GenerateLaunchScript(instanceID) (string, error)` | 先做一次 `RepairVersion(ctx, id, false, nil)`，再用同一套装配生成 `.bat`，弹保存对话框（默认 `启动脚本-<id>.bat`）写盘，返回保存路径；用户取消返回 `""`（nil error） |
 
 异步阶段依次是：读取并删除异常退出标记得到 `integrityCheck` → `install.RepairVersion`
-（进度转成 `launch:progress`）→ `prepareLaunch`（Java 与参数装配）→ `launch.Start`。
-所以 Java 找不到、文件补不上这类问题在异步阶段通过 `launch:error` 上报，而不是同步返回。
+（进度转成 `launch:progress`）→ `prepareLaunch`（合并实例设置与全局设置 → Java 与参数装配）
+→ `launch.Start`。所以 Java 找不到、文件补不上这类问题在异步阶段通过 `launch:error` 上报，
+而不是同步返回。
+
+`prepareLaunch` 先读实例独立设置并与全局设置合并（`internal/instance` 的
+`EffectiveSettings`：实例覆盖全局、未覆盖项沿用全局），再把合并后的 Java、内存、JVM 参数、
+游戏参数、版本隔离与窗口尺寸交给 `launch.Options`。实例设置的字段与存储见 `docs/M5.md` §3。
 
 同步校验与文案（精简中文 + 可操作）：
 
@@ -452,14 +489,16 @@ pause
 
 ## 8. 已知边界
 
-- **只支持离线账号**：`${auth_access_token}` 固定 `0`、`${user_type}=legacy`、`${user_properties}={}`；
-  微软登录与 authlib-injector 在 M5。
-- **没有版本隔离**：`${game_directory}` 就是 `<gameDir>`，所有实例共用一个存档/模组目录（HMCL 的
-  版本隔离还没做）。
-- **补全只覆盖原版文件**：版本描述文件、客户端 jar、依赖库、natives 包、资源索引与资源对象；
-  加载器注入的文件（Mixin、模组、`config/` 等）不在补全范围内，缺失时由加载器安装流程负责。
+- **账号类型**：离线 / 微软 / authlib-injector 外置登录（契约见 `docs/M5.md` §6.1）。
+  `launch.Account` 支持 `AccessToken` / `UserType` / `ClientID` / `XUID` 四个字段（占位符随之
+  取值）；微软账号与外置账号的 `userType` 都是 `msa`（对齐 HMCL），外置账号额外注入
+  `-javaagent:<authlib-injector.jar>=<认证服务器>`。`${clientid}` / `${auth_xuid}` 目前不提供
+  （占位符原样保留）。
+- **补全只覆盖原版与加载器库文件**：版本描述文件、客户端 jar、依赖库、natives 包、资源索引与
+  资源对象；模组、`config/` 等实例内容不在补全范围内（由内容管理与整合包流程负责）。
 - **补全不校验 jar 内部结构**：`integrityCheck` 只比对大小与 sha1，不做 HMCL 那样的 zip 完整性检查。
-- **没有窗口设置**：`has_custom_resolution=false`，`--width/--height` 不出现，`${resolution_*}` 用默认 854×480。
+- **版本隔离默认开启**：`${game_directory}` 是实例目录，存档与模组在实例目录下；关闭隔离的实例
+  共用游戏根目录（见 `docs/M5.md` §3）。资源、依赖库与 natives 始终在游戏根目录下共享。
 - **没有 JVM 参数预设 / 内存自动配置**：只加 `-Xmx`，不生成 HMCL 那套 G1GC / JIT 优化参数
   （它们属于 HMCL 的「自动配置」开关，后续做全局游戏设置时再补）。
 - **没有 quick play**：`${quickPlay*}` 占位符留空，不带 `--quickPlayMultiplayer` 等参数。
@@ -487,7 +526,11 @@ pause
   - 崩溃原因分析（7 类线索 + 兜底退出码）；
   - 进程（用 `os.Args[0] -test.run=TestHelperProcess` 当假游戏进程）：逐行日志、退出码、
     crash-report 发现与内容、日志尾部兜底分析、`Stop()` 得到 `user_stopped`、超长行；
-  - `GenerateScript`（.bat 引号 / CRLF / 前缀、sh、命令过长报错）与 `LogRing`（容量、覆盖、并发）。
+  - `GenerateScript`（.bat 引号 / CRLF / 前缀、sh、命令过长报错）与 `LogRing`（容量、覆盖、并发）；
+  - 版本隔离（`--gameDir` 与 `${game_directory}` 指向实例目录，资源与库仍在根目录）、
+    自定义分辨率（特性开关、`--width/--height` 不重复、老版本补参数）、
+    `-javaagent:` 注入顺序、账号字段对占位符的影响（离线默认 `0` / `legacy`、`token:<令牌>:<UUID>`）、
+    BootstrapLauncher 的 `-DignoreList` 修正（新版补文件名、旧版换成精确路径）。
 - `internal/install` 的 `RepairVersion`（`repair_test.go`）：文件完整时零下载且只发 `done`、
   缺客户端 jar / 依赖库 / natives 包 / 资源索引 / 资源对象时按需补全且不重下已有文件、
   `integrityCheck` 开关的差异、大小不符必重下、`inheritsFrom` 链（子库 + 父根客户端与资源）、
@@ -505,3 +548,11 @@ pause
 依赖库 33、资源索引 1、资源对象 674（索引里 686 条按 hash 去重），随后 `launch.Prepare`
 解压 14 个 natives dll 并通过（classpath 30 条、参数 25 个、无 warning），目录共 728 个文件；
 再次执行 `RepairVersion` 零下载，只发一条「游戏文件完整」。
+
+加载器实例真机验证（Windows，2026-12，临时目录）：`InstallGame` 安装 1.20.1 + Fabric 0.16.10
+后 `launch.Prepare` 通过（Java 17、主类 `KnotClient`、classpath 73 条、参数 41 个、工作目录为实例
+目录），`RepairVersion` 零补全（「游戏文件完整」），短时启动日志出现 `Sound engine started` 后
+正常结束；`InstallGame` 安装 1.20.1 + Forge 47.4.32（安装器 `--installClient`，产物目录改名为
+实例名）后 `Prepare` 通过（classpath 94 条、参数 63 个），短时启动同样到达 `Sound engine started`。
+Forge 1.17+ 的 `-DignoreList` 修正在这次真机验证中发现并补上（未修正时启动报
+`java.lang.module.ResolutionException: Module minecraft contains package net.minecraft.server`）。

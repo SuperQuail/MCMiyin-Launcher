@@ -1,6 +1,21 @@
-/* 实例设置页：实例头 + 顶部横向页签 + 内容面板 */
+/* 实例设置页：实例头 + 顶部横向页签 + 页签面板。
+ *
+ * 整页固定为可视区域内的长方形：面板填满剩余高度、内容多时内部滚动
+ * （同下载页与实例管理页）。类名一律带 `inst-` 前缀：全局 CSS 没有作用域。 */
+
+.instance {
+  height: calc(100vh - var(--header-height) - 22px - 112px);
+  min-height: 320px;
+}
+
+/* 未选择实例时的空状态填满整页 */
+.instance > .empty {
+  flex: 1;
+  min-height: 0;
+}
 
 .inst-head {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 14px;
@@ -48,7 +63,20 @@
   text-overflow: ellipsis;
 }
 
+.inst-head__path {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11.5px;
+  color: var(--on-surface-variant);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 /* ---------- 顶部横向页签（控件层的 Choice 横过来放） ---------- */
+
+.tabs {
+  flex: none;
+}
 
 .tabs .choice {
   gap: 0;
@@ -112,43 +140,210 @@
   font-weight: 600;
 }
 
-/* ---------- 游戏设置：左右两列的属性表 ---------- */
+/* ---------- 页签面板：填满剩余高度 ---------- */
 
-.inst-panel {
+.inst-settings,
+.inst-content,
+.inst-installers {
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
+  overflow: hidden;
 }
 
-.kv {
-  display: grid;
-  grid-template-columns: 104px minmax(0, 1fr);
-  gap: 8px 16px;
-  margin: 0;
-  font-size: 13px;
+/* 独立设置表单整块可滚（内容多时只滚面板） */
+.inst-settings {
+  overflow-y: auto;
+  padding: 18px 22px 20px;
 }
 
-.kv dt {
-  color: var(--on-surface-variant);
-  font-size: 12.5px;
+.inst-settings__head,
+.inst-content__bar,
+.inst-installers__head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
 }
 
-.kv dd {
-  margin: 0;
+.inst-settings__actions,
+.inst-content__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.inst-settings__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 0;
+}
+
+.inst-settings__text {
   min-width: 0;
-  overflow-wrap: anywhere;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
-.kv__path {
-  font-family: ui-monospace, Consolas, monospace;
-  font-size: 12px;
+.inst-settings__title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.inst-settings__sub {
+  font-size: 11.5px;
   color: var(--on-surface-variant);
 }
 
-/* 装饰类空状态图：HMCL 的图标是方图，压小一点更像图标而不是插画 */
-.empty__art--sm {
-  width: 88px;
-  height: 88px;
-  border-radius: 0;
-  background: none;
+/* 窗口宽高并排两列 */
+.inst-settings__pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 20px;
+}
+
+.inst-settings .field {
+  margin-bottom: 8px;
+}
+
+.inst-settings .field--row {
+  grid-template-columns: 112px minmax(0, 1fr);
+}
+
+/* ---------- 内容列表（模组 / 资源包 / 世界 / 截图 / 服务器） ---------- */
+
+.inst-content__list,
+.inst-installers__list {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.inst-content__row,
+.inst-installers__row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 6px;
+  transition: background var(--duration-fast) var(--ease);
+}
+
+.inst-content__row + .inst-content__row,
+.inst-installers__row + .inst-installers__row {
+  box-shadow: inset 0 1px 0 0 var(--glass-line);
+}
+
+.inst-content__row:hover,
+.inst-installers__row:hover {
+  background: var(--glass-hover);
+}
+
+/* 已禁用的条目弱化显示（模组 / 资源包） */
+.inst-content__row--off .inst-content__name,
+.inst-content__row--off .inst-content__sub {
+  opacity: 0.55;
+}
+
+.inst-content__text,
+.inst-installers__text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.inst-content__name,
+.inst-installers__name {
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.inst-content__sub,
+.inst-installers__sub {
+  font-size: 11.5px;
+  color: var(--on-surface-variant);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.inst-content__row > .btn,
+.inst-installers__row > .btn {
+  flex: none;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  font-size: 12.5px;
+  letter-spacing: 0;
+}
+
+.inst-content__row > .checkbox,
+.inst-installers__row > .checkbox {
+  flex: none;
+}
+
+.inst-installers__icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+}
+
+.inst-installers__icon img {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+}
+
+/* ---------- 空状态 / 读取失败 ---------- */
+
+.inst-content__empty {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  text-align: center;
+  animation: pop-in var(--duration) var(--ease-out) backwards;
+}
+
+.inst-content__empty-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.inst-content__empty-text {
+  margin: 0;
+  max-width: 460px;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--on-surface-variant);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.inst-content__empty .btn {
+  height: 30px;
+  padding: 0 14px;
+  border-radius: var(--radius-sm);
+  font-size: 12.5px;
+  letter-spacing: 0;
 }

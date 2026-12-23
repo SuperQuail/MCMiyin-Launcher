@@ -1,4 +1,4 @@
-// Package auth 管理启动器账号，目前实现了离线（离线模式）账号部分。
+// Package auth 管理启动器账号（离线、微软、authlib-injector 外置登录）。
 //
 // 账号以 JSON 数组的形式存在 <dataDir>/accounts.json 里，写入走
 // 「临时文件 + rename」的原子替换。离线账号的 UUID 完全按 Mojang 的规则计算：
@@ -8,6 +8,9 @@
 // 也就是 MD5("OfflinePlayer:" + name) 的 16 字节，再把版本位置为 3（MD5 版 UUID）、
 // variant 位置为 RFC 4122 的 10xx。这样离线账号进入服务器后与「服务端按同样规则算出的
 // 离线 UUID」一致，不会被当作新玩家。
+//
+// 微软登录与 authlib-injector 外置登录分别在 microsoft.go、authlib.go 里实现，
+// 两者都会把登录结果以 Account 的形式写回 accounts.json。
 package auth
 
 import (
@@ -22,9 +25,14 @@ import (
 	"unicode/utf8"
 )
 
-// 账号类型取值（Account.Type）。目前仅有离线类型，微软登录尚未接入。
+// 账号类型取值（Account.Type）。
 const (
+	// TypeOffline 离线账号（不联网验证）。
 	TypeOffline = "offline"
+	// TypeMicrosoft 微软账号（Xbox Live 认证）。
+	TypeMicrosoft = "microsoft"
+	// TypeAuthlib authlib-injector 外置登录账号（Yggdrasil 认证服务器）。
+	TypeAuthlib = "authlib"
 )
 
 // 存储与校验相关的常量。
@@ -56,15 +64,26 @@ type Account struct {
 	// 离线账号直接用离线 UUID（见 OfflineUUID），因此同名账号的 id 必然相同，
 	// 重名情形已由 AddOffline 拦截。
 	ID string `json:"id"`
-	// Type 账号类型，目前只有 "offline"。
+	// Type 账号类型："offline" | "microsoft" | "authlib"；旧文件里缺该字段时按离线处理。
 	Type string `json:"type"`
 	// Name 玩家名。
 	Name string `json:"name"`
-	// UUID 离线 UUID：MD5("OfflinePlayer:"+name)，按 RFC 4122 v3 规则改写版本位
-	// 与 variant 位，8-4-4-4-12 小写带连字符。
+	// UUID 账号的玩家 UUID，8-4-4-4-12 小写带连字符。离线账号是
+	// MD5("OfflinePlayer:"+name) 按 RFC 4122 v3 规则改写版本位与 variant 位的结果。
 	UUID string `json:"uuid"`
 	// Selected 是否是当前选中的账号（全列表最多一个）。
 	Selected bool `json:"selected"`
+	// AccessToken 登录令牌：微软账号是 Minecraft 访问令牌，外置账号是
+	// Yggdrasil 的 accessToken；离线账号为空。
+	AccessToken string `json:"access_token,omitempty"`
+	// RefreshToken 微软账号的 OAuth refresh_token；其它类型为空。
+	RefreshToken string `json:"refresh_token,omitempty"`
+	// ExpiresAt Minecraft 访问令牌的过期时间（unix 毫秒）；0 表示未知。
+	ExpiresAt int64 `json:"expires_at,omitempty"`
+	// AuthServer 外置账号所属的认证服务器根地址（带结尾斜杠）。
+	AuthServer string `json:"auth_server,omitempty"`
+	// ClientToken 外置账号的 Yggdrasil clientToken（刷新令牌时带上）。
+	ClientToken string `json:"client_token,omitempty"`
 }
 
 // validPlayerName 判断玩家名是否只由字母、数字与下划线组成（对齐 HMCL 的
@@ -233,8 +252,99 @@ func load(dataDir string) ([]Account, error) {
 		accounts = []Account{}
 	}
 
+	for i := range accounts {
+		// 旧文件里的账号没有 type 字段：按离线账号补齐。
+		accounts[i].Type = normalizeType(accounts[i].Type)
+	}
 	keepFirstSelected(accounts)
 	return accounts, nil
+}
+
+// normalizeType 规整账号类型：无法识别（含空串）时按离线账号处理。
+func normalizeType(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case TypeMicrosoft:
+		return TypeMicrosoft
+	case TypeAuthlib:
+		return TypeAuthlib
+	default:
+		return TypeOffline
+	}
+}
+
+// Find 按 id 取账号；找不到时返回包装了 ErrAccountNotFound 的错误。
+func Find(dataDir, id string) (Account, error) {
+	accounts, err := load(dataDir)
+	if err != nil {
+		return Account{}, err
+	}
+	idx := indexOf(accounts, strings.TrimSpace(id))
+	if idx < 0 {
+		return Account{}, fmt.Errorf("auth: 读取账号失败: %w: %s", ErrAccountNotFound, id)
+	}
+	return accounts[idx], nil
+}
+
+// Update 按 id 覆盖已有账号（找不到时追加到列表末尾），不改动选中状态。
+//
+// 用于登录令牌刷新：只更新令牌与过期时间，当前选中的账号仍然是原来那个。
+func Update(dataDir string, acc Account) (Account, error) {
+	acc.ID = strings.TrimSpace(acc.ID)
+	if acc.ID == "" {
+		return Account{}, errors.New("auth: 保存账号失败: 缺少账号 id")
+	}
+	acc.Type = normalizeType(acc.Type)
+	acc.Name = strings.TrimSpace(acc.Name)
+
+	accounts, err := load(dataDir)
+	if err != nil {
+		return Account{}, err
+	}
+
+	if idx := indexOf(accounts, acc.ID); idx >= 0 {
+		acc.Selected = accounts[idx].Selected
+		accounts[idx] = acc
+	} else {
+		acc.Selected = false
+		accounts = append(accounts, acc)
+	}
+	if err := save(dataDir, accounts); err != nil {
+		return Account{}, err
+	}
+	return acc, nil
+}
+
+// Upsert 保存账号并把它设为当前选中的唯一账号。
+//
+// 按 id 覆盖已有账号（重新登录同一账号只更新令牌），没有则追加；返回落盘后的账号。
+func Upsert(dataDir string, acc Account) (Account, error) {
+	acc.ID = strings.TrimSpace(acc.ID)
+	if acc.ID == "" {
+		return Account{}, errors.New("auth: 保存账号失败: 缺少账号 id")
+	}
+	acc.Type = normalizeType(acc.Type)
+	acc.Name = strings.TrimSpace(acc.Name)
+
+	accounts, err := load(dataDir)
+	if err != nil {
+		return Account{}, err
+	}
+
+	acc.Selected = true
+	idx := indexOf(accounts, acc.ID)
+	if idx < 0 {
+		accounts = append(accounts, acc)
+		idx = len(accounts) - 1
+	} else {
+		accounts[idx] = acc
+	}
+	for i := range accounts {
+		accounts[i].Selected = i == idx
+	}
+	if err := save(dataDir, accounts); err != nil {
+		return Account{}, err
+	}
+	return accounts[idx], nil
 }
 
 // save 以直接数组的形式把账号列表原子写入 <dataDir>/accounts.json。

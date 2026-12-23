@@ -2,22 +2,28 @@ import { useState } from "react";
 
 import { MIYIN } from "../../api/art";
 import type { Account } from "../../api/types";
-import { accountTypeLabel } from "../../app/Sidebar";
+import { accountTypeTag } from "../../app/Sidebar";
 import { useAppState } from "../../state/AppState";
 import { Button, Field, Sheet } from "../../ui";
+import { AuthlibLoginSheet } from "./AuthlibLoginSheet";
+import { MicrosoftLoginSheet } from "./MicrosoftLoginSheet";
 import "./accounts.css";
 
+/** 正在打开的登录弹窗。 */
+type LoginSheet = "microsoft" | "authlib" | null;
+
 /**
- * 账号页（对齐 HMCL `AccountListPage` 的离线部分）。
+ * 账号页（对齐 HMCL `AccountListPage` 的「添加账户」）。
  *
- * 支持离线账号的新建（`AddOfflineAccount`）、切换（`SelectAccount`）与删除
- * （`RemoveAccount`）；微软登录与 authlib-injector 外置登录尚未接入。
+ * 三种登录方式：离线账号（`AddOfflineAccount`）、微软账号（设备码登录）、
+ * 外置登录（authlib-injector）。列表里可切换当前账号与删除账号。
  */
 export function AccountsView() {
   const app = useAppState();
   const [name, setName] = useState("");
   const [pendingDelete, setPendingDelete] = useState<Account | null>(null);
   const [busy, setBusy] = useState(false);
+  const [login, setLogin] = useState<LoginSheet>(null);
 
   const trimmed = name.trim();
   const duplicated = app.accounts.some(
@@ -43,37 +49,48 @@ export function AccountsView() {
     <div className="page accounts">
       <header className="accounts__head">
         <h2 className="accounts__title">账号</h2>
-        <p className="accounts__sub">离线账号在本地生成 UUID。</p>
+        <p className="accounts__sub">支持离线账号、微软账号与外置登录。</p>
       </header>
 
       <section className="card accounts__new">
-        <Field
-          label="新建离线账号"
-          hint={nameHint}
-          invalid={duplicated}
-          wide
-        >
-          <input
-            type="text"
-            placeholder="Miyin"
-            maxLength={16}
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") void create();
-            }}
-          />
-        </Field>
-        <Button variant="primary" disabled={!trimmed || duplicated || busy} loading={busy} onClick={() => void create()}>
-          创建账号
-        </Button>
+        <div className="accounts__row">
+          <Field label="新建离线账号" hint={nameHint} invalid={duplicated} wide>
+            <input
+              type="text"
+              placeholder="Miyin"
+              maxLength={16}
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") void create();
+              }}
+            />
+          </Field>
+          <Button
+            variant="primary"
+            disabled={!trimmed || duplicated || busy}
+            loading={busy}
+            onClick={() => void create()}
+          >
+            创建账号
+          </Button>
+        </div>
+
+        <div className="accounts__row accounts__row--methods">
+          <Button variant="tonal" onClick={() => setLogin("microsoft")}>
+            微软登录
+          </Button>
+          <Button variant="tonal" onClick={() => setLogin("authlib")}>
+            外置登录
+          </Button>
+        </div>
       </section>
 
       {app.accounts.length === 0 ? (
         <div className="empty card">
           <img className="empty__art" src={MIYIN.cry} alt="弥音" />
           <h3 className="empty__title">暂无账号</h3>
-          <p className="empty__text">在上方创建离线账号。</p>
+          <p className="empty__text">在上方添加账号。</p>
         </div>
       ) : (
         <ul className="accounts__list">
@@ -86,10 +103,9 @@ export function AccountsView() {
                   <span className="account__name">
                     {account.name}
                     {selected && <span className="tag tag--accent">当前</span>}
+                    <span className="tag">{accountTypeTag(account.type)}</span>
                   </span>
-                  <span className="account__meta">
-                    {accountTypeLabel(account.type)} · {account.uuid}
-                  </span>
+                  <span className="account__meta">{account.uuid}</span>
                 </span>
                 <span className="account__actions">
                   <Button
@@ -108,6 +124,9 @@ export function AccountsView() {
           })}
         </ul>
       )}
+
+      {login === "microsoft" && <MicrosoftLoginSheet onClose={() => setLogin(null)} />}
+      {login === "authlib" && <AuthlibLoginSheet onClose={() => setLogin(null)} />}
 
       {pendingDelete && (
         <Sheet
@@ -130,7 +149,7 @@ export function AccountsView() {
           }
         >
           <p className="sheet__text">
-            删除离线账号 <strong>{pendingDelete.name}</strong>？存档不受影响，重新创建后 UUID 会变化。
+            删除账号 <strong>{pendingDelete.name}</strong>？存档不受影响，重新创建后 UUID 会变化。
           </p>
         </Sheet>
       )}

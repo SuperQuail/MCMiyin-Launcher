@@ -327,3 +327,461 @@
   border-radius: var(--radius-sm);
   letter-spacing: 0;
 }
+
+/* ---------- 安装向导表单（弹窗内） ---------- */
+
+.install-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.install-form__info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+
+.install-form__version {
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.install-form__row {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+
+.install-form__label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--on-surface-variant);
+}
+
+.install-form__control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.install-form__control .sel {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 控件层下拉默认 min-width: 9.5rem，会把弹窗撑宽；这里收回来并统一高度 */
+.install-form__control .sel__trigger {
+  min-width: 0;
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+
+.install-form .field {
+  margin-bottom: 0;
+}
+
+/* ---------- 整合包导入弹窗 ---------- */
+
+.modpack-sheet .sheet__body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.modpack-info {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.modpack-info__row {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 12px;
+}
+
+.modpack-info__label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--on-surface-variant);
+}
+
+.modpack-info__value {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 13px;
+}
+
+/* 整合包简介：过长时内部滚动，不把弹窗撑高 */
+.modpack-desc {
+  margin: 0;
+  max-height: 84px;
+  overflow-y: auto;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--on-surface-variant);
+  overflow-wrap: anywhere;
+}
+
+.modpack-sheet .field {
+  margin-bottom: 0;
+}
+
+/* ---------- 远程内容浏览：工具栏 ---------- */
+
+.cb-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 18px 12px;
+  border-bottom: 1px solid var(--glass-line);
+}
+
+.cb-toolbar__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cb-toolbar__row .field {
+  flex: 1;
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+.cb-toolbar__row .field input {
+  height: 30px;
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+
+.cb-toolbar__row .btn {
+  flex: none;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  font-size: 12.5px;
+  letter-spacing: 0;
+  line-height: 1;
+}
+
+.cb-toolbar__row .sel {
+  flex: none;
+  width: 116px;
+}
+
+/* 控件层下拉默认 min-width: 9.5rem，会把工具栏撑破；这里收回来并统一高度 */
+.cb-toolbar__row .sel__trigger {
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+
+/* 筛选行的输入框只占固定宽度，把剩余空间留给标签与下拉 */
+.cb-toolbar__row--filters .field {
+  flex: 0 1 120px;
+}
+
+.cb-label {
+  flex: none;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--on-surface-variant);
+  white-space: nowrap;
+}
+
+/* ---------- 远程内容浏览：列表 ---------- */
+
+.cb-list {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 4px 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.cb-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 14px 10px 18px;
+  cursor: pointer;
+  transition:
+    background var(--duration-fast) var(--ease),
+    box-shadow var(--duration-fast) var(--ease);
+}
+
+.cb-row + .cb-row {
+  box-shadow: inset 0 1px 0 0 var(--glass-line);
+}
+
+.cb-row:hover {
+  background: var(--glass-hover);
+}
+
+.cb-row:active {
+  background: var(--glass-press);
+}
+
+.cb-row__icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: var(--radius-sm);
+  background: var(--glass-input);
+  color: var(--on-surface-variant);
+  overflow: hidden;
+}
+
+.cb-row__icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.cb-row__icon .icon {
+  width: 22px;
+  height: 22px;
+}
+
+.cb-row__text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cb-row__title {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+/* 简介最多两行，超出用省略号截断 */
+.cb-row__desc {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--on-surface-variant);
+}
+
+.cb-row__meta {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 11.5px;
+  color: var(--on-surface-variant);
+  font-variant-numeric: tabular-nums;
+}
+
+.cb-row__tags {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.cb-more {
+  flex: none;
+  display: flex;
+  justify-content: center;
+  padding: 10px 0 14px;
+}
+
+.cb-more .btn {
+  height: 30px;
+  padding: 0 16px;
+  border-radius: var(--radius-sm);
+  font-size: 12.5px;
+  letter-spacing: 0;
+}
+
+/* ---------- 远程内容浏览：详情弹窗（固定长方形，内部滚动） ---------- */
+
+.sheet__card.cb-detail-sheet {
+  width: min(560px, 92vw);
+  height: min(520px, calc(100vh - var(--header-height) - 48px));
+  max-height: none;
+}
+
+.cb-detail-sheet .sheet__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.cb-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 100%;
+}
+
+.cb-detail__head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.cb-detail__icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: var(--radius-sm);
+  background: var(--glass-input);
+  color: var(--on-surface-variant);
+  overflow: hidden;
+}
+
+.cb-detail__icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.cb-detail__icon .icon {
+  width: 22px;
+  height: 22px;
+}
+
+.cb-detail__text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cb-detail__meta {
+  font-size: 11.5px;
+  color: var(--on-surface-variant);
+  font-variant-numeric: tabular-nums;
+}
+
+.cb-detail__desc {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--on-surface-variant);
+  overflow-wrap: anywhere;
+}
+
+.cb-detail__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.cb-detail__hint {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--warning);
+}
+
+.cb-detail__loading {
+  display: flex;
+  padding: 18px 0;
+}
+
+.cb-detail__empty {
+  margin: 0;
+  padding: 18px 0;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--on-surface-variant);
+}
+
+.cb-detail__error {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cb-detail__error-text {
+  flex: 1;
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
+.cb-vers {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cb-ver {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+}
+
+.cb-ver + .cb-ver {
+  box-shadow: inset 0 1px 0 0 var(--glass-line);
+}
+
+.cb-ver__text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cb-ver__name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.cb-ver__meta {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 11.5px;
+  color: var(--on-surface-variant);
+}
+
+.cb-ver__sub {
+  font-size: 11.5px;
+  color: var(--on-surface-variant);
+  font-variant-numeric: tabular-nums;
+}
+
+.cb-ver .btn {
+  flex: none;
+  height: 30px;
+  padding: 0 14px;
+  border-radius: var(--radius-sm);
+  font-size: 12.5px;
+  letter-spacing: 0;
+}

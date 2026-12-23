@@ -1,0 +1,137 @@
+/**
+ * 远程内容浏览的展示口径（对齐 HMCL 的下载页内容分类）。
+ *
+ * 纯函数，视图与测试共用：来源与排序的可选项、分类的中文名、下载量与日期的展示。
+ */
+
+import { formatDate, loaderLabel } from "./art";
+import type {
+  ContentKindRemote,
+  ContentProject,
+  ContentSearchRequest,
+  ContentSource,
+  ContentSort,
+  ContentVersion,
+} from "./types";
+
+/** 内容分类 → 中文名（对齐 HMCL 下载页的分类名）。 */
+export function contentKindLabel(kind: string): string {
+  switch (kind) {
+    case "mod":
+      return "模组";
+    case "resourcepack":
+      return "资源包";
+    case "shader":
+      return "光影";
+    case "world":
+      return "世界";
+    case "modpack":
+      return "整合包";
+    default:
+      return kind;
+  }
+}
+
+/** 一个分类可用的内容源：Modrinth 不支持世界搜索，世界只列 CurseForge。 */
+export function contentSourcesFor(kind: ContentKindRemote): ContentSource[] {
+  return kind === "world" ? ["curseforge"] : ["modrinth", "curseforge"];
+}
+
+/** 内容源 → 中文名。 */
+export function contentSourceLabel(source: string): string {
+  switch (source) {
+    case "modrinth":
+      return "Modrinth";
+    case "curseforge":
+      return "CurseForge";
+    default:
+      return source;
+  }
+}
+
+/** 来源下拉的可选项。 */
+export function contentSourceOptions(kind: ContentKindRemote): { value: string; label: string }[] {
+  return contentSourcesFor(kind).map((source) => ({ value: source, label: contentSourceLabel(source) }));
+}
+
+/** 排序方式的可选项（对齐 HMCL 搜索页的排序）。 */
+export const CONTENT_SORT_OPTIONS: { value: ContentSort; label: string }[] = [
+  { value: "relevance", label: "相关度" },
+  { value: "downloads", label: "下载量" },
+  { value: "updated", label: "最近更新" },
+];
+
+/** 加载器下拉的可选项；空串表示不限制。 */
+export const CONTENT_LOADER_OPTIONS: { value: string; label: string }[] = [
+  { value: "", label: "不限制" },
+  { value: "fabric", label: loaderLabel("fabric") },
+  { value: "quilt", label: loaderLabel("quilt") },
+  { value: "forge", label: loaderLabel("forge") },
+  { value: "neoforge", label: loaderLabel("neoforge") },
+];
+
+/** 一页的条数。 */
+export const CONTENT_PAGE_SIZE = 12;
+
+/**
+ * 下载量的简写：`>= 1 亿` 写作「x.x 亿」，`>= 1 万` 写作「x.x 万」，其余按整数。
+ *
+ * 小数位末尾的 `.0` 会去掉（`2 万` 而不是 `2.0 万`）。
+ */
+export function formatDownloads(count: number): string {
+  if (!Number.isFinite(count) || count <= 0) return "0";
+  const short = (value: number, unit: string): string => {
+    const text = value.toFixed(1).replace(/\.0$/, "");
+    return text + " " + unit;
+  };
+  if (count >= 100_000_000) return short(count / 100_000_000, "亿");
+  if (count >= 10_000) return short(count / 10_000, "万");
+  return String(Math.round(count));
+}
+
+/** 版本的主文件（没有 `primary` 时取第一个文件）。 */
+export function contentVersionFile(version: ContentVersion) {
+  return version.files.find((file) => file.primary) ?? version.files[0] ?? null;
+}
+
+/** 版本的次要信息：游戏版本与加载器（用 ` · ` 连接）。 */
+export function contentVersionMeta(version: ContentVersion): string {
+  const games = version.game_versions.join(" / ");
+  const loaders = version.loaders.map((item) => loaderLabel(item)).join(" / ");
+  return [games, loaders].filter(Boolean).join(" · ");
+}
+
+/** 项目行的次要信息：作者 · 下载量 · 更新时间。 */
+export function contentProjectMeta(project: ContentProject): string {
+  return [
+    project.author,
+    "下载 " + formatDownloads(project.downloads),
+    formatDate(project.updated),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+/** 项目的分类标签（最多取前三个）。 */
+export function contentProjectTags(project: ContentProject): string[] {
+  return project.categories.slice(0, 3);
+}
+
+/** 组装一次搜索请求：把界面上的筛选补成完整的请求体。 */
+export function buildContentSearch(
+  request: Partial<ContentSearchRequest> & {
+    source: ContentSource;
+    kind: ContentKindRemote;
+  },
+): ContentSearchRequest {
+  return {
+    source: request.source,
+    kind: request.kind,
+    query: request.query?.trim() ?? "",
+    game_version: request.game_version?.trim() ?? "",
+    loader: request.loader?.trim() ?? "",
+    offset: Math.max(0, Math.floor(request.offset ?? 0)),
+    limit: Math.max(1, Math.floor(request.limit ?? CONTENT_PAGE_SIZE)),
+    sort: request.sort ?? "relevance",
+  };
+}

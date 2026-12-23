@@ -9,15 +9,27 @@ import (
 	"strings"
 
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/auth"
+	"github.com/SuperQuail/MCMiyin-Launcher/internal/game"
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/java"
 )
 
-// Account 是启动账号（目前只有离线账号）。
+// Account 是启动账号。
+//
+// 离线账号只需要 Name 与 UUID：AccessToken 取 "0"、UserType 取 "legacy"
+// （离线参数兼容性要求），其余字段留空。
 type Account struct {
 	// Name 玩家名。
 	Name string
 	// UUID 带横线的 UUID 字符串；离线账号留空时用 auth.OfflineUUID(Name) 兜底。
 	UUID string
+	// AccessToken 登录令牌；空表示离线账号（取 "0"）。
+	AccessToken string
+	// UserType 账号类型（legacy / mojang / msa）；空表示离线账号（取 "legacy"）。
+	UserType string
+	// ClientID 微软登录的客户端 id（${clientid}）；空表示不提供该占位符。
+	ClientID string
+	// XUID Xbox 用户 id（${auth_xuid}）；空表示不提供该占位符。
+	XUID string
 }
 
 // Options 是一次启动的全部输入。
@@ -33,6 +45,15 @@ type Options struct {
 	// JVMArgs / GameArgs 是用户在设置里加的附加参数。
 	JVMArgs  []string
 	GameArgs []string
+	// JavaAgents 是以 -javaagent:<路径> 注入 JVM 的代理包（authlib-injector 等）。
+	JavaAgents []string
+	// VersionIsolation 为 true 时游戏工作目录（${game_directory}、进程工作目录、
+	// 存档与模组目录）是 <gameDir>/versions/<id>，否则是 <gameDir>；
+	// 资源、依赖库、natives 与版本 JSON 始终在 <gameDir> 下的共享路径。
+	VersionIsolation bool
+	// WindowWidth / WindowHeight 大于 0 时启用自定义分辨率（has_custom_resolution）。
+	WindowWidth  int
+	WindowHeight int
 	// Account 启动账号。
 	Account Account
 	// TestMode 测试模式（HMCL 的「测试游戏」）：游戏参数追加 --demo。
@@ -47,9 +68,18 @@ type Options struct {
 // Plan 是装配好的启动方案：Prepare 的全部产物，Start 与 GenerateScript 只依赖它。
 type Plan struct {
 	InstanceID string
-	GameDir    string
-	// VersionDir 实例目录（<gameDir>/versions/<instanceID>）。
+	// GameDir 实际工作目录：版本隔离时为 <RootDir>/versions/<instanceID>，
+	// 否则同 RootDir。进程工作目录与 crash-reports / logs 的查找都用它。
+	GameDir string
+	// RootDir 游戏根目录（.minecraft），versions / libraries / assets 都在它下面。
+	RootDir string
+	// VersionDir 实例目录（<RootDir>/versions/<instanceID>）。
 	VersionDir string
+	// VersionIsolation 是否启用版本隔离（GameDir 是否指向实例目录）。
+	VersionIsolation bool
+	// WindowWidth / WindowHeight 自定义分辨率；0 表示使用默认尺寸。
+	WindowWidth  int
+	WindowHeight int
 	// Java 选中的 Java 运行时。
 	Java java.Java
 	// RequiredJavaMajor 版本要求的 Java 主版本。
@@ -114,24 +144,9 @@ func (e *MissingFilesError) Error() string {
 	return fmt.Sprintf("缺少 %d 个必要文件，请重新安装该版本：%s%s", len(e.Items), strings.Join(shown, "、"), extra)
 }
 
-// ValidInstanceID 判断实例 id 是否合法：它会被直接当作目录名，因此不能含路径分隔符、
-// 「..」、盘符与控制字符。
+// ValidInstanceID 判断实例 id 是否合法（规则见 game.ValidInstanceID）。
 func ValidInstanceID(id string) bool {
-	if id == "" || id == "." || id == ".." {
-		return false
-	}
-	if strings.ContainsAny(id, `/\:`) || hasDrivePrefix(id) {
-		return false
-	}
-	if strings.Contains(id, "..") {
-		return false
-	}
-	for _, r := range id {
-		if r < 0x20 || r == 0x7f {
-			return false
-		}
-	}
-	return true
+	return game.ValidInstanceID(id)
 }
 
 // Prepare 解析版本、选择 Java、计算 classpath、解压 natives 并装配参数。
@@ -239,7 +254,12 @@ func Prepare(opts *Options) (*Plan, error) {
 	classpath = append(classpath, clientJar)
 	classpath = uniquePaths(classpath)
 
-	// 8. 参数装配。
+	// 8. 参数装配。版本隔离时游戏工作目录是实例目录，其余路径仍在游戏根目录下。
+	runDir := absGameDir
+	if opts.VersionIsolation {
+		runDir = versionDir
+	}
+	windowWidth, windowHeight := resolutionOf(opts)
 	accountName := strings.TrimSpace(opts.Account.Name)
 	accountUUID := strings.TrimSpace(opts.Account.UUID)
 	if accountUUID == "" && accountName != "" {
@@ -249,7 +269,7 @@ func Prepare(opts *Options) (*Plan, error) {
 	launcherVersion := strings.TrimSpace(opts.LauncherVersion)
 	ctx := &argsContext{
 		instanceID:         id,
-		gameDir:            absGameDir,
+		gameDir:            runDir,
 		nativesDir:         nativesDir,
 		librariesDir:       librariesDir,
 		classpath:          classpath,
@@ -264,11 +284,19 @@ func Prepare(opts *Options) (*Plan, error) {
 		maxMemoryMB:        opts.MaxMemoryMB,
 		userJVMArgs:        opts.JVMArgs,
 		userGameArgs:       opts.GameArgs,
+		javaAgents:         opts.JavaAgents,
 		accountName:        accountName,
 		accountUUID:        accountUUID,
+		accountToken:       strings.TrimSpace(opts.Account.AccessToken),
+		accountUserType:    strings.TrimSpace(opts.Account.UserType),
+		accountClientID:    strings.TrimSpace(opts.Account.ClientID),
+		accountXUID:        strings.TrimSpace(opts.Account.XUID),
+		windowWidth:        windowWidth,
+		windowHeight:       windowHeight,
 		logConfigPath:      logConfigPath,
 		logConfigArg:       logConfigArg,
 		javaMajor:          selected.Major,
+		bootstrapVersion:   bootstrapVersionOf(merged.Libraries),
 		launcherName:       LauncherName,
 		launcherVersion:    launcherVersion,
 		testMode:           opts.TestMode,
@@ -292,8 +320,12 @@ func Prepare(opts *Options) (*Plan, error) {
 
 	return &Plan{
 		InstanceID:        id,
-		GameDir:           absGameDir,
+		GameDir:           runDir,
+		RootDir:           absGameDir,
 		VersionDir:        versionDir,
+		VersionIsolation:  opts.VersionIsolation,
+		WindowWidth:       windowWidth,
+		WindowHeight:      windowHeight,
 		Java:              selected,
 		RequiredJavaMajor: required,
 		MainClass:         ctx.mainClass,
@@ -312,14 +344,40 @@ func Prepare(opts *Options) (*Plan, error) {
 	}, nil
 }
 
+// bootstrapVersionOf 取 Forge / NeoForge 依赖里的 BootstrapLauncher 版本
+// （cpw.mods:bootstraplauncher:<版本>），没有时返回空串。
+func bootstrapVersionOf(libs []library) string {
+	for _, lib := range libs {
+		name := strings.TrimSpace(lib.Name)
+		if !strings.HasPrefix(strings.ToLower(name), "cpw.mods:bootstraplauncher:") {
+			continue
+		}
+		if parts := strings.Split(name, ":"); len(parts) >= 3 {
+			return strings.TrimSpace(parts[2])
+		}
+	}
+	return ""
+}
+
+// resolutionOf 返回生效的自定义窗口尺寸：宽高都大于 0 才启用，否则都为 0。
+//
+// 对齐 HMCL DefaultLauncher.getFeatures：has_custom_resolution 要求宽高都非零。
+func resolutionOf(opts *Options) (width, height int) {
+	if opts.WindowWidth > 0 && opts.WindowHeight > 0 {
+		return opts.WindowWidth, opts.WindowHeight
+	}
+	return 0, 0
+}
+
 // featuresOf 生成规则求值用的特性开关。
 //
-// 窗口设置与快速进入尚未实现：has_custom_resolution / has_quick_plays_support 一律
-// false（所以 --width / --height 这类带 rules 的参数不会出现）；测试模式下
-// is_demo 为 true，让带 {"features":{"is_demo":true}} 规则的参数生效。
+// 自定义分辨率在宽高都大于 0 时启用（此时版本 JSON 里带 has_custom_resolution
+// 规则的 --width / --height 参数生效）；快速进入尚未实现，相关特性一律 false；
+// 测试模式下 is_demo 为 true，让带 {"features":{"is_demo":true}} 规则的参数生效。
 func featuresOf(opts *Options) map[string]bool {
+	width, height := resolutionOf(opts)
 	return map[string]bool{
-		"has_custom_resolution":      false,
+		"has_custom_resolution":      width > 0 && height > 0,
 		"has_quick_plays_support":    false,
 		"is_quick_play_singleplayer": false,
 		"is_quick_play_multiplayer":  false,
@@ -374,12 +432,7 @@ func chooseJava(opts *Options, required int) (java.Java, error) {
 //
 // 优先取版本 JSON 的 javaVersion.majorVersion（官方清单从 1.13 起都有该字段，
 // 加载器补丁 JSON 通常不写，由继承链合并时自父版本继承）。缺失时按游戏版本号
-// 启发式判断（对齐 Mojang 的 Java 版本要求）：
-//
-//	1.20.5 及以上 → 21（Mojang 从 1.20.5 起要求 Java 21）
-//	1.17 – 1.20.4 → 17（1.17 官方要求 Java 16、1.18 起要求 Java 17；这里统一按 17，
-//	                  避免用户为 1.17 额外安装一份 Java 16）
-//	其余（1.16 及更早、快照、无法解析）→ 8
+// 启发式判断，见 java.RequiredMajorForGameVersion。
 func requiredJavaMajor(v versionJSON, id string) int {
 	if v.JavaVersion != nil && v.JavaVersion.MajorVersion > 0 {
 		return v.JavaVersion.MajorVersion
@@ -388,83 +441,7 @@ func requiredJavaMajor(v versionJSON, id string) int {
 	if ver == "" {
 		ver = id
 	}
-	switch {
-	case gameVersionAtLeast(ver, "1.20.5"):
-		return 21
-	case gameVersionAtLeast(ver, "1.17"):
-		return 17
-	default:
-		return 8
-	}
-}
-
-// gameVersionAtLeast 判断 "1.x[.y]" 形式的游戏版本号是否 >= target。
-//
-// 仅接受以数字开头的正式版写法（1.7.10、1.20.4、1.20.5…）；快照（21w13a）、
-// 加载器自定义版本号等无法解析的写法返回 false，进入「其余 → 8」分支。
-func gameVersionAtLeast(v, target string) bool {
-	a, ok := parseReleaseVersion(v)
-	if !ok {
-		return false
-	}
-	b, ok := parseReleaseVersion(target)
-	if !ok {
-		return false
-	}
-	n := len(a)
-	if len(b) > n {
-		n = len(b)
-	}
-	for i := 0; i < n; i++ {
-		av, bv := 0, 0
-		if i < len(a) {
-			av = a[i]
-		}
-		if i < len(b) {
-			bv = b[i]
-		}
-		if av != bv {
-			return av > bv
-		}
-	}
-	return true
-}
-
-// parseReleaseVersion 取版本号开头连续的数字段（"1.20.4-forge" → [1 20 4]）。
-//
-// 仅接受 "1.x" 这种正式版写法：快照（23w14a）与加载器自定义的版本号返回 false，
-// 由调用方进入「其余 → 8」分支。
-func parseReleaseVersion(v string) ([]int, bool) {
-	v = strings.TrimSpace(v)
-	if !strings.HasPrefix(v, "1.") {
-		return nil, false
-	}
-	parts := make([]int, 0, 3)
-	cur := 0
-	hasDigit := false
-scan:
-	for i := 0; i < len(v); i++ {
-		c := v[i]
-		switch {
-		case c >= '0' && c <= '9':
-			cur = cur*10 + int(c-'0')
-			hasDigit = true
-		case c == '.' && hasDigit:
-			parts = append(parts, cur)
-			cur = 0
-			hasDigit = false
-		default:
-			// 遇到非数字且非点号的字符（如 "-forge"、"w13a"）时结束扫描。
-			break scan
-		}
-	}
-	if hasDigit {
-		parts = append(parts, cur)
-	}
-	if len(parts) == 0 {
-		return nil, false
-	}
-	return parts, true
+	return java.RequiredMajorForGameVersion(ver)
 }
 
 // resolveClientJar 决定客户端 jar 的路径。

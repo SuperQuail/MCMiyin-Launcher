@@ -15,7 +15,7 @@ import { setCustomCursorEnabled } from "../api/customCursor";
 import { nextSpeedState, type SpeedState } from "../api/downloadSpeed";
 import { installErrorText } from "../api/installError";
 import type { InstallState } from "../api/installProgress";
-import { findInstalledInstance } from "../api/instances";
+import { defaultInstanceName, findInstalledInstance } from "../api/instances";
 import {
   appendLaunchLine,
   isLaunching,
@@ -31,9 +31,19 @@ import {
   FIXED_THEME,
   defaultSettings,
   type Account,
+  type AuthServer,
+  type ContentSearchRequest,
+  type ContentSearchResult,
+  type ContentVersion,
+  type ContentVersionRequest,
   type DownloadTask,
+  type GameVersionKind,
+  type InstallContentRequest,
+  type InstallGameRequest,
   type Instance,
   type LaunchDone,
+  type MicrosoftLogin,
+  type ModpackPreview,
   type Settings,
   type Staged,
   type UpdateCheck,
@@ -69,6 +79,14 @@ export interface CrashDialogData {
 export interface LaunchErrorData {
   instanceId: string;
   error: string;
+}
+
+/** 安装弹窗对着哪个游戏版本（`kind` 用于在向导里显示版本类型）。 */
+export interface InstallDialogState {
+  versionId: string;
+  kind?: GameVersionKind;
+  /** 弹窗标题里显示的版本；缺省时用 `versionId`（整合包导入用实例名称）。 */
+  label?: string;
 }
 
 /** 当前要画的背景（由设置 + 随机结果 + 自定义图片一起决定）。 */
@@ -111,7 +129,53 @@ export interface AppStateValue {
   selectAccount: (id: string) => Promise<void>;
   addOfflineAccount: (name: string) => Promise<void>;
   removeAccount: (id: string) => Promise<void>;
+
+  /** 开始微软设备码登录；未配置客户端 ID 等情况会抛出。 */
+  startMicrosoftLogin: () => Promise<MicrosoftLogin>;
+  /** 取消正在等待的微软登录会话。 */
+  cancelMicrosoftLogin: () => Promise<void>;
+  /** 用系统浏览器打开外部链接。 */
+  openUrl: (url: string) => Promise<void>;
+  /** 已保存的外置登录认证服务器。 */
+  listAuthServers: () => Promise<AuthServer[]>;
+  addAuthServer: (url: string) => Promise<AuthServer>;
+  removeAuthServer: (url: string) => Promise<void>;
+  /** 外置登录：成功时刷新并选中新账号；失败抛出（弹窗内展示错误）。 */
+  addAuthlibAccount: (serverUrl: string, username: string, password: string) => Promise<Account>;
+
+  /** 打开文件选择框选择整合包文件；取消返回空串。 */
+  pickModpackFile: () => Promise<string>;
+  /** 读取整合包信息。 */
+  previewModpack: (path: string) => Promise<ModpackPreview>;
+  /**
+   * 导入整合包：走全局安装弹窗与 `install:*` 事件，装完自动选中新实例。
+   *
+   * `gameVersion` 用于把安装弹窗与安装任务对上（事件里的 `version` 是实例 id）。
+   */
+  importModpack: (path: string, instanceName: string, gameVersion: string) => Promise<void>;
+  /** 导出整合包：成功弹路径提示，取消不提示。 */
+  exportModpack: (instanceId: string) => Promise<void>;
+
+  /** 搜索远程内容；错误由调用方展示。 */
+  searchContent: (request: ContentSearchRequest) => Promise<ContentSearchResult>;
+  /** 读取远程项目的版本列表；错误由调用方展示。 */
+  listContentVersions: (request: ContentVersionRequest) => Promise<ContentVersion[]>;
+  /** 把远程版本安装到指定实例；成功后弹提示，失败抛出。 */
+  installContent: (request: InstallContentRequest, title: string) => Promise<void>;
+
   refresh: () => Promise<void>;
+  /** 重命名实例：成功后选中项跟着切到新的实例 id；失败返回 `false`。 */
+  renameInstance: (id: string, newName: string) => Promise<boolean>;
+  /** 复制实例目录，生成一个新实例；失败返回 `false`。 */
+  duplicateInstance: (id: string, newName: string) => Promise<boolean>;
+  /** 删除实例；删掉的是当前选中实例时清空选中。失败返回 `false`。 */
+  deleteInstance: (id: string) => Promise<boolean>;
+  /** 在系统文件管理器里打开实例目录（可指定子目录）。 */
+  openInstanceFolder: (id: string, sub?: string) => Promise<void>;
+  /** 在系统文件管理器里打开游戏目录。 */
+  openGameDir: () => Promise<void>;
+  /** 移除实例上已安装的加载器。 */
+  removeLoader: (instanceId: string) => Promise<void>;
 
   /** 下载任务（多线程下载器），后端推 `download:update` 时逐条更新。 */
   downloads: DownloadTask[];
@@ -131,17 +195,23 @@ export interface AppStateValue {
   /**
    * 开始安装某个版本（已有任务运行时不做任何操作）。
    *
-   * `options.select` 为真时，装完自动选中新实例（启动区「开始游戏」的自动安装用）。
+   * `options.launch` 为真时，装完自动选中新实例并启动（启动区「开始游戏」的自动安装用）；
+   * `options.select` 为真时只选中不启动（安装向导用）。
    */
-  startInstall: (versionId: string, options?: { select?: boolean }) => Promise<void>;
+  startInstall: (
+    versionId: string,
+    options?: { select?: boolean; launch?: boolean },
+  ) => Promise<void>;
+  /** 按安装向导的请求安装游戏（原版或带加载器）。 */
+  installGame: (request: InstallGameRequest) => Promise<void>;
   /** 取消正在进行的安装（后端会推 `install:canceled`）。 */
   cancelInstall: () => Promise<void>;
   /** 关掉已经结束（完成 / 失败 / 取消）的安装记录。 */
   acknowledgeInstall: () => void;
   /** 安装弹窗对的那个版本（`null` = 没开）；弹窗挂在窗口级，切页不丢。 */
-  installDialog: string | null;
-  /** 打开安装弹窗（确认 / 进度 / 失败都走它）。 */
-  openInstallDialog: (versionId: string) => void;
+  installDialog: InstallDialogState | null;
+  /** 打开安装弹窗（安装向导 / 进度 / 失败都走它）。 */
+  openInstallDialog: (versionId: string, kind?: GameVersionKind) => void;
   /** 关闭安装弹窗（安装本身不会被中断）。 */
   closeInstallDialog: () => void;
 
@@ -204,6 +274,23 @@ function sameInstall(prev: InstallTask | null, version: string): InstallTask | n
   return prev && prev.version === version ? prev : null;
 }
 
+/** 一次新安装任务的初始记录（还没有收到任何阶段进度）。 */
+function freshInstall(version: string, versionId: string): InstallTask {
+  return {
+    version,
+    versionId,
+    stage: "",
+    message: "",
+    done: 0,
+    total: 0,
+    bytesDone: 0,
+    bytesTotal: 0,
+    speed: 0,
+    stageProgress: {},
+    status: "running",
+  };
+}
+
 /**
  * 启动器的全局状态：设置 / 实例 / 账号 / 更新 / 提示。
  *
@@ -254,9 +341,9 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     setInstall(next);
   }, []);
   /** 安装弹窗对着的那个版本；`null` 表示弹窗关着。 */
-  const [installDialog, setInstallDialog] = useState<string | null>(null);
-  /** 这次安装完成后要自动选中的版本（启动区「开始游戏」发起的安装）。 */
-  const autoSelectRef = useRef("");
+  const [installDialog, setInstallDialog] = useState<InstallDialogState | null>(null);
+  /** 这次安装完成后要自动选中的实例（`launch` 为真时再启动它）。 */
+  const autoSelectRef = useRef<{ version: string; launch: boolean } | null>(null);
 
   /** 各实例的启动会话（按 instanceId 记）；ref 是为了事件回调里读到最新值。 */
   const [launches, setLaunchesState] = useState<Record<string, LaunchState>>({});
@@ -364,6 +451,88 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       }
     },
     [notify, patchSettings],
+  );
+
+  /** 重命名实例：实例 id 随之改变，选中项与实例列表一起更新。 */
+  const renameInstance = useCallback(
+    async (id: string, newName: string): Promise<boolean> => {
+      try {
+        await api.renameInstance(id, newName);
+        await refresh();
+        if (settingsRef.current.selected_instance === id) {
+          await patchSettings({ selected_instance: newName });
+        }
+        return true;
+      } catch (error) {
+        notify("error", "重命名实例失败：" + errorText(error));
+        return false;
+      }
+    },
+    [notify, patchSettings, refresh],
+  );
+
+  const duplicateInstance = useCallback(
+    async (id: string, newName: string): Promise<boolean> => {
+      try {
+        await api.duplicateInstance(id, newName);
+        await refresh();
+        return true;
+      } catch (error) {
+        notify("error", "复制实例失败：" + errorText(error));
+        return false;
+      }
+    },
+    [notify, refresh],
+  );
+
+  const deleteInstance = useCallback(
+    async (id: string): Promise<boolean> => {
+      try {
+        await api.deleteInstance(id);
+        await refresh();
+        if (settingsRef.current.selected_instance === id) {
+          await patchSettings({ selected_instance: "" });
+        }
+        notify("info", "实例已删除");
+        return true;
+      } catch (error) {
+        notify("error", "删除实例失败：" + errorText(error));
+        return false;
+      }
+    },
+    [notify, patchSettings, refresh],
+  );
+
+  const openInstanceFolder = useCallback(
+    async (id: string, sub?: string) => {
+      try {
+        await api.openInstanceFolder(id, sub);
+      } catch (error) {
+        notify("error", "打开文件夹失败：" + errorText(error));
+      }
+    },
+    [notify],
+  );
+
+  const openGameDir = useCallback(async () => {
+    try {
+      await api.openGameDir();
+    } catch (error) {
+      notify("error", "打开游戏目录失败：" + errorText(error));
+    }
+  }, [notify]);
+
+  const removeLoader = useCallback(
+    async (instanceId: string) => {
+      try {
+        await api.removeLoader(instanceId);
+        await refresh();
+        notify("info", "已移除加载器");
+      } catch (error) {
+        notify("error", "移除加载器失败：" + errorText(error));
+      }
+    },
+    [notify, refresh],
   );
 
   /**
@@ -537,7 +706,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       const prev = installRef.current;
       if (!prev || prev.status !== "running") return;
       if (version && prev.version !== version) return;
-      autoSelectRef.current = "";
+      autoSelectRef.current = null;
       applyInstall({ ...prev, speed: 0, status: "canceled" });
       notify("info", "已取消安装");
     },
@@ -654,6 +823,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       if (progress.stage) stageProgress[progress.stage] = { done: progress.done, total: progress.total };
       applyInstall({
         version: progress.version,
+        versionId: base?.versionId ?? progress.version,
         stage: progress.stage,
         message: progress.message,
         done: progress.done,
@@ -669,6 +839,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       const base = sameInstall(installRef.current, event.version);
       applyInstall({
         version: event.version,
+        versionId: base?.versionId ?? event.version,
         stage: "done",
         message: "安装完成",
         done: 0,
@@ -679,16 +850,17 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         stageProgress: base?.stageProgress ?? {},
         status: "completed",
       });
-      // 从启动区「开始游戏」发起的安装：装完自动选中新实例并启动（对齐 HMCL launchNoGame）
-      const autoSelect = autoSelectRef.current === event.version;
-      autoSelectRef.current = "";
-      notify("success", autoSelect ? "已安装 " + event.version : "安装成功");
+      // 发起安装时登记过的新实例：装完自动选中；从启动区「开始游戏」发起的还会启动
+      const pending = autoSelectRef.current;
+      autoSelectRef.current = null;
+      const match = pending && pending.version === event.version ? pending : null;
+      notify("success", match?.launch ? "已安装 " + event.version : "安装成功");
       // 安装完成后刷新实例与账号列表
       void refresh();
-      if (autoSelect) {
+      if (match) {
         void (async () => {
           const id = await selectInstalled(event.version);
-          if (id) await runLaunch(id, false);
+          if (id && match.launch) await runLaunch(id, false);
         })();
       }
     });
@@ -697,6 +869,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       // 记住卡在哪个阶段：阶段列表要把那一行标成失败（后面几行仍是等待）
       applyInstall({
         version: event.version,
+        versionId: base?.versionId ?? event.version,
         stage: base?.stage ?? "",
         message: base?.message ?? "",
         done: base?.done ?? 0,
@@ -708,7 +881,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         status: "failed",
         error: event.error,
       });
-      autoSelectRef.current = "";
+      autoSelectRef.current = null;
       notify("error", installErrorText(event.error));
     });
     const offCanceled = api.onInstallCanceled((event) => markInstallCanceled(event.version));
@@ -721,40 +894,40 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   }, [applyInstall, markInstallCanceled, notify, refresh, runLaunch, selectInstalled]);
 
   const startInstall = useCallback(
-    async (versionId: string, options?: { select?: boolean }) => {
+    async (versionId: string, options?: { select?: boolean; launch?: boolean }) => {
       // 同一时间只允许一个安装任务运行
       if (installRef.current?.status === "running") return;
-      autoSelectRef.current = options?.select ? versionId : "";
-      applyInstall({
-        version: versionId,
-        stage: "",
-        message: "",
-        done: 0,
-        total: 0,
-        bytesDone: 0,
-        bytesTotal: 0,
-        speed: 0,
-        stageProgress: {},
-        status: "running",
-      });
+      autoSelectRef.current =
+        options?.select || options?.launch
+          ? { version: versionId, launch: options?.launch === true }
+          : null;
+      applyInstall(freshInstall(versionId, versionId));
       try {
         await api.installVersion(versionId);
       } catch (error) {
         const message = errorText(error);
-        autoSelectRef.current = "";
-        applyInstall({
-          version: versionId,
-          stage: "",
-          message: "",
-          done: 0,
-          total: 0,
-          bytesDone: 0,
-          bytesTotal: 0,
-          speed: 0,
-          stageProgress: {},
-          status: "failed",
-          error: message,
-        });
+        autoSelectRef.current = null;
+        applyInstall({ ...freshInstall(versionId, versionId), status: "failed", error: message });
+        notify("error", installErrorText(message));
+      }
+    },
+    [applyInstall, notify],
+  );
+
+  const installGame = useCallback(
+    async (request: InstallGameRequest) => {
+      if (installRef.current?.status === "running") return;
+      // 后端把实例 id 当作事件里的 version，装完后按它选中新实例
+      const instanceName =
+        request.instance_name?.trim() || defaultInstanceName(request.version, request.loader);
+      autoSelectRef.current = { version: instanceName, launch: false };
+      applyInstall(freshInstall(instanceName, request.version));
+      try {
+        await api.installGame(request);
+      } catch (error) {
+        const message = errorText(error);
+        autoSelectRef.current = null;
+        applyInstall({ ...freshInstall(instanceName, request.version), status: "failed", error: message });
         notify("error", installErrorText(message));
       }
     },
@@ -775,11 +948,11 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const acknowledgeInstall = useCallback(() => applyInstall(null), [applyInstall]);
 
   const openInstallDialog = useCallback(
-    (versionId: string) => {
+    (versionId: string, kind?: GameVersionKind) => {
       const current = installRef.current;
       // 清除上一次已结束的记录，避免打开时显示旧状态
       if (current && current.status !== "running") applyInstall(null);
-      setInstallDialog(versionId);
+      setInstallDialog({ versionId, kind });
     },
     [applyInstall],
   );
@@ -971,6 +1144,115 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     [notify, patchSettings],
   );
 
+  const startMicrosoftLogin = useCallback(() => api.startMicrosoftLogin(), []);
+
+  const cancelMicrosoftLogin = useCallback(async () => {
+    try {
+      await api.cancelMicrosoftLogin();
+    } catch (error) {
+      notify("error", "取消微软登录失败：" + errorText(error));
+    }
+  }, [notify]);
+
+  const openUrl = useCallback(
+    async (url: string) => {
+      try {
+        await api.openUrl(url);
+      } catch (error) {
+        notify("error", "打开链接失败：" + errorText(error));
+      }
+    },
+    [notify],
+  );
+
+  const listAuthServers = useCallback(() => api.listAuthServers(), []);
+  const addAuthServer = useCallback((url: string) => api.addAuthServer(url), []);
+  const removeAuthServer = useCallback((url: string) => api.removeAuthServer(url), []);
+
+  const addAuthlibAccount = useCallback(
+    async (serverUrl: string, username: string, password: string): Promise<Account> => {
+      const account = await api.addAuthlibAccount(serverUrl, username, password);
+      setAccounts(await api.listAccounts());
+      await selectAccount(account.id);
+      notify("success", "已添加外置账号：" + account.name);
+      return account;
+    },
+    [notify, selectAccount],
+  );
+
+  // 微软登录的结果由后端推送：弹窗关掉之后才到达也要刷新账号并选中
+  useEffect(() => {
+    const off = api.onMicrosoftLogin((event) => {
+      if (!event.ok) return;
+      const name = event.account?.name ?? "";
+      notify("success", "已添加微软账号：" + name);
+      void (async () => {
+        try {
+          setAccounts(await api.listAccounts());
+          if (event.account?.id) await selectAccount(event.account.id);
+        } catch (error) {
+          notify("error", "读取账号列表失败：" + errorText(error));
+        }
+      })();
+    });
+    return () => off();
+  }, [notify, selectAccount]);
+
+  const pickModpackFile = useCallback(() => api.pickModpackFile(), []);
+  const previewModpack = useCallback((path: string) => api.previewModpack(path), []);
+
+  const importModpack = useCallback(
+    async (path: string, instanceName: string, gameVersion: string) => {
+      // 同一时间只允许一个安装任务运行
+      if (installRef.current?.status === "running") return;
+      const versionId = gameVersion.trim() || instanceName;
+      autoSelectRef.current = { version: instanceName, launch: false };
+      applyInstall(freshInstall(instanceName, versionId));
+      setInstallDialog({ versionId, label: instanceName });
+      try {
+        await api.importModpack(path, instanceName);
+      } catch (error) {
+        const message = errorText(error);
+        autoSelectRef.current = null;
+        applyInstall({ ...freshInstall(instanceName, versionId), status: "failed", error: message });
+        notify("error", installErrorText(message));
+      }
+    },
+    [applyInstall, notify],
+  );
+
+  const exportModpack = useCallback(
+    async (instanceId: string) => {
+      try {
+        const path = await api.exportModpack(instanceId);
+        // 空串表示用户在保存对话框里取消，不提示
+        if (!path) return;
+        notify("success", "整合包已导出：" + path);
+      } catch (error) {
+        notify("error", "导出整合包失败：" + errorText(error));
+      }
+    },
+    [notify],
+  );
+
+  const searchContent = useCallback(
+    (request: ContentSearchRequest) => api.searchContent(request),
+    [],
+  );
+
+  const listContentVersions = useCallback(
+    (request: ContentVersionRequest) => api.listContentVersions(request),
+    [],
+  );
+
+  const installContent = useCallback(
+    async (request: InstallContentRequest, title: string) => {
+      await api.installContent(request);
+      notify("success", "已安装 " + title);
+    },
+    [notify],
+  );
+
   const selectedInstance = useMemo(
     () => instances.find((item) => item.id === settings.selected_instance) ?? null,
     [instances, settings.selected_instance],
@@ -1034,7 +1316,27 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       selectAccount,
       addOfflineAccount,
       removeAccount,
+      startMicrosoftLogin,
+      cancelMicrosoftLogin,
+      openUrl,
+      listAuthServers,
+      addAuthServer,
+      removeAuthServer,
+      addAuthlibAccount,
+      pickModpackFile,
+      previewModpack,
+      importModpack,
+      exportModpack,
+      searchContent,
+      listContentVersions,
+      installContent,
       refresh,
+      renameInstance,
+      duplicateInstance,
+      deleteInstance,
+      openInstanceFolder,
+      openGameDir,
+      removeLoader,
       downloads,
       downloadSpeeds,
       pickDownloadFile,
@@ -1046,6 +1348,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       removeDownload,
       install,
       startInstall,
+      installGame,
       cancelInstall,
       acknowledgeInstall,
       installDialog,
@@ -1093,7 +1396,27 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       selectAccount,
       addOfflineAccount,
       removeAccount,
+      startMicrosoftLogin,
+      cancelMicrosoftLogin,
+      openUrl,
+      listAuthServers,
+      addAuthServer,
+      removeAuthServer,
+      addAuthlibAccount,
+      pickModpackFile,
+      previewModpack,
+      importModpack,
+      exportModpack,
+      searchContent,
+      listContentVersions,
+      installContent,
       refresh,
+      renameInstance,
+      duplicateInstance,
+      deleteInstance,
+      openInstanceFolder,
+      openGameDir,
+      removeLoader,
       downloads,
       downloadSpeeds,
       pickDownloadFile,
@@ -1105,6 +1428,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       removeDownload,
       install,
       startInstall,
+      installGame,
       cancelInstall,
       acknowledgeInstall,
       installDialog,

@@ -9,17 +9,23 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/auth"
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/config"
+	"github.com/SuperQuail/MCMiyin-Launcher/internal/content"
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/download"
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/game"
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/install"
+	"github.com/SuperQuail/MCMiyin-Launcher/internal/instance"
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/launch"
+	"github.com/SuperQuail/MCMiyin-Launcher/internal/modloader"
+	"github.com/SuperQuail/MCMiyin-Launcher/internal/modpack"
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/update"
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/version"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -37,12 +43,16 @@ type App struct {
 	staged   *update.Staged
 
 	downloader *download.Manager
-	installer  *install.Installer
+	loader     *modloader.Client
 
 	installingMu  sync.Mutex
 	installing    string
 	installCancel context.CancelFunc
 	installDone   chan struct{}
+
+	// microsoftMu 保护微软登录的取消函数：取消后轮询立即结束且不发送结果事件。
+	microsoftMu     sync.Mutex
+	microsoftCancel context.CancelFunc
 
 	// launches 保存每个实例的启动会话（运行中或最近一次）与它的日志环形缓冲。
 	launchesMu sync.Mutex
@@ -91,7 +101,7 @@ func (a *App) startup(ctx context.Context) {
 
 	a.mu.Lock()
 	a.downloader = dl
-	a.installer = install.NewInstaller(settings.GameDir, dl, install.Options{UseMirrors: settings.Network.UseMirrors})
+	a.loader = newLoaderClient(settings.Network)
 	a.mu.Unlock()
 
 	// 窗口关闭或应用退出时结束仍在运行的游戏进程，避免留下孤儿进程。
@@ -143,21 +153,58 @@ func proxyFunc(n config.Network) func(*http.Request) (*url.URL, error) {
 	}
 }
 
+// newLoaderClient 构造加载器元数据客户端（元数据请求直连官方源，走网络代理设置）。
+func newLoaderClient(n config.Network) *modloader.Client {
+	client := modloader.NewClient(&http.Client{Transport: &http.Transport{Proxy: proxyFunc(n)}})
+	return client
+}
+
+// httpClient 按网络设置构造 HTTP 客户端（走代理设置）。
+func httpClientFor(n config.Network) *http.Client {
+	return &http.Client{Transport: &http.Transport{Proxy: proxyFunc(n)}}
+}
+
+// microsoftClient 构造微软登录客户端（使用设置里的客户端 ID）。
+func (a *App) microsoftClient(clientID string) *auth.MicrosoftClient {
+	client := auth.NewMicrosoftClient(httpClientFor(a.GetSettings().Network))
+	client.ClientID = strings.TrimSpace(clientID)
+	return client
+}
+
+// authlibClient 构造 authlib-injector 客户端（认证服务器与注入器下载都走代理设置，
+// 并按「优先使用镜像源」决定注入器的下载顺序）。
+func (a *App) authlibClient() *auth.AuthlibClient {
+	settings := a.GetSettings()
+	client := auth.NewAuthlibClient(httpClientFor(settings.Network))
+	client.PreferMirror = settings.Network.UseMirrors
+	return client
+}
+
 func (a *App) downloaderInstance() *download.Manager {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.downloader
 }
 
-func (a *App) installerInstance() *install.Installer {
+// loaderClient 返回加载器元数据客户端；窗口尚未就绪时为 nil。
+func (a *App) loaderClient() *modloader.Client {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.installer == nil {
+	return a.loader
+}
+
+// installerInstance 构造本次操作使用的安装器（注入下载器、加载器客户端与当前设置）。
+func (a *App) installerInstance() *install.Installer {
+	settings := a.GetSettings()
+	dl := a.downloaderInstance()
+	if dl == nil {
 		return nil
 	}
-	// 拷贝一份使用，避免与设置更新竞态。
-	copied := *a.installer
-	return &copied
+	return install.NewInstaller(settings.GameDir, dl, install.Options{
+		UseMirrors: settings.Network.UseMirrors,
+		Loader:     a.loaderClient(),
+		JavaPath:   settings.JavaPath,
+	})
 }
 
 // ---------- 基础信息 ----------
@@ -190,11 +237,9 @@ func (a *App) SaveSettings(s config.Settings) error {
 		a.downloader.SetSettings(downloadSettings(s.Download))
 		a.downloader.SetProxy(proxyFunc(s.Network))
 	}
-	if a.installer == nil {
-		a.installer = install.NewInstaller(s.GameDir, a.downloader, install.Options{UseMirrors: s.Network.UseMirrors})
-	} else {
-		a.installer.GameDir = s.GameDir
-		a.installer.Options = install.Options{UseMirrors: s.Network.UseMirrors}
+	if a.loader != nil {
+		// 客户端构造后不再改动（并发请求中替换字段会有竞态），直接换一个新的客户端。
+		a.loader = newLoaderClient(s.Network)
 	}
 	return nil
 }
@@ -326,7 +371,131 @@ func (a *App) ListInstances() ([]game.Instance, error) {
 	return instances, nil
 }
 
+// instanceManager 构造实例管理器（使用当前游戏目录与启动器数据目录）。
+func (a *App) instanceManager() *instance.Manager {
+	settings := a.GetSettings()
+	return instance.NewManager(settings.GameDir, a.dataDir)
+}
+
+// RenameInstance 重命名实例：目录、版本描述文件与客户端 jar 一并改名。
+func (a *App) RenameInstance(id, newName string) error {
+	if err := a.instanceManager().Rename(id, newName); err != nil {
+		return err
+	}
+	a.syncSelectedInstance(strings.TrimSpace(id), strings.TrimSpace(newName))
+	return nil
+}
+
+// DuplicateInstance 把实例复制为新实例（不含 natives 目录）。
+func (a *App) DuplicateInstance(id, newName string) error {
+	return a.instanceManager().Duplicate(id, newName)
+}
+
+// DeleteInstance 删除实例及其独立设置；删除的是选中实例时清空选中项。
+func (a *App) DeleteInstance(id string) error {
+	if err := a.instanceManager().Delete(id); err != nil {
+		return err
+	}
+	a.syncSelectedInstance(strings.TrimSpace(id), "")
+	return nil
+}
+
+// OpenInstanceFolder 打开实例目录或其子目录（mods / resourcepacks / shaderpacks /
+// saves / screenshots / logs / crash-reports），目录不存在时先创建。
+func (a *App) OpenInstanceFolder(id, sub string) error {
+	path, err := a.instanceManager().FolderPath(id, sub)
+	if err != nil {
+		return err
+	}
+	return openPath(path)
+}
+
+// OpenGameDir 打开游戏根目录。
+func (a *App) OpenGameDir() error {
+	gameDir := strings.TrimSpace(a.GetSettings().GameDir)
+	if gameDir == "" {
+		return errors.New("未设置游戏目录，请先在设置里选择游戏目录")
+	}
+	return openPath(gameDir)
+}
+
+// GetInstanceSettings 返回实例的独立设置（没有记录时返回默认设置）。
+func (a *App) GetInstanceSettings(id string) (instance.InstanceSettings, error) {
+	return a.instanceManager().Settings(id)
+}
+
+// SaveInstanceSettings 保存实例的独立设置。
+func (a *App) SaveInstanceSettings(id string, s instance.InstanceSettings) error {
+	return a.instanceManager().SaveSettings(id, s)
+}
+
+// GetInstanceDetail 返回实例详情（加载器、Java 版本要求、内容数量与目录大小）。
+func (a *App) GetInstanceDetail(id string) (instance.InstanceDetail, error) {
+	return a.instanceManager().Detail(id)
+}
+
+// RemoveLoader 移除实例的加载器，把实例降级为基础版本。
+func (a *App) RemoveLoader(instanceID string) error {
+	return a.instanceManager().RemoveLoader(instanceID)
+}
+
+// ListInstanceContent 扫描实例内容：模组、资源包、光影、存档、截图与服务器列表。
+func (a *App) ListInstanceContent(id string) (instance.InstanceContent, error) {
+	return a.instanceManager().Content(id)
+}
+
+// SetContentEnabled 启用或禁用一项内容（模组 / 资源包 / 光影）。
+func (a *App) SetContentEnabled(instanceID, kind, fileName string, enabled bool) error {
+	return a.instanceManager().SetContentEnabled(instanceID, kind, fileName, enabled)
+}
+
+// DeleteContent 删除一项内容（模组 / 资源包 / 光影 / 截图 / 存档）。
+func (a *App) DeleteContent(instanceID, kind, fileName string) error {
+	return a.instanceManager().DeleteContent(instanceID, kind, fileName)
+}
+
+// syncSelectedInstance 在实例重命名或删除后同步配置里的选中实例。
+//
+// newID 为空表示被删除；选中的不是 oldID 时不做改动。
+func (a *App) syncSelectedInstance(oldID, newID string) {
+	if oldID == "" || oldID == newID {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.settings.SelectedInstance != oldID {
+		return
+	}
+	a.settings.SelectedInstance = newID
+	_ = config.Save(a.dataDir, a.settings)
+}
+
+// openPath 用系统文件管理器打开目录（不存在时先创建）。
+func openPath(path string) error {
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		return fmt.Errorf("创建目录 %q 失败：%w", path, err)
+	}
+	var cmd *exec.Cmd
+	switch goruntime.GOOS {
+	case "windows":
+		cmd = exec.Command("explorer", path)
+	case "darwin":
+		cmd = exec.Command("open", path)
+	default:
+		cmd = exec.Command("xdg-open", path)
+	}
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("打开目录 %q 失败：%w", path, err)
+	}
+	// 文件管理器的退出码不可靠（explorer 成功时也可能返回 1），只回收进程。
+	go func() { _ = cmd.Wait() }()
+	return nil
+}
+
 // ---------- 账号 ----------
+
+// authRequestTimeout 是账号相关请求（认证服务器、微软登录、令牌刷新）的超时。
+const authRequestTimeout = 30 * time.Second
 
 // ListAccounts 返回全部账号。
 func (a *App) ListAccounts() ([]auth.Account, error) {
@@ -366,6 +535,159 @@ func (a *App) SelectAccount(id string) error {
 	}
 	a.syncSelectedAccount()
 	return nil
+}
+
+// MicrosoftLogin 是微软设备码登录的展示信息：用户在浏览器打开 VerificationURI
+// 输入 UserCode 完成授权，启动器按 Interval 轮询登录结果。
+type MicrosoftLogin struct {
+	DeviceCode      string `json:"device_code"`
+	UserCode        string `json:"user_code"`
+	VerificationURI string `json:"verification_uri"`
+	Interval        int    `json:"interval"`
+	ExpiresIn       int    `json:"expires_in"`
+}
+
+// microsoftLoginEvent 是 auth:microsoft-login 事件的载荷。
+type microsoftLoginEvent struct {
+	OK      bool          `json:"ok"`
+	Account *auth.Account `json:"account"`
+	Error   string        `json:"error"`
+}
+
+// StartMicrosoftLogin 开始微软账号登录（OAuth 设备码流程）。
+//
+// 同步返回用户要输入的口令与验证页面地址，随后在后台轮询登录结果：成功后保存账号、
+// 设为选中账号并发送 auth:microsoft-login 事件（ok=true 与账号）；失败时发送同名的
+// 失败事件；被 CancelMicrosoftLogin 取消时不发送事件。
+func (a *App) StartMicrosoftLogin() (MicrosoftLogin, error) {
+	clientID := strings.TrimSpace(a.GetSettings().MicrosoftClientID)
+	if clientID == "" {
+		return MicrosoftLogin{}, errors.New("未配置微软登录客户端 ID，请在设置中填写")
+	}
+	client := a.microsoftClient(clientID)
+
+	ctx, cancel := context.WithCancel(a.baseCtx())
+	code, err := client.StartDeviceCode(ctx)
+	if err != nil {
+		cancel()
+		return MicrosoftLogin{}, err
+	}
+
+	a.microsoftMu.Lock()
+	if a.microsoftCancel != nil {
+		a.microsoftCancel()
+	}
+	a.microsoftCancel = cancel
+	a.microsoftMu.Unlock()
+
+	go func() {
+		defer cancel()
+		session, err := client.WaitForLogin(ctx, code)
+		if err != nil {
+			if ctx.Err() != nil {
+				// 用户取消：不发送结果事件。
+				return
+			}
+			a.emit("auth:microsoft-login", microsoftLoginEvent{Error: err.Error()})
+			return
+		}
+		account, err := auth.Upsert(a.dataDir, session.Account())
+		if err != nil {
+			a.emit("auth:microsoft-login", microsoftLoginEvent{Error: err.Error()})
+			return
+		}
+		a.syncSelectedAccount()
+		a.emit("auth:microsoft-login", microsoftLoginEvent{OK: true, Account: &account})
+	}()
+
+	return MicrosoftLogin{
+		DeviceCode:      code.DeviceCode,
+		UserCode:        code.UserCode,
+		VerificationURI: code.VerificationURI,
+		Interval:        code.Interval,
+		ExpiresIn:       code.ExpiresIn,
+	}, nil
+}
+
+// CancelMicrosoftLogin 停止正在进行的微软账号登录轮询（不发送结果事件）。
+func (a *App) CancelMicrosoftLogin() {
+	a.microsoftMu.Lock()
+	cancel := a.microsoftCancel
+	a.microsoftCancel = nil
+	a.microsoftMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+// ListAuthServers 返回已保存的外置登录认证服务器列表。
+func (a *App) ListAuthServers() ([]auth.AuthServer, error) {
+	return auth.ListAuthServers(a.dataDir)
+}
+
+// AddAuthServer 添加一个外置登录认证服务器：请求它的元数据拿到名称与注册地址后保存。
+//
+// 地址已存在时更新它的名称与注册地址（按 URL 去重）。
+func (a *App) AddAuthServer(rawURL string) (auth.AuthServer, error) {
+	client := a.authlibClient()
+	ctx, cancel := context.WithTimeout(a.baseCtx(), authRequestTimeout)
+	defer cancel()
+
+	server, err := client.LocateServer(ctx, rawURL)
+	if err != nil {
+		return auth.AuthServer{}, err
+	}
+	if _, err := auth.SaveAuthServer(a.dataDir, server); err != nil {
+		return auth.AuthServer{}, err
+	}
+	return server, nil
+}
+
+// RemoveAuthServer 删除一个外置登录认证服务器。
+func (a *App) RemoveAuthServer(rawURL string) error {
+	return auth.RemoveAuthServer(a.dataDir, rawURL)
+}
+
+// AddAuthlibAccount 用用户名密码登录外置认证服务器，保存账号并设为选中账号。
+func (a *App) AddAuthlibAccount(serverURL, username, password string) (auth.Account, error) {
+	client := a.authlibClient()
+	ctx, cancel := context.WithTimeout(a.baseCtx(), authRequestTimeout)
+	defer cancel()
+
+	account, err := client.Authenticate(ctx, serverURL, username, password)
+	if err != nil {
+		return auth.Account{}, err
+	}
+	saved, err := auth.Upsert(a.dataDir, account)
+	if err != nil {
+		return auth.Account{}, err
+	}
+	a.syncSelectedAccount()
+	return saved, nil
+}
+
+// OpenURL 用系统浏览器打开外部链接（只接受 http/https）。
+func (a *App) OpenURL(rawURL string) error {
+	value := strings.TrimSpace(rawURL)
+	parsed, err := url.Parse(value)
+	if err != nil || parsed.Host == "" {
+		return errors.New("链接无效")
+	}
+	switch strings.ToLower(parsed.Scheme) {
+	case "http", "https":
+	default:
+		return errors.New("只支持打开 http/https 链接")
+	}
+	if a.ctx == nil {
+		return errors.New("窗口尚未就绪")
+	}
+	runtime.BrowserOpenURL(a.ctx, value)
+	return nil
+}
+
+// OpenUrl 与 OpenURL 行为相同，供前端按这个绑定名调用。
+func (a *App) OpenUrl(rawURL string) error {
+	return a.OpenURL(rawURL)
 }
 
 // ---------- 启动 ----------
@@ -651,7 +973,11 @@ func (a *App) repairInstaller(settings config.Settings) (*install.Installer, err
 	if dl == nil {
 		return nil, errors.New("下载器尚未就绪，请重新启动启动器")
 	}
-	return install.NewInstaller(settings.GameDir, dl, install.Options{UseMirrors: settings.Network.UseMirrors}), nil
+	return install.NewInstaller(settings.GameDir, dl, install.Options{
+		UseMirrors: settings.Network.UseMirrors,
+		Loader:     a.loaderClient(),
+		JavaPath:   settings.JavaPath,
+	}), nil
 }
 
 // StopLaunch 结束指定实例正在运行的游戏进程（用户主动结束）。
@@ -787,23 +1113,174 @@ func (a *App) stopAllLaunches() {
 // prepareLaunch 组装启动方案（Java 选择 + 必要文件校验 + 参数装配）。
 //
 // 它同时被 LaunchInstance / TestGame / GenerateLaunchScript 使用，保证三者的
-// 参数装配完全一致。
+// 参数装配完全一致。实例独立设置覆盖全局设置，未覆盖项沿用全局。
 func (a *App) prepareLaunch(instanceID string, testMode bool) (*launch.Plan, error) {
 	settings := a.GetSettings()
 	account, err := a.selectedAccount()
 	if err != nil {
 		return nil, err
 	}
-	return launch.Prepare(&launch.Options{
-		GameDir:         settings.GameDir,
-		InstanceID:      instanceID,
-		JavaPath:        settings.JavaPath,
-		MaxMemoryMB:     settings.MaxMemoryMB,
-		JVMArgs:         settings.JVMArgs,
-		Account:         launch.Account{Name: account.Name, UUID: account.UUID},
-		TestMode:        testMode,
-		LauncherVersion: version.Current(),
+	launchAccount, agents, err := a.prepareAccount(account)
+	if err != nil {
+		return nil, err
+	}
+	effective, err := a.instanceManager().EffectiveSettings(instanceID, instance.Global{
+		JavaPath:    settings.JavaPath,
+		MaxMemoryMB: settings.MaxMemoryMB,
+		JVMArgs:     settings.JVMArgs,
 	})
+	if err != nil {
+		return nil, err
+	}
+	return launch.Prepare(&launch.Options{
+		GameDir:          settings.GameDir,
+		InstanceID:       instanceID,
+		JavaPath:         effective.JavaPath,
+		MaxMemoryMB:      effective.MaxMemoryMB,
+		JVMArgs:          effective.JVMArgs,
+		GameArgs:         effective.GameArgs,
+		JavaAgents:       agents,
+		VersionIsolation: effective.VersionIsolation,
+		WindowWidth:      effective.WindowWidth,
+		WindowHeight:     effective.WindowHeight,
+		Account:          launchAccount,
+		TestMode:         testMode,
+		LauncherVersion:  version.Current(),
+	})
+}
+
+// microsoftRefreshWindow 是微软令牌的提前刷新窗口：距过期不足该时长就先用
+// refresh_token 换新令牌，避免游戏启动到一半令牌失效。
+const microsoftRefreshWindow = 5 * time.Minute
+
+// prepareAccount 把启动器账号转成启动参数里的账号，并按需刷新令牌、准备注入器。
+//
+// 离线账号沿用原有参数（AccessToken 为空即 "0"、UserType 为空即 "legacy"）；微软账号
+// 与 HMCL 一致使用 userType=msa；外置账号额外追加 authlib-injector 的 -javaagent。
+func (a *App) prepareAccount(account auth.Account) (launch.Account, []string, error) {
+	switch account.Type {
+	case auth.TypeMicrosoft:
+		refreshed, err := a.ensureMicrosoftToken(account)
+		if err != nil {
+			return launch.Account{}, nil, err
+		}
+		return launch.Account{
+			Name:        refreshed.Name,
+			UUID:        refreshed.UUID,
+			AccessToken: refreshed.AccessToken,
+			// 对齐 HMCL MicrosoftSession.toAuthInfo：微软账号的 userType 是 msa。
+			UserType: "msa",
+		}, nil, nil
+
+	case auth.TypeAuthlib:
+		refreshed, err := a.ensureAuthlibToken(account)
+		if err != nil {
+			return launch.Account{}, nil, err
+		}
+		server := strings.TrimSpace(refreshed.AuthServer)
+		if server == "" {
+			return launch.Account{}, nil, errors.New("外置账号缺少认证服务器地址，请重新登录")
+		}
+		jar, err := a.ensureInjector()
+		if err != nil {
+			return launch.Account{}, nil, err
+		}
+		return launch.Account{
+			Name:        refreshed.Name,
+			UUID:        refreshed.UUID,
+			AccessToken: refreshed.AccessToken,
+			// 对齐 HMCL YggdrasilSession.toAuthInfo：外置账号的 userType 同样是 msa。
+			UserType: "msa",
+		}, []string{jar + "=" + server}, nil
+
+	default:
+		return launch.Account{Name: account.Name, UUID: account.UUID}, nil, nil
+	}
+}
+
+// ensureMicrosoftToken 在微软账号的令牌已过期或即将过期时用 refresh_token 换新令牌。
+//
+// 刷新成功后把新令牌写回账号文件；刷新失败返回可操作的错误（提示重新登录）。
+func (a *App) ensureMicrosoftToken(account auth.Account) (auth.Account, error) {
+	if strings.TrimSpace(account.AccessToken) != "" && account.ExpiresAt > 0 &&
+		time.Until(time.UnixMilli(account.ExpiresAt)) > microsoftRefreshWindow {
+		return account, nil
+	}
+
+	client := a.microsoftClient(a.GetSettings().MicrosoftClientID)
+	ctx, cancel := context.WithTimeout(a.baseCtx(), authRequestTimeout)
+	defer cancel()
+
+	session, err := client.Refresh(ctx, account.RefreshToken)
+	if err != nil {
+		return auth.Account{}, err
+	}
+
+	updated := account
+	updated.AccessToken = session.AccessToken
+	updated.RefreshToken = session.RefreshToken
+	updated.ExpiresAt = session.ExpiresAt
+	updated.UUID = session.UUID
+	updated.Name = session.Name
+	if saved, err := auth.Update(a.dataDir, updated); err == nil {
+		return saved, nil
+	}
+	// 写盘失败不阻断启动：本次仍用刚换到的新令牌。
+	return updated, nil
+}
+
+// ensureAuthlibToken 在外置账号的令牌失效时用 clientToken 刷新。
+//
+// 先校验令牌：有效或校验请求本身失败（网络问题）时沿用原令牌；服务器明确判定失效时
+// 用 refresh 换新令牌并写回账号文件，刷新失败提示重新登录。
+func (a *App) ensureAuthlibToken(account auth.Account) (auth.Account, error) {
+	server := strings.TrimSpace(account.AuthServer)
+	if server == "" {
+		return auth.Account{}, errors.New("外置账号缺少认证服务器地址，请重新登录")
+	}
+
+	client := a.authlibClient()
+	ctx, cancel := context.WithTimeout(a.baseCtx(), authRequestTimeout)
+	defer cancel()
+
+	if strings.TrimSpace(account.AccessToken) != "" {
+		valid, err := client.Validate(ctx, server, account.AccessToken, account.ClientToken)
+		if err != nil || valid {
+			return account, nil
+		}
+	}
+
+	if strings.TrimSpace(account.ClientToken) == "" {
+		return auth.Account{}, errors.New("外置账号登录已过期，请重新登录")
+	}
+	refreshed, err := client.Refresh(ctx, server, account.AccessToken, account.ClientToken)
+	if err != nil {
+		return auth.Account{}, fmt.Errorf("外置账号登录已过期，请重新登录（%v）", err)
+	}
+
+	updated := account
+	updated.AccessToken = refreshed.AccessToken
+	updated.ClientToken = refreshed.ClientToken
+	updated.UUID = refreshed.UUID
+	updated.Name = refreshed.Name
+	updated.AuthServer = server
+	if saved, err := auth.Update(a.dataDir, updated); err == nil {
+		return saved, nil
+	}
+	return updated, nil
+}
+
+// ensureInjector 准备 authlib-injector 的 jar（已是最新版本时不重复下载）。
+func (a *App) ensureInjector() (string, error) {
+	client := a.authlibClient()
+	ctx, cancel := context.WithTimeout(a.baseCtx(), 2*time.Minute)
+	defer cancel()
+
+	jar, err := client.EnsureInjector(ctx, a.dataDir)
+	if err != nil {
+		return "", fmt.Errorf("准备 authlib-injector 失败：%w", err)
+	}
+	return jar, nil
 }
 
 // checkInstanceID 校验实例 id 并确认实例存在，返回规范化后的 id。
@@ -850,7 +1327,7 @@ func (a *App) selectedAccount() (auth.Account, error) {
 		return auth.Account{}, err
 	}
 	if len(accounts) == 0 {
-		return auth.Account{}, errors.New("尚未添加账号，请先在账号页添加离线账号")
+		return auth.Account{}, errors.New("尚未添加账号，请先在账号页添加账号")
 	}
 	for _, account := range accounts {
 		if account.Selected {
@@ -877,6 +1354,17 @@ func (a *App) ListGameVersions() (install.Manifest, error) {
 	return ins.ListVersions(a.baseCtx())
 }
 
+// ListLoaders 返回指定游戏版本可选的加载器与各自的版本列表。
+//
+// 原版永远可用且版本列表为空；单个加载器的元数据拉取失败只把该加载器标为不可用。
+func (a *App) ListLoaders(mcVersion string) ([]modloader.LoaderOption, error) {
+	client := a.loaderClient()
+	if client == nil {
+		return nil, errors.New("启动器尚未就绪")
+	}
+	return client.ListLoaders(a.baseCtx(), mcVersion)
+}
+
 // InstallVersion 在后台安装指定原版版本，进度通过 install:progress / install:done / install:error 事件通知。
 func (a *App) InstallVersion(versionID string) error {
 	versionID = strings.TrimSpace(versionID)
@@ -887,7 +1375,34 @@ func (a *App) InstallVersion(versionID string) error {
 	if ins == nil {
 		return errors.New("启动器尚未就绪")
 	}
+	return a.runInstallTask(versionID, versionID, func(ctx context.Context, onProgress func(install.StageProgress)) error {
+		return ins.InstallVersion(ctx, versionID, onProgress)
+	})
+}
 
+// InstallGame 安装游戏：先装原版 Version，再按需安装加载器并生成实例。
+//
+// 事件与 InstallVersion 相同（install:progress / install:done / install:error /
+// install:canceled），事件里的 version 字段是实例 id。参数错误与实例重名同步返回。
+func (a *App) InstallGame(req install.InstallGameRequest) error {
+	ins := a.installerInstance()
+	if ins == nil {
+		return errors.New("启动器尚未就绪")
+	}
+	instanceID, err := ins.CheckInstallGame(req)
+	if err != nil {
+		return err
+	}
+	return a.runInstallTask(instanceID, instanceID, func(ctx context.Context, onProgress func(install.StageProgress)) error {
+		return ins.InstallGame(ctx, req, onProgress)
+	})
+}
+
+// runInstallTask 在「同一时刻只装一个」的闸门下异步执行一次安装。
+//
+// label 用于「正在安装 …」的提示，versionID 是 install:* 事件里的 version 字段
+// （原版安装是版本 id，加载器安装是实例 id）。取消、失败与完成的收尾事件都在这里发。
+func (a *App) runInstallTask(label, versionID string, run func(ctx context.Context, onProgress func(install.StageProgress)) error) error {
 	a.installingMu.Lock()
 	if a.installing != "" {
 		running := a.installing
@@ -896,7 +1411,7 @@ func (a *App) InstallVersion(versionID string) error {
 	}
 	ctx, cancel := context.WithCancel(a.baseCtx())
 	done := make(chan struct{})
-	a.installing = versionID
+	a.installing = label
 	a.installCancel = cancel
 	a.installDone = done
 	a.installingMu.Unlock()
@@ -912,7 +1427,7 @@ func (a *App) InstallVersion(versionID string) error {
 			a.installingMu.Unlock()
 		}()
 
-		err := ins.InstallVersion(ctx, versionID, func(progress install.StageProgress) {
+		err := run(ctx, func(progress install.StageProgress) {
 			a.emit("install:progress", progress)
 		})
 		if err != nil {
@@ -950,6 +1465,195 @@ func (a *App) CancelInstall() error {
 		<-done
 	}
 	return nil
+}
+
+// ---------- 整合包 ----------
+
+// PickModpackFile 弹出文件选择框选择整合包文件（.mrpack / .zip）；取消时返回空字符串。
+func (a *App) PickModpackFile() (string, error) {
+	if a.ctx == nil {
+		return "", errors.New("窗口尚未就绪")
+	}
+	selected, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
+		Title: "选择整合包",
+		Filters: []runtime.FileFilter{
+			{DisplayName: "整合包 (*.mrpack;*.zip)", Pattern: "*.mrpack;*.zip"},
+		},
+	})
+	if err != nil {
+		return "", err
+	}
+	return selected, nil
+}
+
+// PreviewModpack 读取整合包并返回预览信息（不改动磁盘）。
+func (a *App) PreviewModpack(path string) (modpack.Preview, error) {
+	zipPath := strings.TrimSpace(path)
+	if zipPath == "" {
+		return modpack.Preview{}, errors.New("未选择整合包文件")
+	}
+	return modpack.PreviewFile(zipPath)
+}
+
+// modpackOptions 组装导入整合包所需的依赖（安装器、下载器与 CurseForge 接口）。
+func (a *App) modpackOptions() (modpack.Options, error) {
+	settings := a.GetSettings()
+	ins := a.installerInstance()
+	if ins == nil {
+		return modpack.Options{}, errors.New("启动器尚未就绪")
+	}
+	dl := a.downloaderInstance()
+	if dl == nil {
+		return modpack.Options{}, errors.New("下载器尚未就绪")
+	}
+	opts := modpack.Options{
+		GameDir:   settings.GameDir,
+		DataDir:   a.dataDir,
+		Installer: ins,
+		Fetcher:   dl,
+	}
+	if key := strings.TrimSpace(settings.CurseForgeAPIKey); key != "" {
+		opts.CurseForge = &modpack.CurseForgeClient{
+			HTTP:   httpClientFor(settings.Network),
+			APIKey: key,
+		}
+	}
+	return opts, nil
+}
+
+// ImportModpack 导入整合包：先装原版与加载器，再放入整合包内容，完成后选中新实例。
+//
+// 校验（文件、格式、实例名、加载器、CurseForge API Key）同步返回；通过后在后台执行，
+// 通过 install:progress / install:done / install:error / install:canceled 事件汇报，
+// 事件里的 version 字段是新实例 id。
+func (a *App) ImportModpack(path, instanceName string) error {
+	zipPath := strings.TrimSpace(path)
+	if zipPath == "" {
+		return errors.New("未选择整合包文件")
+	}
+	opts, err := a.modpackOptions()
+	if err != nil {
+		return err
+	}
+	target, err := modpack.Check(zipPath, instanceName, opts)
+	if err != nil {
+		return err
+	}
+	instanceID := target.InstanceID
+	return a.runInstallTask(instanceID, instanceID, func(ctx context.Context, onProgress func(install.StageProgress)) error {
+		if err := modpack.Import(ctx, zipPath, instanceName, opts, onProgress); err != nil {
+			return err
+		}
+		a.setSelectedInstance(instanceID)
+		return nil
+	})
+}
+
+// ExportModpack 把实例导出为 Modrinth 整合包（.mrpack）。
+//
+// 弹出保存对话框由用户选择路径；用户取消时返回空字符串。
+func (a *App) ExportModpack(instanceID string) (string, error) {
+	id := strings.TrimSpace(instanceID)
+	if id == "" {
+		return "", errors.New("未指定要导出的实例")
+	}
+	if a.ctx == nil {
+		return "", errors.New("窗口尚未就绪")
+	}
+	selected, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
+		Title:           "导出整合包",
+		DefaultFilename: id + ".mrpack",
+		Filters: []runtime.FileFilter{
+			{DisplayName: "Modrinth 整合包 (*.mrpack)", Pattern: "*.mrpack"},
+		},
+	})
+	if err != nil {
+		return "", err
+	}
+	if selected == "" {
+		return "", nil
+	}
+	settings := a.GetSettings()
+	if err := modpack.Export(a.baseCtx(), modpack.ExportOptions{
+		InstanceID: id,
+		GameDir:    settings.GameDir,
+		DataDir:    a.dataDir,
+		Target:     selected,
+	}); err != nil {
+		return "", err
+	}
+	return selected, nil
+}
+
+// setSelectedInstance 把配置里的选中实例设为 id（安装与导入完成后自动选中）。
+func (a *App) setSelectedInstance(id string) {
+	if id == "" {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.settings.SelectedInstance == id {
+		return
+	}
+	a.settings.SelectedInstance = id
+	_ = config.Save(a.dataDir, a.settings)
+}
+
+// ---------- 远程内容 ----------
+
+// contentClient 构造远程内容客户端（走网络设置与 CurseForge API Key）。
+func (a *App) contentClient() (*content.Client, error) {
+	settings := a.GetSettings()
+	dl := a.downloaderInstance()
+	if dl == nil {
+		return nil, errors.New("下载器尚未就绪")
+	}
+	client := content.NewClient(httpClientFor(settings.Network))
+	client.CurseForgeAPIKey = strings.TrimSpace(settings.CurseForgeAPIKey)
+	client.Fetcher = dl
+	return client, nil
+}
+
+// SearchContent 在 Modrinth / CurseForge 上搜索内容。
+func (a *App) SearchContent(req content.SearchRequest) (content.SearchResult, error) {
+	client, err := a.contentClient()
+	if err != nil {
+		return content.SearchResult{}, err
+	}
+	ctx, cancel := context.WithTimeout(a.baseCtx(), authRequestTimeout)
+	defer cancel()
+	return client.Search(ctx, req)
+}
+
+// ListContentVersions 查询远程项目的可用版本列表。
+func (a *App) ListContentVersions(req content.VersionsRequest) ([]content.Version, error) {
+	client, err := a.contentClient()
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(a.baseCtx(), authRequestTimeout)
+	defer cancel()
+	return client.Versions(ctx, req)
+}
+
+// InstallContent 下载并安装一个远程内容的指定版本到实例的对应目录。
+//
+// 目录按实例的版本隔离设置解析（模组 / 资源包 / 光影 / 存档），文件已存在且 sha1
+// 一致时直接跳过。
+func (a *App) InstallContent(req content.InstallRequest) error {
+	client, err := a.contentClient()
+	if err != nil {
+		return err
+	}
+	id := strings.TrimSpace(req.InstanceID)
+	if id == "" {
+		return errors.New("未指定实例")
+	}
+	dir, err := a.instanceManager().ContentDir(id, req.Kind)
+	if err != nil {
+		return err
+	}
+	return client.Install(a.baseCtx(), req, dir)
 }
 
 // ---------- 多线程下载 ----------

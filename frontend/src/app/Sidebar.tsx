@@ -20,6 +20,20 @@ export function accountTypeLabel(type: string): string {
   }
 }
 
+/** 账号类型 → 列表里的短标签。 */
+export function accountTypeTag(type: string): string {
+  switch (type.trim().toLowerCase()) {
+    case "offline":
+      return "离线";
+    case "microsoft":
+      return "微软";
+    case "authlib":
+      return "外置";
+    default:
+      return type || "未知";
+  }
+}
+
 /**
  * 侧栏里的一条普通导航项（图标 + 文字）。
  *

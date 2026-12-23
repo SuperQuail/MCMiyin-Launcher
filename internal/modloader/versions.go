@@ -1,0 +1,379 @@
+package modloader
+
+import (
+	"encoding/json"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/SuperQuail/MCMiyin-Launcher/internal/java"
+)
+
+// neoforgeLegacyGameVersion 是 NeoForge 仍然发布在 net.neoforged:forge 下的游戏版本。
+//
+// 1.20.1 的 NeoForge 版本号形如 1.20.1-47.1.106，仓库路径与安装器文件名都带
+// 游戏版本前缀；1.20.2 起使用 net.neoforged:neoforge，版本号形如 20.2.88。
+const neoforgeLegacyGameVersion = "1.20.1"
+
+// parseFabricLoaderVersions 解析 Fabric / Quilt / LegacyFabric 的加载器版本列表。
+//
+// 接口返回一个数组，每项形如：
+//
+//	{"loader": {"separator": ".", "build": 1,
+//	            "maven": "net.fabricmc:fabric-loader:0.20.1",
+//	            "version": "0.20.1", "stable": true},
+//	 "intermediary": {...}, "launcherMeta": {...}}
+//
+// 数组顺序即最新在前，这里按原顺序取 loader.version 并去重。
+func parseFabricLoaderVersions(text string) ([]string, error) {
+	var entries []struct {
+		Loader struct {
+			Version string `json:"version"`
+		} `json:"loader"`
+	}
+	if err := json.Unmarshal([]byte(text), &entries); err != nil {
+		return nil, fmt.Errorf("解析加载器版本列表失败：%w", err)
+	}
+	out := make([]string, 0, len(entries))
+	seen := make(map[string]bool, len(entries))
+	for _, entry := range entries {
+		version := strings.TrimSpace(entry.Loader.Version)
+		if version == "" || seen[version] {
+			continue
+		}
+		seen[version] = true
+		out = append(out, version)
+	}
+	return out, nil
+}
+
+// parseMavenMetadata 解析 maven-metadata.xml 里的版本列表。
+func parseMavenMetadata(text string) ([]string, error) {
+	var meta struct {
+		Versioning struct {
+			Versions []string `xml:"versions>version"`
+		} `xml:"versioning"`
+	}
+	if err := xml.Unmarshal([]byte(text), &meta); err != nil {
+		return nil, fmt.Errorf("解析 maven 元数据失败：%w", err)
+	}
+	out := make([]string, 0, len(meta.Versioning.Versions))
+	for _, v := range meta.Versioning.Versions {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out, nil
+}
+
+// parseForgeMetadata 从 Forge 的 maven 元数据里筛出对应游戏版本的 Forge 版本。
+//
+// Forge 的 maven 版本号是 <游戏版本>-<Forge 版本>（1.20.1-47.2.0），这里按前缀
+// 筛出目标游戏版本的条目、去掉前缀后按版本号倒序返回（最新在前）。
+func parseForgeMetadata(text, mcVersion string) ([]string, error) {
+	all, err := parseMavenMetadata(text)
+	if err != nil {
+		return nil, err
+	}
+	prefix := strings.TrimSpace(mcVersion) + "-"
+	out := make([]string, 0, len(all))
+	seen := make(map[string]bool, len(all))
+	for _, full := range all {
+		if !strings.HasPrefix(full, prefix) {
+			continue
+		}
+		version := strings.TrimSpace(full[len(prefix):])
+		if version == "" || seen[version] {
+			continue
+		}
+		seen[version] = true
+		out = append(out, version)
+	}
+	sortVersionsDesc(out)
+	return out, nil
+}
+
+// parseForgePromotions 解析 Forge 的 promotions_slim.json，返回目标游戏版本的
+// 推荐版本（latest 在前、recommended 在后，缺项跳过）。
+func parseForgePromotions(text, mcVersion string) ([]string, error) {
+	var doc struct {
+		Promos map[string]string `json:"promos"`
+	}
+	if err := json.Unmarshal([]byte(text), &doc); err != nil {
+		return nil, fmt.Errorf("解析 Forge 推荐版本表失败：%w", err)
+	}
+	mc := strings.TrimSpace(mcVersion)
+	out := make([]string, 0, 2)
+	for _, key := range []string{mc + "-latest", mc + "-recommended"} {
+		if version := strings.TrimSpace(doc.Promos[key]); version != "" {
+			out = append(out, version)
+		}
+	}
+	return out, nil
+}
+
+// parseNeoForgeMetadata 从 NeoForge 的 maven 元数据里筛出对应游戏版本的版本号。
+//
+// NeoForge 的版本号不带游戏版本前缀（21.1.72），由 neoforgeGameVersion 反推对应的
+// 游戏版本后再筛选。
+func parseNeoForgeMetadata(text, mcVersion string) ([]string, error) {
+	all, err := parseMavenMetadata(text)
+	if err != nil {
+		return nil, err
+	}
+	mc := strings.TrimSpace(mcVersion)
+	out := make([]string, 0, len(all))
+	seen := make(map[string]bool, len(all))
+	for _, version := range all {
+		mapped, ok := neoforgeGameVersion(version)
+		if !ok || mapped != mc || seen[version] {
+			continue
+		}
+		seen[version] = true
+		out = append(out, version)
+	}
+	sortVersionsDesc(out)
+	return out, nil
+}
+
+// parseNeoForgeLegacyMetadata 从 1.20.1 的 NeoForge（net.neoforged:forge）元数据里
+// 筛出对应游戏版本的版本号，返回去掉游戏版本前缀的加载器版本（47.1.106）。
+func parseNeoForgeLegacyMetadata(text, mcVersion string) ([]string, error) {
+	all, err := parseMavenMetadata(text)
+	if err != nil {
+		return nil, err
+	}
+	prefix := strings.TrimSpace(mcVersion) + "-"
+	out := make([]string, 0, len(all))
+	seen := make(map[string]bool, len(all))
+	for _, full := range all {
+		if !strings.HasPrefix(full, prefix) {
+			continue
+		}
+		version := strings.TrimSpace(full[len(prefix):])
+		if version == "" || seen[version] {
+			continue
+		}
+		seen[version] = true
+		out = append(out, version)
+	}
+	sortVersionsDesc(out)
+	return out, nil
+}
+
+// neoforgeGameVersion 从 NeoForge 版本号反推对应的 Minecraft 版本。
+//
+// 规则对齐 HMCL NeoForgeRemoteVersion：
+//
+//	20.4.237 → 1.20.4   第二段非 0：取前两段拼成 1.<前两段>
+//	21.0.167 → 1.21     第二段为 0：只取第一段拼成 1.<第一段>
+//	0.25w14.3 → 25w14   第一段为 0：快照，第二段就是游戏版本
+//	26.1.2 → 26.1.2     26 起的年份版本：取三段，第三段为 0 时去掉
+func neoforgeGameVersion(version string) (string, bool) {
+	version = strings.TrimSpace(version)
+	if version == "" {
+		return "", false
+	}
+	si1 := strings.Index(version, ".")
+	if si1 < 0 {
+		return "", false
+	}
+	rest := version[si1+1:]
+	si2rel := strings.Index(rest, ".")
+	if si2rel < 0 {
+		return "", false
+	}
+	si2 := si1 + 1 + si2rel
+
+	major, err := strconv.Atoi(version[:si1])
+	if err != nil {
+		return "", false
+	}
+	if major == 0 {
+		// 快照版本：第二段就是游戏版本（如 0.25w14craftmine.3）。
+		return version[si1+1 : si2], true
+	}
+	if major >= 26 {
+		rest3 := version[si2+1:]
+		si3rel := strings.Index(rest3, ".")
+		if si3rel < 0 {
+			return "", false
+		}
+		si3 := si2 + 1 + si3rel
+		patch, err := strconv.Atoi(version[si2+1 : si3])
+		if err != nil {
+			return "", false
+		}
+		ver := version[:si3]
+		if patch == 0 {
+			ver = version[:si2]
+		}
+		if sep := strings.Index(version, "+"); sep >= 0 {
+			return ver + "-" + version[sep+1:], true
+		}
+		return ver, true
+	}
+
+	minor, err := strconv.Atoi(version[si1+1 : si2])
+	if err != nil {
+		return "", false
+	}
+	ver := version[:si2]
+	if minor == 0 {
+		ver = version[:si1]
+	}
+	return "1." + ver, true
+}
+
+// isNeoForgeLegacy 判断该游戏版本的 NeoForge 是否发布在 net.neoforged:forge 下。
+func isNeoForgeLegacy(mcVersion string) bool {
+	return strings.TrimSpace(mcVersion) == neoforgeLegacyGameVersion
+}
+
+// neoforgeFullVersion 返回 NeoForge 的完整版本号：1.20.1 的旧版需要带游戏版本前缀。
+func neoforgeFullVersion(mcVersion, loaderVersion string) string {
+	if isNeoForgeLegacy(mcVersion) {
+		return strings.TrimSpace(mcVersion) + "-" + strings.TrimSpace(loaderVersion)
+	}
+	return strings.TrimSpace(loaderVersion)
+}
+
+// mergeVersions 把优先列表排在前面并去重，返回新切片。
+func mergeVersions(priority, rest []string) []string {
+	out := make([]string, 0, len(priority)+len(rest))
+	seen := make(map[string]bool, len(priority)+len(rest))
+	for _, list := range [][]string{priority, rest} {
+		for _, v := range list {
+			v = strings.TrimSpace(v)
+			if v == "" || seen[v] {
+				continue
+			}
+			seen[v] = true
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// sortVersionsDesc 按版本号倒序排序（最新在前）。
+func sortVersionsDesc(versions []string) {
+	sort.SliceStable(versions, func(i, j int) bool {
+		return java.CompareVersions(versions[i], versions[j]) > 0
+	})
+}
+
+// ProfileLibrary 是加载器 profile 里的一条依赖库。
+type ProfileLibrary struct {
+	// Name Maven 坐标（group:artifact:version[:classifier][@ext]）。
+	Name string `json:"name"`
+	// URL 仓库基址（Fabric / Quilt 的 profile 会写 https://maven.fabricmc.net/）。
+	URL string `json:"url"`
+	// SHA1 文件摘要（profile 直接给出，可能为空）。
+	SHA1 string `json:"sha1"`
+	// Size 文件大小（profile 直接给出，0 表示未知）。
+	Size int64 `json:"size"`
+	// Path 下载信息里的仓库相对路径（没有 downloads 时为空）。
+	Path string `json:"-"`
+	// ArtifactURL 下载信息里的完整地址（没有 downloads 时为空）。
+	ArtifactURL string `json:"-"`
+	// ArtifactSHA1 下载信息里的摘要。
+	ArtifactSHA1 string `json:"-"`
+	// ArtifactSize 下载信息里的文件大小。
+	ArtifactSize int64 `json:"-"`
+}
+
+// Profile 是加载器 profile JSON 解析后的结果。
+type Profile struct {
+	// Raw 是原始 profile JSON（保留全部字段，写实例 JSON 时原样带过去）。
+	Raw []byte
+	// ID profile 自带的版本 id（Fabric 为 fabric-loader-<加载器版本>-<游戏版本>）。
+	ID string
+	// MainClass 加载器的主类。
+	MainClass string
+	// Libraries profile 声明的依赖库。
+	Libraries []ProfileLibrary
+}
+
+// ParseProfile 解析加载器 profile JSON，并校验它是一份可用的版本描述。
+func ParseProfile(data []byte) (Profile, error) {
+	var doc struct {
+		ID        string           `json:"id"`
+		MainClass string           `json:"mainClass"`
+		Libraries []ProfileLibrary `json:"libraries"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return Profile{}, fmt.Errorf("解析加载器 profile 失败：%w", err)
+	}
+	if strings.TrimSpace(doc.ID) == "" {
+		return Profile{}, errors.New("加载器 profile 缺少 id")
+	}
+	if strings.TrimSpace(doc.MainClass) == "" {
+		return Profile{}, errors.New("加载器 profile 缺少 mainClass")
+	}
+
+	// downloads.artifact 里的路径、地址与摘要（部分 profile 使用官方格式）。
+	var withDownloads struct {
+		Libraries []struct {
+			Downloads *struct {
+				Artifact *struct {
+					Path string `json:"path"`
+					URL  string `json:"url"`
+					SHA1 string `json:"sha1"`
+					Size int64  `json:"size"`
+				} `json:"artifact"`
+			} `json:"downloads"`
+		} `json:"libraries"`
+	}
+	if err := json.Unmarshal(data, &withDownloads); err == nil && len(withDownloads.Libraries) == len(doc.Libraries) {
+		for i, lib := range withDownloads.Libraries {
+			if lib.Downloads == nil || lib.Downloads.Artifact == nil {
+				continue
+			}
+			art := lib.Downloads.Artifact
+			doc.Libraries[i].Path = strings.TrimSpace(art.Path)
+			doc.Libraries[i].ArtifactURL = strings.TrimSpace(art.URL)
+			doc.Libraries[i].ArtifactSHA1 = strings.TrimSpace(art.SHA1)
+			doc.Libraries[i].ArtifactSize = art.Size
+		}
+	}
+
+	raw := make([]byte, len(data))
+	copy(raw, data)
+	return Profile{
+		Raw:       raw,
+		ID:        strings.TrimSpace(doc.ID),
+		MainClass: strings.TrimSpace(doc.MainClass),
+		Libraries: doc.Libraries,
+	}, nil
+}
+
+// InstanceJSON 生成实例的版本 JSON：把 id 改成实例 id、inheritsFrom 改成基础版本，
+// 其余字段（mainClass / arguments / libraries 等）原样保留。
+func (p Profile) InstanceJSON(instanceID, baseVersion string) ([]byte, error) {
+	fields := map[string]json.RawMessage{}
+	if err := json.Unmarshal(p.Raw, &fields); err != nil {
+		return nil, fmt.Errorf("解析加载器 profile 失败：%w", err)
+	}
+	if fields == nil {
+		return nil, errors.New("加载器 profile 不是 JSON 对象")
+	}
+	idJSON, err := json.Marshal(instanceID)
+	if err != nil {
+		return nil, err
+	}
+	baseJSON, err := json.Marshal(baseVersion)
+	if err != nil {
+		return nil, err
+	}
+	fields["id"] = idJSON
+	fields["inheritsFrom"] = baseJSON
+
+	data, err := json.MarshalIndent(fields, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("生成版本描述文件失败：%w", err)
+	}
+	return append(data, '\n'), nil
+}

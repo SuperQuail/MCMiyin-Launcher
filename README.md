@@ -10,10 +10,10 @@
 
 | 里程碑 | 内容 | 状态 |
 | --- | --- | --- |
-| M5 | 加载器、微软账号与内容管理 | 待实现（下一步） |
+| M5 | 加载器、微软账号与内容管理 | 已完成（剩余项见 PLAN） |
 | M6 | 完善与发布（Java 自动下载、多语言、打包准备） | 待实现 |
 
-当前代码包含：**更新引擎**（`internal/update`）、**配置 / 实例 / 离线账号**（`internal/config`、`internal/game`、`internal/auth`）、**多线程下载器与原版安装**（`internal/download`、`internal/install`）、**启动**（`internal/java`、`internal/launch`）、**前端外壳**（`frontend/`）、**QuailEgg 版本管理与 CI / 发布流水线**（`.quailegg.toml`、`.changes/`、`.github/workflows/`）。
+当前代码包含：**更新引擎**（`internal/update`）、**配置与实例管理**（`internal/config`、`internal/game`、`internal/instance`）、**账号**（离线、微软、外置登录，`internal/auth`）、**多线程下载器与原版安装**（`internal/download`、`internal/install`）、**加载器安装**（`internal/modloader`）、**整合包**（`internal/modpack`）、**远程内容浏览**（`internal/content`）、**启动**（`internal/java`、`internal/launch`）、**前端外壳**（`frontend/`）、**QuailEgg 版本管理与 CI / 发布流水线**（`.quailegg.toml`、`.changes/`、`.github/workflows/`）。
 
 > 后续计划见 [docs/PLAN.md](docs/PLAN.md)，包含待实现功能、验收标准与风险。
 >
@@ -81,6 +81,7 @@ MinecraftMiYinLauncher/
 ├─ docs/INSTALL.md           # 原版安装系统设计（internal/install）
 ├─ docs/LAUNCH.md            # 启动系统设计（internal/java + internal/launch）
 ├─ docs/ALIGNMENT.md         # 与 HMCL 的对齐检查（已补齐的缺漏与保留差异）
+├─ docs/M5.md                # M5 契约（加载器、实例、账号、整合包、远程内容）
 ├─ main.go                   # Wails 入口
 ├─ app.go                    # 绑定层：把 internal/* 暴露给前端
 ├─ wails.json                # Wails 配置（产物名 MCMiyin-Launcher）
@@ -90,9 +91,13 @@ MinecraftMiYinLauncher/
 │  ├─ update/                # 自更新：版本比较、镜像、并发下载、sha256、替换脚本
 │  ├─ config/                # 启动器配置、路径、主题、指针开关
 │  ├─ game/                  # 实例、版本 JSON、库与资源索引
-│  ├─ auth/                  # 离线账号（M5 起再加微软登录 / authlib-injector）
+│  ├─ auth/                  # 账号：离线 / 微软 OAuth / authlib-injector 外置登录
 │  ├─ download/              # 多线程分片下载引擎（断点续传、重试、sha1 校验）
-│  ├─ install/               # 原版安装流水线（清单、版本 JSON、库、natives、资源）
+│  ├─ install/               # 安装流水线（原版、加载器、文件补全）
+│  ├─ modloader/             # 加载器元数据（Fabric/Quilt/LegacyFabric/Forge/NeoForge）
+│  ├─ instance/              # 实例操作、独立设置、内容扫描与 NBT 读取
+│  ├─ modpack/               # 整合包导入导出（mrpack / CurseForge / MultiMC）
+│  ├─ content/               # 远程内容浏览（Modrinth / CurseForge）
 │  ├─ java/                  # Java 探测与选择
 │  └─ launch/                # 启动装配、进程与日志、崩溃分析、启动脚本
 ├─ frontend/                 # React 18 + TypeScript + Vite
@@ -101,7 +106,7 @@ MinecraftMiYinLauncher/
 └─ reference/                # 本地 HMCL 只读参考，已 .gitignore，不入库
 ```
 
-`internal/` 下待补的包（M5）：`modloader/`、`modpack/`、`addon/`。
+规划中的包见 `docs/PLAN.md`（M6：Java 自动下载等）。
 
 ## 发布方式（QuailEgg）
 
