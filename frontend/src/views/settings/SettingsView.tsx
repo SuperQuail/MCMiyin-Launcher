@@ -27,7 +27,7 @@ const PROXY_OPTIONS: { value: ProxyMode; label: string; hint: string }[] = [
  * 五个分组：更新（检查 / 下载 / 安装 + 预发行开关 + 代理与镜像）、
  * 下载（多线程下载器 + 自定义链接 + 任务列表）、
  * 外观（自定义指针 + 背景缩略图网格）、游戏（目录 / Java / 内存）、关于。
- * 界面**固定夜间调色**，所以这里没有主题选项。所有改动都直接落 `SaveSettings`；
+ * 界面**固定夜间调色**，因此不提供主题选项。所有改动都提交到 `SaveSettings`，
  * 文本输入在失焦或回车时提交。
  */
 export function SettingsView() {
@@ -37,7 +37,7 @@ export function SettingsView() {
   const notes = plainNotes(latest?.notes);
   const percent = progress && progress.total > 0 ? Math.min(100, (progress.done / progress.total) * 100) : null;
 
-  // ---------- 文本输入：本地草稿，失焦 / 回车时提交 ----------
+  // 文本输入的本地草稿：失焦或回车时提交
   const [proxyUrl, setProxyUrl] = useState(app.settings.network.proxy_url ?? "");
   const [gameDir, setGameDir] = useState(app.settings.game_dir);
   const [javaPath, setJavaPath] = useState(app.settings.java_path);
@@ -80,7 +80,6 @@ export function SettingsView() {
 
   return (
     <div className="page settings">
-      {/* ================= 更新 ================= */}
       <SettingGroup title="更新">
         {latest && check?.available && (
           <section className="release card">
@@ -209,10 +208,8 @@ export function SettingsView() {
         </div>
       </SettingGroup>
 
-      {/* ================= 下载 ================= */}
       <DownloadSection />
 
-      {/* ================= 外观 ================= */}
       <SettingGroup title="外观">
         <div className="set-list card">
           <SettingRow title="自定义鼠标指针" sub="关闭后恢复系统指针">
@@ -233,7 +230,6 @@ export function SettingsView() {
         </div>
       </SettingGroup>
 
-      {/* ================= 游戏 ================= */}
       <SettingGroup title="游戏">
         <div className="set-list card">
           <SettingRow title="游戏目录">
@@ -288,7 +284,6 @@ export function SettingsView() {
         </div>
       </SettingGroup>
 
-      {/* ================= 关于 ================= */}
       <SettingGroup title="关于">
         <section className="about card">
           <img className="about__art" src={MIYIN.portrait} alt="弥音" />

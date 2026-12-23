@@ -1,7 +1,7 @@
 /* 下拉选择。
  *
- * HSCL 那份用的是 Tailwind 原子类；这里不引 Tailwind，所以把同样的观感
- * 写成普通 CSS 类 —— 结构与 API 一字不改，只换 class 名。
+ * HSCL 原实现使用 Tailwind 原子类；本项目不引入 Tailwind，因此把同样的观感
+ * 写成普通 CSS 类，结构与 API 保持不变，仅替换 class 名。
  */
 
 .sel {

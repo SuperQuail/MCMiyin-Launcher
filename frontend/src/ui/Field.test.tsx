@@ -21,7 +21,7 @@ function renderField(props: Parameters<typeof Field>[0]): HTMLLabelElement {
 const input = () => createElement("input", { className: "input" });
 
 describe("Field", () => {
-  it("基础 class 恒为 field，没修饰时不加多余的", () => {
+  it("基础 class 恒为 field，无修饰时不添加额外类", () => {
     const label = renderField({ label: "版本号", children: input() });
 
     expect(label.classList.contains("field")).toBe(true);
@@ -38,14 +38,14 @@ describe("Field", () => {
     expect(both.classList.contains("field--bad")).toBe(true);
   });
 
-  it("给了 label 才渲染标签，没给就不留空占位", () => {
+  it("提供 label 时才渲染标签，未提供时不留空占位", () => {
     expect(renderField({ label: "游戏目录", children: input() }).querySelector(".field__label")?.textContent).toBe(
       "游戏目录",
     );
     expect(renderField({ children: input() }).querySelector(".field__label")).toBeNull();
   });
 
-  it("控件本身渲染在里面（整行可点，因为外层是 label）", () => {
+  it("控件渲染在内部（外层为 label，整行可点击）", () => {
     const label = renderField({ label: "x", children: input() });
 
     expect(label.querySelector("input")).not.toBeNull();
@@ -58,20 +58,20 @@ describe("Field", () => {
     expect(label.querySelector(".field__error")).toBeNull();
   });
 
-  it("有 error 时显示错误、并压过 hint", () => {
+  it("存在 error 时显示错误并覆盖 hint", () => {
     const label = renderField({ error: "路径不存在", hint: "留空就用自动发现的", children: input() });
 
     expect(label.querySelector(".field__error")?.textContent).toBe("路径不存在");
     expect(label.querySelector(".field__hint"), "有错的时候不该还显示提示").toBeNull();
   });
 
-  it("什么都没有时就只剩控件本身", () => {
+  it("三者都没有时只渲染控件本身", () => {
     const label = renderField({ children: input() });
 
     expect(label.children).toHaveLength(1);
   });
 
-  it("error 是空串时退回 hint（调用方可能填了个空字符串）", () => {
+  it("error 为空串时回退到 hint（调用方可能传入空字符串）", () => {
     const label = renderField({ error: "", hint: "留空就用自动发现的", children: input() });
 
     expect(label.querySelector(".field__error")).toBeNull();

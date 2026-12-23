@@ -3,8 +3,7 @@ import "./progress.css";
 /**
  * 进度条（React）。
  *
- * 以前 `.progress` 只活在 settings.css 里、别处要用就再手搓一条 —— 现在它是个控件。
- * 语义走 role="progressbar"，读屏能念出当前进度。
+ * 语义使用 `role="progressbar"`，读屏可读出当前进度。
  */
 export function Progress({
   value,

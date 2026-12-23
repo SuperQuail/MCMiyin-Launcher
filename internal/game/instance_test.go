@@ -361,7 +361,7 @@ func TestScanMissingVersionsDir(t *testing.T) {
 	}
 }
 
-// 环形 inheritsFrom 必须被截断，不能把扫描卡死。
+// 环形 inheritsFrom 必须被截断，不应导致扫描挂起。
 func TestScanHandlesInheritsCycle(t *testing.T) {
 	root := newVersionsDir(t)
 	writeInstanceJSON(t, root, "cycle-a", "", `{"id":"cycle-a","inheritsFrom":"cycle-b"}`)
@@ -561,7 +561,7 @@ func TestSortInstances(t *testing.T) {
 	}
 }
 
-// 非法格式的 LastPlayed 当作「没有时间」，不能把排序搞乱。
+// 非法格式的 LastPlayed 视为「没有时间」，不应扰乱排序。
 func TestSortInstancesIgnoresBadTimestamp(t *testing.T) {
 	list := []Instance{
 		{ID: "bad", LastPlayed: "昨天"},
@@ -668,7 +668,7 @@ func TestListDirMissing(t *testing.T) {
 	}
 }
 
-// Instance 的 JSON 字段名是对前端的契约，改动要谨慎。
+// Instance 的 JSON 字段名是对前端的契约，改动需谨慎。
 func TestInstanceJSONTags(t *testing.T) {
 	want := map[string]string{
 		"ID":         "id",
@@ -685,7 +685,7 @@ func TestInstanceJSONTags(t *testing.T) {
 	assertJSONTags(t, reflect.TypeOf(Instance{}), want)
 }
 
-// assertJSONTags 校验结构体的 json 标签与期望一致，避免前端契约被悄悄改掉。
+// assertJSONTags 校验结构体的 json 标签与期望一致，避免前端契约被意外修改。
 func assertJSONTags(t *testing.T, typ reflect.Type, want map[string]string) {
 	t.Helper()
 	if typ.NumField() != len(want) {

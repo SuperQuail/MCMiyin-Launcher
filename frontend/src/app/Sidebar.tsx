@@ -49,7 +49,7 @@ function NavItem({
  *
  * 三组，标题与 HMCL 截图一致：**账号**（当前账号卡）、**游戏**（当前实例卡 +
  * 实例管理 + 下载）、**通用**（启动器设置）。分类标题是小号大写字母的淡灰字，
- * 下面压一条细分隔线；账号卡与实例卡点进去分别是账号页与实例设置页
+ * 下面压一条细分隔线；点击账号卡与实例卡分别进入账号页与实例设置页
  * （对应 HMCL 的 `AccountAdvancedListItem` / `GameAdvancedListItem`）。
  */
 export function Sidebar({ view, onNavigate }: { view: ViewId; onNavigate: (view: ViewId) => void }) {

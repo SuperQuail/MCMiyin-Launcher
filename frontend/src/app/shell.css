@@ -37,13 +37,13 @@
   content: "";
   position: absolute;
   inset: 0;
-  /* base.css 给这层加了个 backdrop-filter，这里要的是纯暗化，不再二次模糊 */
+  /* base.css 为该层设置了 backdrop-filter，此处只需要纯暗化，避免二次模糊 */
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   background: var(--backdrop-veil);
 }
 
-/* 弥音背景：纯 CSS 渐变 + 弥音立绘（不用任何图片文件） */
+/* 弥音背景：纯 CSS 渐变 + 弥音立绘（不使用任何图片文件） */
 .app-backdrop--miyin {
   filter: none;
   transform: none;
@@ -81,7 +81,7 @@
   object-fit: contain;
   opacity: 0.18;
   filter: saturate(0.95);
-  /* 立绘自带白底：径向遮罩把边缘揉开，免得出现方块 */
+  /* 立绘自带白底：用径向遮罩柔化边缘，避免出现方块 */
   -webkit-mask-image: radial-gradient(circle at 50% 48%, #000 30%, transparent 68%);
   mask-image: radial-gradient(circle at 50% 48%, #000 30%, transparent 68%);
 }
@@ -137,7 +137,7 @@
   height: 100%;
 }
 
-/* 右侧那一组：更新按钮（有更新时才画）+ 窗口按钮。空的更新按钮槽也要占住推右的位置 */
+/* 右侧区域：更新按钮（有更新时显示）+ 窗口按钮；空的更新槽位仍占据右对齐位置 */
 .titlebar__actions {
   margin-left: auto;
   display: flex;
@@ -146,7 +146,7 @@
   padding-right: 4px;
 }
 
-/* 更新按钮：标题栏里的小药丸，白色半透明；没有更新时这一块什么都不画 */
+/* 更新按钮：标题栏内的胶囊形按钮，白色半透明；无更新时不渲染 */
 .titlebar__update {
   display: flex;
 }
@@ -350,7 +350,7 @@
   background: var(--glass-press);
 }
 
-/* 头像：HMCL 截图里是**方形**图，不是圆的 */
+/* 头像：对齐 HMCL 截图，使用**方形**图片而非圆形 */
 .nav__avatar {
   flex: none;
   display: grid;
@@ -557,7 +557,7 @@
   gap: 8px;
 }
 
-/* 一排操作按钮：紧凑一点（HMCL 的按钮是 32px 高的小圆角） */
+/* 一排操作按钮：紧凑排列（HMCL 的按钮为 32px 高的小圆角） */
 .row-actions {
   display: flex;
   align-items: center;
@@ -619,7 +619,7 @@
   font-size: 14px;
   letter-spacing: 0.2px;
   color: #fff;
-  /* 略带透明的蓝（背景图能透一点点出来）+ 顶部高光 */
+  /* 略带透明的蓝色（可透出少量背景）+ 顶部高光 */
   background: color-mix(in srgb, var(--launch-blue) 92%, transparent);
   box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.22);
   backdrop-filter: none;
@@ -776,7 +776,7 @@
   transform: rotate(180deg);
 }
 
-/* 提示叠在右下角 —— 启动区也在那一块，往上挪一点免得盖住 */
+/* 提示叠在右下角；启动区位于同一区域，因此上移避免遮挡 */
 .toast-stack {
   bottom: 108px;
 }
@@ -890,7 +890,7 @@
   width: 132px;
   height: 132px;
   object-fit: contain;
-  /* 立绘自带白底：圆角 + 白底，深色主题上才不像贴了张白纸 */
+  /* 立绘自带白底：加圆角与白底，避免在深色主题上呈现为白块 */
   border-radius: var(--radius-lg);
   background: #ffffff;
 }

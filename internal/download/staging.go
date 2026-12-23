@@ -111,7 +111,7 @@ func saveSidecar(path string, sc *sidecar) error {
 // resumeChunks 尝试用 sidecar 里的分片恢复续传。
 //
 // 只有 sidecar 完整覆盖 [0, total) 且与本次资源（url/total/sha1/校验器）一致时
-// 才复用，否则返回 ok=false 让调用方重新分片——宁可重下也不要拼出错误的文件。
+// 才复用，否则返回 ok=false 由调用方重新分片——宁可重新下载，也不拼出错误的文件。
 func resumeChunks(sc *sidecar, rawURL string, total int64, sha1Hex, etag, modified string) ([]*chunk, int64, bool) {
 	if sc == nil || sc.Total != total || len(sc.Chunks) == 0 {
 		return nil, 0, false

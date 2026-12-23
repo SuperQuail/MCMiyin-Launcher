@@ -9,8 +9,8 @@ import { Sheet } from "./Sheet";
 /**
  * 遮罩弹窗。
  *
- * 关键是那两条容易写反的行为：**默认点遮罩关**（以前那些必须显式 false 才不关），
- * 以及**点卡片里面绝不能关** —— 后者弄错的话，用户点一下内容弹窗就没了。
+ * 覆盖两条容易写反的行为：**默认点击遮罩关闭**，以及**点击卡片内部不关闭**
+ * —— 后者出错时，用户点击内容就会关掉弹窗。
  */
 const mounted: Array<() => Promise<void>> = [];
 
@@ -107,7 +107,7 @@ describe("Sheet 的结构", () => {
     expect(host.querySelector(".sheet > .sheet__card")).not.toBeNull();
   });
 
-  it("给了 title 才渲染标题", () => {
+  it("提供 title 时才渲染标题", () => {
     const withTitle = renderSheet({ title: "导入战役包", children: createElement("p", null, "x") });
     expect(withTitle.querySelector(".sheet__title")?.textContent).toBe("导入战役包");
 
@@ -115,7 +115,7 @@ describe("Sheet 的结构", () => {
     expect(without.querySelector(".sheet__title")).toBeNull();
   });
 
-  it("给了 actions 才渲染按钮那一排，且排在内容后面", () => {
+  it("提供 actions 时才渲染按钮行，且位于内容之后", () => {
     const withActions = renderSheet({
       children: createElement("p", null, "内容"),
       actions: createElement("button", null, "确定"),
@@ -149,7 +149,7 @@ describe("Sheet 的结构", () => {
 });
 
 describe("Sheet 的关闭行为", () => {
-  it("默认点遮罩就关", async () => {
+  it("默认点击遮罩关闭", async () => {
     const onClose = vi.fn();
     const view = await mountSheet(
       createElement(Sheet, { title: "导入", onClose, children: createElement("p", null, "内容") }),
@@ -160,7 +160,7 @@ describe("Sheet 的关闭行为", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("dismissOnBackdrop=false 时点遮罩不关（跑着不能中断的那种弹窗）", async () => {
+  it("dismissOnBackdrop=false 时点击遮罩不关闭（用于不可中断的弹窗）", async () => {
     const onClose = vi.fn();
     const view = await mountSheet(
       createElement(Sheet, {
@@ -180,7 +180,7 @@ describe("Sheet 的关闭行为", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("点卡片里面不关（不然点一下正文弹窗就没了）", async () => {
+  it("点击卡片内部不关闭（否则点击正文就会关掉弹窗）", async () => {
     const onClose = vi.fn();
     const view = await mountSheet(
       createElement(Sheet, { onClose, children: createElement("p", { className: "body" }, "内容") }),
@@ -194,7 +194,7 @@ describe("Sheet 的关闭行为", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("点底部按钮区不会顺手关掉（关不关由按钮自己决定）", async () => {
+  it("点击底部按钮区不会关闭弹窗（关闭由按钮自行决定）", async () => {
     const onClose = vi.fn();
     const view = await mountSheet(
       createElement(Sheet, {

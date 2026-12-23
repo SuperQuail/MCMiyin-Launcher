@@ -1,7 +1,7 @@
 // Package java 探测本机可用的 Java 运行时，并解析版本号与架构。
 //
 // 探测来源（优先级从高到低，对齐 HMCL JavaManager.searchPotentialJavaExecutables）：
-//  1. 用户在设置里指定的 java 可执行文件（settings.JavaPath，必须存在且能跑）；
+//  1. 用户在设置里指定的 java 可执行文件（settings.JavaPath，必须存在且可执行）；
 //  2. JAVA_HOME/bin/java(.exe)；
 //  3. PATH 上的 java(.exe)；
 //  4. Windows 注册表（HKLM\SOFTWARE\JavaSoft\... 与 WOW6432Node、Eclipse Adoptium /
@@ -10,8 +10,8 @@
 //     Amazon Corretto、BellSoft、GraalVM，以及用户目录下的 .jdks / .gradle/jdks）。
 //
 // 版本解析优先读 JDK/JRE 根目录下的 release 文件（JAVA_VERSION="..."、OS_ARCH="..."），
-// 读不到才执行 `<java> -version`。整个包只用标准库；探测不到 Java 时返回空列表而不是报错，
-// 因此测试环境（没有 Java 的机器、Linux CI）也能正常跑。
+// 读取失败时才执行 `<java> -version`。整个包只使用标准库；探测不到 Java 时返回空列表而不报错，
+// 因此测试环境（没有 Java 的机器、Linux CI）也能正常运行。
 package java
 
 import (
@@ -70,7 +70,7 @@ func DetectAll(customPath string) []Java {
 		javas = append(javas, j)
 	}
 
-	// 用户指定的路径：必须能跑（会实际执行一次 java）。
+	// 用户指定的路径：必须可执行（会实际执行一次 java）。
 	if p := strings.TrimSpace(customPath); p != "" {
 		add(p, true)
 	}
@@ -90,8 +90,8 @@ func DetectAll(customPath string) []Java {
 func FindFor(requiredMajor int, customPath string) (Java, []Java, error) {
 	all := DetectAll(customPath)
 
-	// requiredMajor == 0 表示「版本不限」：用户指定的路径优先（DetectAll 已校验过
-	// 它能不能跑，能跑就一定在 all 里）。
+	// requiredMajor == 0 表示「版本不限」：用户指定的路径优先（DetectAll 已校验其可执行性，
+	// 可执行时必然出现在 all 中）。
 	if requiredMajor == 0 {
 		if p := strings.TrimSpace(customPath); p != "" {
 			if j, ok := probe(p, true); ok {
@@ -148,9 +148,9 @@ func pickHighest(all []Java) Java {
 	return best
 }
 
-// Verify 校验用户指定的 java 路径：必须存在且能跑（会实际执行一次 java）。
+// Verify 校验用户指定的 java 路径：必须存在且可执行（会实际执行一次 java）。
 //
-// 与 Probe 的区别是它无论有没有 release 文件都会真的跑一次，并且把失败原因说清楚。
+// 与 Probe 的区别是它无论是否存在 release 文件都会实际执行一次，并说明失败原因。
 func Verify(path string) (Java, error) {
 	p := strings.TrimSpace(path)
 	if p == "" {
@@ -197,7 +197,7 @@ func joinLabels(all []Java) string {
 }
 
 // canonicalPath 取路径的真实路径（解析符号链接 / Windows 目录联接），失败时退回原路径。
-// 用来给「同一份 JDK 被多个路径指到」去重。
+// 用于对指向同一份 JDK 的多个路径去重。
 func canonicalPath(path string) string {
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {
 		path = resolved
@@ -213,7 +213,7 @@ func canonicalPath(path string) string {
 	return abs
 }
 
-// probe 是 Probe 的内部实现。verify=true 时强制实际执行一次 java 来确认它能跑。
+// probe 是 Probe 的内部实现。verify=true 时强制实际执行一次 java 以确认其可用。
 func probe(path string, verify bool) (Java, bool) {
 	p := strings.TrimSpace(path)
 	if p == "" {
@@ -231,8 +231,8 @@ func probe(path string, verify bool) (Java, bool) {
 	version, arch := versionFromRelease(javaHomeOf(abs))
 
 	if verify {
-		// 用户手动指定的路径必须真的能跑：执行一次 java，拿不到版本就判定不可用
-		// （不能因为旁边有 release 文件就放行一个跑不起来的可执行文件）。
+		// 用户手动指定的路径必须可执行：执行一次 java，取不到版本即判定不可用
+		// （不能因同目录存在 release 文件就认可无法执行的文件）。
 		runVersion, runArch := runJavaVersion(abs)
 		if runVersion == "" {
 			return Java{}, false
@@ -242,7 +242,7 @@ func probe(path string, verify bool) (Java, bool) {
 			arch = runArch
 		}
 	} else if version == "" {
-		// 扫描到的候选：release 文件读不到时才跑 java。
+		// 扫描得到的候选：仅在 release 文件不可读时执行 java。
 		runVersion, runArch := runJavaVersion(abs)
 		version = runVersion
 		if arch == "" {

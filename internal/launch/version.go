@@ -35,7 +35,7 @@ const (
 )
 
 // maxChainDepth 是 inheritsFrom 继承链的深度上限（与 game 包、HMCL 保持一致），
-// 防止环形继承把启动卡死。
+// 防止环形继承导致启动挂起。
 const maxChainDepth = 16
 
 // downloadInfo 是版本 JSON 里的一处下载描述。
@@ -93,8 +93,8 @@ type rule struct {
 // argument 是 arguments.game / arguments.jvm 里的一项：要么是一个纯字符串，
 // 要么是带 rules 的对象 { "rules": [...], "value": "..." 或 ["..."] }。
 //
-// 官方清单里还出现过把 value 写成 values 的兼容写法（HMCL 的 RuledArgument 也认），
-// 这里一并支持。
+// 官方清单中也出现过将 value 写作 values 的兼容写法（HMCL 的 RuledArgument 同样识别），
+// 此处一并支持。
 type argument struct {
 	Rules  []rule
 	Values []string
@@ -263,8 +263,8 @@ func normalizeArchName(name string) string {
 // ruleAllows 按 HMCL CompatibilityRule.appliesToCurrentEnvironment 的语义求值：
 //
 //   - 没有 rules：允许；
-//   - 有 rules：从「不允许」起算，逐条看命中的规则把结果改成该规则的 action
-//     （后命中的覆盖先命中的），最终结果是 allow 才允许。
+//   - 有 rules：从「不允许」起算，逐条应用命中的规则，把结果更新为该规则的 action
+//     （后命中的覆盖先命中的），最终结果为 allow 才允许。
 //
 // 这与官方启动器一致：只写 disallow 规则而没有匹配的 allow 规则时，结果为不允许。
 func ruleAllows(rules []rule, e environment) bool {
@@ -302,7 +302,7 @@ func ruleMatches(r rule, e environment) bool {
 //   - os.name：windows / linux / osx；也兼容模组包里把 os 与 arch 写在一起的
 //     "windows-x86_64" 这种合并写法（对齐 HMCL OSRestriction.allow 的处理）；
 //   - os.arch：x86 / x86_64 / arm64 / amd64 等，先归一化再比；带正则元字符时按正则全匹配；
-//   - os.version：系统版本正则；系统版本未知时忽略这个条件（不误杀）。
+//   - os.version：系统版本正则；系统版本未知时忽略该条件（避免误判）。
 func osRestrictionAllows(osRule *ruleOS, e environment) bool {
 	if name := strings.TrimSpace(osRule.Name); name != "" {
 		// "windows-x86_64" / "linux-arm64" 这类合并写法。
@@ -330,7 +330,7 @@ func osRestrictionAllows(osRule *ruleOS, e environment) bool {
 	return true
 }
 
-// knownOS 判断名字是不是认识的操作系统名。
+// knownOS 判断 name 是否为已知的操作系统名。
 func knownOS(name string) bool {
 	switch name {
 	case osWindows, osLinux, osOSX:
@@ -339,7 +339,7 @@ func knownOS(name string) bool {
 	return false
 }
 
-// knownArch 判断名字是不是认识的架构名。
+// knownArch 判断 name 是否为已知的架构名。
 func knownArch(name string) bool {
 	switch name {
 	case "x86_64", "x86", "arm64", "arm32":
@@ -378,7 +378,7 @@ func loadVersionChain(gameDir, id string) ([]versionJSON, error) {
 			return nil, fmt.Errorf("版本继承链超过 %d 层（%s），可能存在环形继承，请检查版本描述文件", maxChainDepth, id)
 		}
 		if seen[cur] {
-			return nil, fmt.Errorf("版本 %s 的 inheritsFrom 存在环形继承（又回到了 %s），请检查版本描述文件", id, cur)
+			return nil, fmt.Errorf("版本 %s 的 inheritsFrom 存在环形继承（重新指向 %s），请检查版本描述文件", id, cur)
 		}
 		seen[cur] = true
 
@@ -500,7 +500,7 @@ func mergeChild(parent, child versionJSON) versionJSON {
 	}
 	out.Arguments = mergeArguments(parent.Arguments, child.Arguments)
 	out.Libraries = mergeLibraries(child.Libraries, parent.Libraries)
-	// 合并完就把 inheritsFrom 清掉：后续逻辑都按「已经合并好的版本」处理。
+	// 合并完成后清空 inheritsFrom：后续逻辑都按「已合并完成的版本」处理。
 	out.InheritsFrom = ""
 	return out
 }
@@ -548,7 +548,7 @@ func mergeLibraries(child, parent []library) []library {
 }
 
 // libraryKey 取一条库的去重键：group:artifact:classifier（版本号不参与，
-// 这样同一个库的新旧版本只留先出现的那个，对齐 HMCL 的库去重语义）。
+// 因此同一个库的多个版本只保留先出现的那条，对齐 HMCL 的库去重语义）。
 func libraryKey(lib library) string {
 	name := strings.TrimSpace(lib.Name)
 	if name == "" {

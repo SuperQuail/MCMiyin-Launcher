@@ -67,7 +67,7 @@ func NewManager(dataDir string, settings Settings) *Manager {
 	return m
 }
 
-// SetSettings 更新下载设置并重建内部下载引擎（正在进行的下载继续用旧引擎跑完）。
+// SetSettings 更新下载设置并重建内部下载引擎（正在进行的下载继续由旧引擎完成）。
 func (m *Manager) SetSettings(s Settings) {
 	if m == nil {
 		return
@@ -275,7 +275,7 @@ func (m *Manager) Redownload(id string) error {
 
 	interruptRun(cancel, finished)
 
-	// 等旧运行完全退出后再清暂存，避免和正在收尾的下载打架。
+	// 等旧运行完全退出后再清暂存，避免与正在收尾的下载冲突。
 	if err := discardStaging(dest); err != nil {
 		m.emitPaused(ts)
 		return fmt.Errorf("清理暂存文件失败: %w", err)
@@ -547,7 +547,7 @@ func (m *Manager) listLocked() []Task {
 }
 
 // persist 把任务列表原子写入 <dataDir>/downloads.json。失败一律忽略：
-// 任务列表写不进去不应该影响下载本身。
+// 任务列表写入失败不应影响下载本身。
 func (m *Manager) persist() {
 	if m == nil {
 		return
@@ -604,7 +604,7 @@ func (m *Manager) load() {
 		}
 		switch t.Status {
 		case StatusRunning, StatusPending:
-			// 上次退出时还没下完：恢复成 paused，不自动开始。
+			// 上次退出时尚未完成：恢复为 paused，不自动开始。
 			t.Status = StatusPaused
 			t.Error = ""
 		}

@@ -38,9 +38,9 @@ func GenerateScript(plan *Plan) (string, error) {
 // 参数按 HMCL CommandBuilder.toBatchStringLiteral 的思路加引号：含空格、制表符、
 // 引号或 cmd 元字符（^&<>|）的参数整体包双引号，内部的 `"` 写成 `\"`。
 //
-// 与 HMCL 的一处差异：HMCL 还会把 `\` 写成 `\\`，但 cmd.exe 本身不认反斜杠转义，
-// 只有 java.exe 的 MSVC 参数解析认；把 Windows 路径里的 `\` 翻倍反而会让
-// `-Djava.library.path=C:\\...` 这类参数带上多余的反斜杠，所以这里只转义 `"`。
+// 与 HMCL 的一处差异：HMCL 还会把 `\` 写成 `\\`，但 cmd.exe 本身不支持反斜杠转义，
+// 只有 java.exe 的 MSVC 参数解析支持；把 Windows 路径中的 `\` 翻倍会让
+// `-Djava.library.path=C:\\...` 这类参数带上多余的反斜杠，因此这里只转义 `"`。
 func batchScript(plan *Plan) (string, error) {
 	parts := make([]string, 0, len(plan.Arguments)+1)
 	parts = append(parts, batchQuote(plan.Java.Path))
@@ -56,7 +56,7 @@ func batchScript(plan *Plan) (string, error) {
 	var b strings.Builder
 	// .bat 用 CRLF，cmd.exe 对 LF 的兼容性不如 CRLF。
 	b.WriteString("@echo off\r\n")
-	// 切到 UTF-8 代码页，脚本里的中文路径才不会乱码。
+	// 切换到 UTF-8 代码页，避免脚本中的中文路径乱码。
 	b.WriteString("chcp 65001>nul\r\n")
 	b.WriteString("cd /d " + batchQuote(plan.GameDir) + "\r\n")
 	b.WriteString(command + "\r\n")
@@ -80,7 +80,7 @@ func shellScript(plan *Plan) (string, error) {
 // batchQuote 按 cmd.exe 的规则给一个参数加引号。
 //
 // 只有含空白、引号或 cmd 元字符（^&<>|）时才加引号——纯参数（-Xmx2048m、
-// 主类名）保持原样，脚本可读性更好（对齐 HMCL toBatchStringLiteral）。
+// 主类名）保持原样，以提升脚本可读性（对齐 HMCL toBatchStringLiteral）。
 func batchQuote(s string) string {
 	if s == "" {
 		return `""`
@@ -91,7 +91,7 @@ func batchQuote(s string) string {
 	return `"` + strings.ReplaceAll(s, `"`, `\"`) + `"`
 }
 
-// shellQuote 用单引号包住一个参数（内部的单引号写成 '\”）。
+// shellQuote 用单引号包住一个参数，参数内部的单引号按 POSIX sh 规则转义。
 func shellQuote(s string) string {
 	if s == "" {
 		return "''"

@@ -12,10 +12,10 @@ export type ChoiceOption<T extends string> = {
 /**
  * 二选一 / 多选一（React）。
  *
- * 收的是「覆盖更新 / 重命名后导入」这种**必须选一个**的场合 —— 以前是拿 Button 的
- * tonal/outline 拼出来的，视觉上看不出"这是单选"，键盘也得一路 Tab 过去。
+ * 用于「覆盖更新 / 重命名后导入」这类**必须选一个**的场合：用 Button 拼接无法表达
+ * 单选语义，键盘操作也需要逐个 Tab。
  *
- * 结构就是**原生 radio**（无障碍与键盘行为白给），样式才做成段落按钮的样子。
+ * 结构为**原生 radio**（自带无障碍与键盘支持），外观呈现为段落按钮。
  */
 export function Choice<T extends string>({
   label,

@@ -193,7 +193,7 @@ func TestInstallAssetsConcurrent(t *testing.T) {
 	}
 }
 
-// TestInstallLibrariesFailFast 验证某个库下载失败时整体返回错误，并且不再继续下载剩下的
+// TestInstallLibrariesFailFast 验证某个库下载失败时整体返回错误，并停止下载剩余任务
 // （其余任务被 ctx 取消）。
 func TestInstallLibrariesFailFast(t *testing.T) {
 	f := newFixture(t)

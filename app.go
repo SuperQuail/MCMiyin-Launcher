@@ -66,8 +66,8 @@ func (a *App) startup(ctx context.Context) {
 
 	dataDir, err := config.DataDir()
 	if err != nil {
-		// 极端情况下取不到可执行文件目录，退到当前目录下的 data，
-		// 不让启动过程因此中断。
+		// 极端情况下取不到可执行文件目录，退回当前目录下的 data，
+		// 避免启动过程中断。
 		fallback, _ := os.Getwd()
 		dataDir = filepath.Join(fallback, "data")
 		_ = os.MkdirAll(dataDir, 0o755)
@@ -76,14 +76,13 @@ func (a *App) startup(ctx context.Context) {
 
 	settings, err := config.Load(dataDir)
 	if err != nil {
-		// Load 出错时会返回“默认值 + 错误”，照常使用默认值启动。
+		// Load 出错时返回「默认值 + 错误」，此处照常使用默认值启动。
 		_ = err
 	}
 	a.mu.Lock()
 	a.settings = settings
 	a.mu.Unlock()
 
-	// 多线程下载器与安装流水线。
 	dl := download.NewManager(dataDir, downloadSettings(settings.Download))
 	dl.SetEvents(download.Events{OnUpdate: func(task download.Task) {
 		a.emit("download:update", task)
@@ -95,14 +94,14 @@ func (a *App) startup(ctx context.Context) {
 	a.installer = install.NewInstaller(settings.GameDir, dl, install.Options{UseMirrors: settings.Network.UseMirrors})
 	a.mu.Unlock()
 
-	// 窗口关闭 / 应用退出时把还在跑的游戏进程结束掉，避免留下孤儿进程。
+	// 窗口关闭或应用退出时结束仍在运行的游戏进程，避免留下孤儿进程。
 	go func() {
 		<-ctx.Done()
 		a.stopAllLaunches()
 	}()
 }
 
-// emit 向前端发送事件；窗口还没就绪时直接忽略。
+// emit 向前端发送事件；窗口尚未就绪时忽略。
 func (a *App) emit(name string, payload any) {
 	if a.ctx == nil {
 		return
@@ -156,7 +155,7 @@ func (a *App) installerInstance() *install.Installer {
 	if a.installer == nil {
 		return nil
 	}
-	// 拷贝一份使用，避免和设置更新竞态。
+	// 拷贝一份使用，避免与设置更新竞态。
 	copied := *a.installer
 	return &copied
 }
@@ -234,7 +233,7 @@ func (a *App) netSettings() update.NetworkSettings {
 	}.Normalized()
 }
 
-// CheckUpdate 检查有没有新版本。网络失败放在返回值的 Error 字段里，不作为异常抛出。
+// CheckUpdate 检查是否存在新版本。网络失败记录在返回值的 Error 字段，不作为 error 返回。
 func (a *App) CheckUpdate() update.UpdateCheck {
 	return update.Check(version.Current(), a.netSettings(), a.reporter())
 }
@@ -298,7 +297,7 @@ func (a *App) ApplyUpdate() error {
 		return err
 	}
 
-	// 给替换脚本一点时间起来，然后让出 exe 的锁。
+	// 留出替换脚本启动的时间，随后退出进程以释放 exe 的占用。
 	go func() {
 		time.Sleep(600 * time.Millisecond)
 		if a.ctx != nil {
@@ -371,10 +370,10 @@ func (a *App) SelectAccount(id string) error {
 
 // ---------- 启动 ----------
 
-// launchEntry 是一个实例的启动会话状态：日志环形缓冲 + 正在跑的进程。
+// launchEntry 是一个实例的启动会话状态：日志环形缓冲与正在运行的进程。
 //
-// 每个实例一份，进程退出后仍然保留（日志窗口后挂载时还能用 GetLaunchLog 补齐），
-// 下次启动同一实例时才换新的日志缓冲。
+// 每个实例一份，进程退出后仍然保留（日志窗口挂载较晚时可由 GetLaunchLog 补齐），
+// 直到下次启动同一实例才换用新的日志缓冲。
 type launchEntry struct {
 	mu sync.Mutex
 	// logs 是这个实例最近一次会话的日志环形缓冲。
@@ -383,7 +382,7 @@ type launchEntry struct {
 	session *launch.Session
 	// starting 表示进程正在创建中（已占位但还没有 session）。
 	starting bool
-	// stopRequested 表示「进程还在启动中，起来后立刻结束」。
+	// stopRequested 表示「进程仍在启动中，启动完成后立即结束」。
 	stopRequested bool
 }
 
@@ -443,8 +442,8 @@ func (a *App) lookupLaunch(instanceID string) *launchEntry {
 
 // LaunchInstance 启动指定实例。
 //
-// 同步阶段把能提前发现的问题都查出来（实例是否存在、账号、Java、必要文件、是否已在运行），
-// 失败直接返回带中文说明的 error；校验通过后**异步**启动进程并立刻返回 nil。
+// 同步阶段检查所有可提前发现的问题（实例是否存在、账号、Java、必要文件、是否已在运行），
+// 失败时返回带中文说明的 error；校验通过后异步启动进程并立即返回 nil。
 // 启动过程通过 launch:log / launch:done / launch:error 事件通知前端。
 func (a *App) LaunchInstance(instanceID string) error {
 	return a.launchInstance(instanceID, false)
@@ -496,8 +495,8 @@ func (a *App) launchInstance(instanceID string, testMode bool) error {
 				})
 			},
 			OnDone: func(result launch.Result) {
-				// 先腾出「运行中」占位再发事件：前端收到 launch:done 后立刻再次启动
-				// 同一实例时不会被误判成「该实例已在运行」。
+				// 先清除「运行中」占位再发送事件：前端收到 launch:done 后立即再次启动
+				// 同一实例时，不会被误判为「该实例已在运行」。
 				entry.finish()
 				a.emit("launch:done", result)
 			},
@@ -511,7 +510,7 @@ func (a *App) launchInstance(instanceID string, testMode bool) error {
 			return
 		}
 		if entry.attach(session) {
-			// 进程还在创建时用户就点了「结束游戏」。
+			// 进程创建期间用户已请求结束：会话就绪后立即停止。
 			session.Stop()
 		}
 	}()
@@ -522,7 +521,7 @@ func (a *App) launchInstance(instanceID string, testMode bool) error {
 // StopLaunch 结束指定实例正在运行的游戏进程（用户主动结束）。
 //
 // 被它结束的会话在 launch:done 里带 user_stopped=true、crashed=false，
-// 前端据此不弹崩溃窗。没有运行中的会话时返回错误。
+// 前端据此不弹出崩溃窗口。没有运行中的会话时返回错误。
 func (a *App) StopLaunch(instanceID string) error {
 	id := strings.TrimSpace(instanceID)
 	if id == "" {
@@ -541,7 +540,7 @@ func (a *App) StopLaunch(instanceID string) error {
 		return errors.New("该实例没有正在运行的游戏")
 	}
 	if session == nil {
-		// 进程还在创建中：记下来，起来之后立刻结束。
+		// 进程仍在创建中：记录该请求，启动完成后立即结束。
 		entry.stopRequested = true
 		entry.mu.Unlock()
 		return nil
@@ -554,8 +553,8 @@ func (a *App) StopLaunch(instanceID string) error {
 
 // GetLaunchLog 返回该实例最近一次会话的日志行（从旧到新）。
 //
-// 后端为每个实例保留最近 5000 行（环形缓冲），日志窗口后挂载时可以用它补齐
-// 启动早期已经推过 launch:log 的那些行；没有会话时返回空切片。
+// 后端为每个实例保留最近 5000 行（环形缓冲），日志窗口挂载较晚时可用它补齐
+// 启动早期已通过 launch:log 推送的行；没有会话时返回空切片。
 func (a *App) GetLaunchLog(instanceID string) []string {
 	entry := a.lookupLaunch(strings.TrimSpace(instanceID))
 	if entry == nil {
@@ -569,7 +568,7 @@ func (a *App) GetLaunchLog(instanceID string) []string {
 }
 
 // GenerateLaunchScript 用与 LaunchInstance 完全相同的参数装配生成启动脚本，
-// 弹保存对话框让用户选路径并写盘。
+// 弹出保存对话框由用户选择路径并写盘。
 //
 // 返回保存路径；用户取消时返回空字符串（nil error）。
 func (a *App) GenerateLaunchScript(instanceID string) (string, error) {
@@ -608,7 +607,7 @@ func (a *App) GenerateLaunchScript(instanceID string) (string, error) {
 	return selected, nil
 }
 
-// stopAllLaunches 结束所有还在运行的游戏进程（应用退出时用）。
+// stopAllLaunches 结束所有仍在运行的游戏进程（应用退出时调用）。
 func (a *App) stopAllLaunches() {
 	a.launchesMu.Lock()
 	entries := make([]*launchEntry, 0, len(a.launches))
@@ -763,7 +762,7 @@ func (a *App) InstallVersion(versionID string) error {
 		})
 		if err != nil {
 			if errors.Is(err, context.Canceled) && ctx.Err() != nil {
-				// 用户主动取消：前端按「已取消」处理，不弹错误窗。
+				// 用户主动取消：前端按「已取消」处理，不弹出错误窗口。
 				a.emit("install:canceled", map[string]string{"version": versionID})
 				return
 			}
@@ -792,7 +791,7 @@ func (a *App) CancelInstall() error {
 	}
 	cancel()
 	if done != nil {
-		// 等安装 goroutine 收尾（下载器响应 ctx 取消后很快返回），避免立刻再次安装时撞上「正在安装」。
+		// 等待安装 goroutine 收尾（下载器响应 ctx 取消后很快返回），避免立即再次安装时与「正在安装」冲突。
 		<-done
 	}
 	return nil
@@ -898,7 +897,7 @@ func sanitizeFileName(name string) string {
 
 // PickCustomBackground 弹出文件选择框，把用户选中的图片复制到数据目录并设为背景。
 //
-// 返回该图片的 data URL，前端可直接拿来显示；用户取消选择时返回空字符串。
+// 返回该图片的 data URL，前端可直接用于显示；用户取消选择时返回空字符串。
 func (a *App) PickCustomBackground() (string, error) {
 	if a.ctx == nil {
 		return "", errors.New("窗口尚未就绪")
@@ -937,7 +936,7 @@ func (a *App) PickCustomBackground() (string, error) {
 	}
 	target := filepath.Join(backgroundsDir, "custom"+ext)
 
-	// 清理之前可能留下的其它扩展名的旧自定义图。
+	// 清理其它扩展名的既有自定义背景，保证数据目录中只保留当前文件。
 	if old, err := filepath.Glob(filepath.Join(backgroundsDir, "custom.*")); err == nil {
 		for _, path := range old {
 			if path != target {

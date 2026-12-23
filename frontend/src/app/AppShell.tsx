@@ -70,7 +70,7 @@ export function AppShell() {
 
         <div className="app-main">
           <main className="content" ref={content}>
-            {/* 切页时淡入上移，免得页面像被「啪」地换掉 */}
+            {/* 切页时淡入上移，避免内容突兀替换 */}
             <div className="view" key={view}>
               {view === "home" && <HomeView />}
               {view === "instance" && <InstanceView onNavigate={go} />}
@@ -85,7 +85,7 @@ export function AppShell() {
         </div>
       </div>
 
-      {/* 提示挂在外壳上：切页不该把没读完的提示弄丢 */}
+      {/* 提示挂在外壳上：切换页面不会丢失未读完的提示 */}
       <Toast
         toasts={app.toasts}
         onClose={app.dismissToast}

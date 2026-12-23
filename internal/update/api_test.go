@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// TestExportedAPIMatchesContract 把导出 API 的形状钉死：签名一改，这里就编译不过。
+// TestExportedAPIMatchesContract 固定导出 API 的形态：签名变更会在此处编译失败。
 func TestExportedAPIMatchesContract(t *testing.T) {
 	var (
 		_ string                                                                         = Repo
@@ -78,7 +78,7 @@ func TestExportedAPIMatchesContract(t *testing.T) {
 	_ = parsed
 }
 
-// TestJSONFieldNames 锁死给界面用的字段名（前后端就靠这些 key 说话）。
+// TestJSONFieldNames 固定提供给界面使用的字段名（前后端依赖这些 key 通信）。
 func TestJSONFieldNames(t *testing.T) {
 	asset := ReleaseAsset{
 		Name:        "MCMiyin-Launcher-0.2.0-win64.zip",

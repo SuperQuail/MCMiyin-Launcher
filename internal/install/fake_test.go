@@ -23,11 +23,11 @@ type fetchCall struct {
 	Failed   bool   // 这次调用是否失败
 }
 
-// fakeFetcher 是按 URL 返回预设内容的假下载器，用来替掉真实网络。
+// fakeFetcher 是按 URL 返回预设内容的假下载器，用于替代真实网络。
 //
-// 它会按 Fetcher 的契约办事：写文件、校验 sha1（期望值非空时）、报字节进度，
-// 这样测试能顺带验证调用方传下来的 url / dest / sha1 是否正确。它还记录并发
-// 指标（同时在跑的 Fetch 数量），用来验证安装器确实是并发下载的。
+// 它按 Fetcher 的契约工作：写文件、校验 sha1（期望值非空时）、上报字节进度，
+// 因此测试可一并验证调用方传入的 url / dest / sha1 是否正确。它还记录并发
+// 指标（同时进行的 Fetch 数量），用于验证安装器确实并发下载。
 type fakeFetcher struct {
 	mu      sync.Mutex
 	content map[string][]byte // URL → 文件内容
@@ -38,7 +38,7 @@ type fakeFetcher struct {
 	delay time.Duration
 	// started 是收到的 Fetch 调用总数（含失败与取消的）。
 	started atomic.Int64
-	// inFlight / maxInFlight 是同时在跑的 Fetch 数量与历史峰值。
+	// inFlight / maxInFlight 是同时进行的 Fetch 数量与历史峰值。
 	inFlight    atomic.Int64
 	maxInFlight atomic.Int64
 }
@@ -100,7 +100,7 @@ func (f *fakeFetcher) enter() func() {
 }
 
 // mirrorAll 为每条内容额外登记一份 BMCLAPI 镜像副本，用于验证「镜像可用时
-// 走镜像」。返回新增的条数，方便测试断言确实有可镜像的地址。
+// 走镜像」。返回新增的条数，便于测试断言存在可镜像的地址。
 func (f *fakeFetcher) mirrorAll() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()

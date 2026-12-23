@@ -52,7 +52,7 @@ func resolveLibraries(libs []library, librariesDir string, e environment) []libr
 //
 // 注意：如果一个库既有 artifact 又有 natives 映射（少数模组包会这么写），
 // 这里仍然把它当普通库（artifact 进 classpath），同时照样解压它的分类器包——
-// 比 HMCL 的 `natives != null 即视为 native` 更宽松一点，避免把类 jar 丢掉。
+// 比 HMCL 的 `natives != null 即视为 native` 更宽松，避免丢弃包含类的 jar。
 func isPureNativeLibrary(lib library) bool {
 	if lib.Downloads != nil && lib.Downloads.Artifact != nil {
 		return false
@@ -72,7 +72,7 @@ func isPureNativeLibrary(lib library) bool {
 
 // libraryJarPath 算出一条库的本地 jar 路径。
 //
-// 优先用 downloads.artifact.path（官方清单都给了），没给时按 Maven 坐标推导
+// 优先取 downloads.artifact.path（官方清单都会给出），缺失时按 Maven 坐标推导
 // （老式只写 name 的库）。
 func libraryJarPath(lib library, librariesDir string) string {
 	rel := ""
@@ -137,9 +137,9 @@ type nativeTask struct {
 //  3. 现代写法（1.19+）：普通库条目，分类器写在名字里（org.lwjgl:lwjgl:3.3.3:natives-windows）
 //     或 artifact 文件名里（lwjgl-3.3.3-natives-windows.jar）。
 //
-// **按主机架构过滤**：x86_64 主机只接受 natives-<os> / natives-<os>-x86_64 /
+// 按主机架构过滤：x86_64 主机只接受 natives-<os> / natives-<os>-x86_64 /
 // natives-<os>-amd64（以及 64 位写法），natives-windows-x86 与 natives-windows-arm64
-// 一律忽略——否则会把别的架构的 dll 解压进 natives 目录（安装阶段的遗留问题）。
+// 一律忽略，否则会把其它架构的 dll 解压进 natives 目录。
 func nativeTasks(entries []libraryEntry, librariesDir string, e environment) []nativeTask {
 	descriptors := nativeDescriptors(e.OS, e.Arch, e.Bits)
 	accepted := make(map[string]bool, len(descriptors))
@@ -201,8 +201,8 @@ func newNativeTask(lib library, jarPath, classifier string) nativeTask {
 //	windows-x86_64, native-windows-x86_64, natives-windows-x86_64,
 //	windows-amd64, ..., windows-64, ... natives-windows-64
 //
-// 关键点是**只列主机架构的键**：x86_64 主机不会产生 natives-windows-x86 与
-// natives-windows-arm64，所以别的架构的 natives 包不会被解压进来。
+// 关键在于只列出主机架构的键：x86_64 主机不会产生 natives-windows-x86 与
+// natives-windows-arm64，因此其它架构的 natives 包不会被解压进来。
 func nativeDescriptors(platform, arch, bits string) []string {
 	keys := []string{""}
 	keys = append(keys, archAliases(arch)...)
@@ -249,8 +249,8 @@ func archAliases(arch string) []string {
 // nativesClassifier 按描述符顺序查旧式 natives 映射，返回分类器名。
 //
 // 官方写法是 {"windows": "natives-windows-${arch}"}；HMCL 也支持模组包里
-// 直接按描述符写的 {"natives-windows": "natives-windows-${arch}"}，所以这里统一
-// 用描述符表去查。${arch} 按主机位数展开成 64 / 32（对齐 HMCL）。
+// 直接按描述符写的 {"natives-windows": "natives-windows-${arch}"}，因此这里统一
+// 用描述符表查询。${arch} 按主机位数展开成 64 / 32（对齐 HMCL）。
 func nativesClassifier(natives map[string]string, descriptors []string, bits string) (string, bool) {
 	for _, d := range descriptors {
 		cls, ok := natives[d]
@@ -413,7 +413,7 @@ func mavenClassifier(name string) string {
 }
 
 // mavenPathWithClassifier 在 Maven 坐标上追加一个分类器再推导仓库路径
-// （分类器包缺少 downloads.classifiers 条目时用得上）。
+// （分类器包缺少 downloads.classifiers 条目时使用）。
 func mavenPathWithClassifier(name, classifier string) string {
 	name = strings.TrimSpace(name)
 	if name == "" || classifier == "" {

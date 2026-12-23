@@ -2,8 +2,8 @@
  * 演示后端（纯浏览器 `pnpm dev` 用）。
  *
  * 没有 Wails 运行时（`window.go.main.App` 不存在）时，`bridge.ts` 会退回这里：
- * 全部数据在内存里，更新下载与进度用本地定时器模拟。目的是**不装 Go 也能把界面跑起来**，
- * 所以这里不碰网络、不写磁盘。
+ * 全部数据在内存中，更新下载与进度用本地定时器模拟。目的是在没有 Go 后端时也能运行界面，
+ * 因此这里不访问网络、不写磁盘。
  */
 
 import { fileNameFromPath, fileNameFromUrl } from "./download";
@@ -31,17 +31,17 @@ import {
   type UpdateProgress,
 } from "./types";
 
-/** 演示用的当前版本号 —— 故意低于演示里的发行版本，好让更新气泡有东西可看。 */
+/** 演示用的当前版本号，低于演示中的发行版本，便于展示更新流程。 */
 export const DEMO_VERSION = "0.1.0";
 
 /**
- * 演示模式没有系统文件选择框，也就没有 data URL 可给：
- * 挑自定义背景时直接回一张**内置图片的地址**，前端拿到的形态与真实后端一致
- * （一个能塞进 `background-image` 的字符串）。
+ * 演示模式没有系统文件选择框，也没有 data URL 可用：
+ * 选择自定义背景时返回**内置图片地址**，形态与真实后端一致
+ * （一个可直接用于 `background-image` 的字符串）。
  */
 export const DEMO_CUSTOM_BACKGROUND = "/backgrounds/miyin-smile.jpg";
 
-/** 演示里「已经把图片复制到这里」的那条假路径（真实后端存的是数据目录下的真实文件）。 */
+/** 演示用的假路径；真实后端保存的是数据目录下的文件。 */
 const DEMO_CUSTOM_BACKGROUND_PATH = "C:\\Users\\demo\\AppData\\Roaming\\miyin\\data\\backgrounds\\custom.jpg";
 
 /** 演示用的发行列表：一个正式版 + 一个预发行版，用来验证「默认只收正式版」。 */
@@ -51,7 +51,7 @@ export const DEMO_RELEASES: ReleaseInfo[] = [
     tag: "v0.2.0",
     published_at: "2026-08-26T10:00:00Z",
     html_url: "https://github.com/SuperQuail/MCMiyin-Launcher/releases/tag/v0.2.0",
-    notes: "## 新增\n- 实例管理与下载页骨架\n- 更新检查与自动更新\n\n## 修复\n- 修正自定义指针在标题栏按钮上的热点",
+    notes: "## 新增\n- 实例管理与下载页\n- 更新检查与自动更新\n\n## 修复\n- 自定义指针在标题栏按钮上的热点偏移",
     prerelease: false,
     assets: [
       {
@@ -235,7 +235,7 @@ const DEMO_DOWNLOAD_TICK_MS = 140;
 /** 演示里的聚合下载速度（约 3.2 MiB/s），按帧带点起伏。 */
 const DEMO_INSTALL_SPEED = Math.round(3.2 * 1024 * 1024);
 
-/** 把版本号切成 `核心号 + 预发行标识`；认不出来的一律当 0。 */
+/** 把版本号切成 `核心号 + 预发行标识`；无法解析的部分按 0 处理。 */
 function parseVersion(version: string): { core: [number, number, number]; pre: string[] } {
   const cleaned = version.trim().replace(/^v/i, "");
   const [core = "", ...rest] = cleaned.split("-");
@@ -281,10 +281,10 @@ export function compareVersions(a: string, b: string): number {
 }
 
 /**
- * 在发行列表里挑出「该收的那一个」。
+ * 在发行列表中选出应当采用的一项。
  *
- * **默认只看正式版**：`includePrerelease` 为 false 时，`prerelease: true` 的条目直接筛掉
- * —— 这是设置页「接收预发行版本」开关默认关闭时的行为。
+ * **默认只取正式版**：`includePrerelease` 为 `false` 时过滤掉 `prerelease: true` 的条目，
+ * 对应设置页「接收预发行版本」默认关闭的行为。
  */
 export function selectLatestRelease(
   releases: ReleaseInfo[],
@@ -298,7 +298,7 @@ export function selectLatestRelease(
   return best;
 }
 
-/** 演示用的离线 UUID：够像就行（真 UUID 由 Go 侧的 `MD5("OfflinePlayer:" + name)` 算）。 */
+/** 演示用的离线 UUID（真实 UUID 由 Go 侧 `MD5("OfflinePlayer:" + name)` 计算）。 */
 function demoUuid(name: string): string {
   let hash = 0x811c9dc5;
   const hex: string[] = [];
@@ -342,7 +342,7 @@ export function createDemoApi(): LauncherApi {
     },
   ];
 
-  /** 演示里的自定义背景（图片地址）；没挑过就是空串。 */
+  /** 演示中的自定义背景（图片地址）；未选择时为空串。 */
   let customBackground = "";
 
   const logHandlers = new Set<(message: string) => void>();
@@ -374,7 +374,7 @@ export function createDemoApi(): LauncherApi {
 
   // ---------- 原版安装：定时器分阶段推进 ----------
 
-  /** 当前安装任务的定时器；为 `null` 表示没有任务在跑（同一时间只允许一个）。 */
+  /** 当前安装任务的定时器；为 `null` 表示没有任务运行（同一时间只允许一个）。 */
   let installTimer: ReturnType<typeof setInterval> | null = null;
   /** 正在安装的版本号（取消时要用它推 `install:canceled`）；没有任务时是空串。 */
   let installingVersion = "";
@@ -389,7 +389,7 @@ export function createDemoApi(): LauncherApi {
     for (const stage of DEMO_INSTALL_STAGES) {
       for (let step = 1; step <= INSTALL_STEPS_PER_STAGE; step += 1) {
         const ratio = step / INSTALL_STEPS_PER_STAGE;
-        // 0 → 1：让速度在 0.88× ~ 1.12× 之间起伏，不是一条死线
+        // 0 → 1：让速度在 0.88×–1.12× 之间波动，避免固定值
         const drift = (step - 1) / (INSTALL_STEPS_PER_STAGE - 1);
         ticks.push({
           stage: stage.stage,
@@ -407,7 +407,7 @@ export function createDemoApi(): LauncherApi {
     return ticks;
   }
 
-  /** 安装收尾：把版本记进实例列表，再推 `install:done`（真实后端也是装完就能在实例页看到）。 */
+  /** 安装收尾：写入实例列表并推送 `install:done`（真实后端安装完成后同样可在实例页看到）。 */
   function finishInstall(versionId: string): void {
     const id = "vanilla-" + versionId;
     if (!instances.some((item) => item.id === id)) {
@@ -460,7 +460,7 @@ export function createDemoApi(): LauncherApi {
     }, DEMO_INSTALL_TICK_MS);
   }
 
-  /** 取消正在进行的安装：停表 + 推 `install:canceled`（之后可以再开新的安装）。 */
+  /** 取消正在进行的安装：停止定时器并推送 `install:canceled`（之后可以开始新的安装）。 */
   function cancelInstall(): void {
     if (installTimer === null) throw new Error("没有进行中的安装任务");
     clearInterval(installTimer);
@@ -472,7 +472,7 @@ export function createDemoApi(): LauncherApi {
     for (const handler of installCanceledHandlers) handler(event);
   }
 
-  // ---------- 启动游戏：定时器吐日志 + 结局事件 ----------
+  // ---------- 启动游戏：定时器输出日志与结束事件 ----------
 
   /** 正在启动的实例（同一实例同时只允许一次启动）。 */
   const launchTimers = new Map<string, ReturnType<typeof setInterval>>();
@@ -509,7 +509,7 @@ export function createDemoApi(): LauncherApi {
     for (const handler of launchDoneHandlers) handler(event);
   }
 
-  /** 启动收尾：正常退出 / 用户结束进程 / 崩溃三种结局。 */
+  /** 启动收尾：正常退出 / 用户结束进程 / 崩溃三种结果。 */
   function finishLaunch(instanceId: string, outcome: "normal" | "stopped" | "crashed"): void {
     stopLaunchTimer(instanceId);
     if (outcome === "crashed") {
@@ -563,7 +563,7 @@ export function createDemoApi(): LauncherApi {
       finishLaunch(instanceId, "normal");
     };
 
-    // 第一行立刻推出去：日志窗口一打开就有东西看，不用等第一个定时器周期
+    // 首行立即推送：日志窗口打开即有内容，无需等待第一个定时器周期
     pushLaunchLine(instanceId, (test ? "（演示模式）测试模式启动（--demo）" : "（演示模式）启动 " + instance.name));
     launchTimers.set(instanceId, setInterval(tick, DEMO_LAUNCH_TICK_MS));
   }
@@ -583,7 +583,7 @@ export function createDemoApi(): LauncherApi {
     for (const handler of downloadHandlers) handler(payload);
   }
 
-  /** 按链接算一个稳定的总大小（4–12 MB），好让进度条有东西走。 */
+  /** 按链接计算一个稳定的总大小（4–12 MB），便于展示进度。 */
   function demoDownloadTotal(url: string): number {
     let hash = 0;
     for (let index = 0; index < url.length; index += 1) {
@@ -904,7 +904,7 @@ export function createDemoApi(): LauncherApi {
       return () => launchErrorHandlers.delete(handler);
     },
 
-    // 演示模式没有窗口可管：这几个都是空操作，界面照常显示按钮。
+    // 演示模式没有窗口可管理：这些方法为空操作，界面仍正常显示按钮。
     windowMinimise() {},
     windowToggleMaximise() {},
     windowQuit() {},

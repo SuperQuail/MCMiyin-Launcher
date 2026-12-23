@@ -16,7 +16,7 @@ const (
 	defaultMaxMemoryMB = 2048
 	// defaultLanguage 是 ${language} 的取值（与界面语言一致）。
 	defaultLanguage = "zh-CN"
-	// 窗口设置尚未实现：自定义分辨率特性关掉，占位符给 Minecraft 的默认窗口尺寸。
+	// 窗口设置尚未实现：关闭自定义分辨率特性，占位符取 Minecraft 的默认窗口尺寸。
 	defaultResolutionWidth  = "854"
 	defaultResolutionHeight = "480"
 )
@@ -187,13 +187,13 @@ func placeholderValues(c *argsContext) map[string]string {
 		"${natives_directory}":   c.nativesDir,
 		"${language}":            defaultLanguage,
 
-		// HMCL 自定义的占位符（历史遗留写法，模组包里的 arguments 可能用到）。
+		// HMCL 自定义的占位符（旧式写法，模组包的 arguments 可能用到）。
 		"${libraries_directory}": c.librariesDir,
 		"${file_separator}":      fileSep,
 		"${launcher_name}":       c.launcherName,
 		"${launcher_version}":    c.launcherVersion,
 
-		// 快速进入（quick play）尚未实现，占位符留空而不是留一串 ${...}。
+		// 快速进入（quick play）尚未实现，占位符取空串而非保留 ${...} 原文。
 		"${quickPlaySingleplayer}": "",
 		"${quickPlayMultiplayer}":  "",
 		"${quickPlayRealms}":       "",
@@ -203,8 +203,8 @@ func placeholderValues(c *argsContext) map[string]string {
 
 // substitute 把字符串里的 ${...} 占位符替换成取值表里的值。
 //
-// 未提供的占位符**保持原样**（对齐 HMCL StringArgument：keys.getOrDefault(entry, entry)），
-// 这样遇到没实现的占位符时，日志里还能看出原本写的是什么。
+// 未提供的占位符保持原样（对齐 HMCL StringArgument：keys.getOrDefault(entry, entry)），
+// 这样遇到未实现的占位符时，日志仍能反映原始写法。
 func substitute(s string, values map[string]string) string {
 	if !strings.Contains(s, "${") {
 		return s
@@ -231,8 +231,8 @@ func resolveArguments(items []argument, values map[string]string, e environment)
 	return out
 }
 
-// appendDefaultProp 在「已经加进去的参数」与「版本 JSON 的 jvm 参数」里都没有同前缀参数时
-// 才追加一个（对齐 HMCL CommandBuilder.addDefault：被用户或版本 JSON 显式写过的默认值不重复加）。
+// appendDefaultProp 在「已加入的参数」与「版本 JSON 的 jvm 参数」里都没有同前缀参数时
+// 才追加（对齐 HMCL CommandBuilder.addDefault：已被用户或版本 JSON 显式写出的默认值不重复追加）。
 func appendDefaultProp(args, existing []string, prefix, value string) []string {
 	for _, a := range args {
 		if strings.HasPrefix(a, prefix) {

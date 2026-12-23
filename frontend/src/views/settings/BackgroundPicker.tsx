@@ -43,12 +43,12 @@ function Tile({
 /**
  * 设置页「外观 → 背景」的缩略图网格。
  *
- * 三排内容：**随机**（每次启动从背景池里挑一张）、**弥音渐变**（纯 CSS + 立绘）、
+ * 三排内容：**随机**（每次启动从背景池中选取一张）、**弥音渐变**（纯 CSS + 立绘）、
  * **背景池的 10 张图**（3 张弥音插画 / 3 张 HMCL 壁纸 / 4 张忘却的旋律）、
- * 以及**自定义…**（调后端 `PickCustomBackground` 弹文件选择框）。
+ * 以及**自定义…**（调用后端 `PickCustomBackground` 弹出文件选择框）。
  *
- * 底部是「换一张」：只在当前选的是「随机」时可用 —— 它只换当次显示的那一张，
- * 不写配置（下次启动照旧随机）。
+ * 底部是「换一张」：只在当前选的是「随机」时可用 —— 它只更换当次显示的那一张，
+ * 不写配置（下次启动仍然随机）。
  */
 export function BackgroundPicker() {
   const app = useAppState();
@@ -62,7 +62,7 @@ export function BackgroundPicker() {
   return (
     <div className="bgpick">
       <div className="bgpick__grid">
-        {/* 随机：用四张池图拼个九宫格当缩略图 */}
+        {/* 随机：以四张池图拼合作为缩略图 */}
         <Tile
           label="随机"
           active={setting === BACKGROUND_RANDOM}
@@ -75,7 +75,7 @@ export function BackgroundPicker() {
           </span>
         </Tile>
 
-        {/* 弥音渐变：不用图片文件，CSS 渐变 + 弥音立绘 */}
+        {/* 弥音渐变：CSS 渐变 + 弥音立绘，不使用图片文件 */}
         <Tile
           label="弥音渐变"
           active={setting === BACKGROUND_MIYIN}
@@ -86,7 +86,7 @@ export function BackgroundPicker() {
           </span>
         </Tile>
 
-        {/* 背景池：10 张图 / 3 张弥音插画 / 3 张 HMCL 壁纸 / 4 张忘却的旋律 */}
+        {/* 背景池中的固定图片 */}
         {BACKGROUND_POOL.map((item) => (
           <Tile
             key={item.id}
@@ -102,7 +102,7 @@ export function BackgroundPicker() {
           </Tile>
         ))}
 
-        {/* 自定义：选过就显示那张图，否则显示加号 */}
+        {/* 自定义：已选择时显示该图片，否则显示加号 */}
         <Tile
           label="自定义…"
           hint={custom ? "更换图片" : "选择图片"}

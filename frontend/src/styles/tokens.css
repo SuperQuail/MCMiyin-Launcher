@@ -3,7 +3,7 @@
  *
  * 版式与质感对齐 HMCL：蓝色主色、左侧分类导航、右下角大启动按钮，
  * 面板是**高透明度、几乎没有描边**的液态玻璃（背景图透过来）。
- * 界面固定夜间调色；下面 `:root` 里的浅色值留着备用，但没有切换入口。
+ * 界面固定夜间调色；下面 `:root` 里的浅色值保留备用，但没有切换入口。
  * ============================================================ */
 
 :root {
@@ -21,7 +21,7 @@
 
   /* 表面层级 */
   --rail: #eef2fa;
-  /* 顶栏那条渐变：日间是品牌蓝，夜间跟着 VS Code 的标题栏走 */
+  /* 顶栏渐变（浅色调色板） */
   --topbar: linear-gradient(120deg, #5b8bf0 0%, #3b6ce0 55%, #2b57c4 100%);
   --surface: #fbfcff;
   --surface-1: #ffffff;
@@ -106,7 +106,7 @@
   --shadow-2: 0 4px 14px rgba(0, 0, 0, 0.55);
   --shadow-3: 0 18px 48px rgba(0, 0, 0, 0.7);
 
-  /* 顶栏跟着 New UI 的标题栏走 */
+  /* 顶栏渐变（深色调色板，对齐 New UI 标题栏） */
   --topbar: linear-gradient(120deg, #2b2d30 0%, #26282c 55%, #1e1f22 100%);
 }
 
@@ -155,16 +155,15 @@
   --glass-shadow-hover: 0 4px 12px rgba(20, 28, 48, 0.1), 0 18px 44px rgba(20, 28, 48, 0.16);
   --glass-shadow-pop: 0 6px 16px rgba(20, 28, 48, 0.14), 0 24px 56px rgba(20, 28, 48, 0.2);
 
-  /* 标题栏：品牌蓝渐变，带透明好透出背景 */
   /* 顶栏：实色（不透明），不做半透明玻璃 */
   --topbar-glass: #3b57b5;
 
-  /* 右下角启动按钮的那个蓝（HMCL 截图里的 #4c6ef5） */
+  /* 右下角启动按钮的蓝色（对齐 HMCL 截图中的 #4c6ef5） */
   --launch-blue: #4c6ef5;
   --launch-blue-hover: #5b7cf8;
   --launch-blue-pressed: #3f5fe0;
 
-  /* 玻璃圆角：HMCL 截图里的卡片大概是 10px */
+  /* 玻璃圆角：对齐 HMCL 截图中的卡片圆角（约 10px） */
   --radius-glass: 10px;
 
   /* 弹窗遮罩 */
@@ -202,14 +201,13 @@
   --glass-shadow-hover: 0 4px 12px rgba(0, 0, 0, 0.32), 0 18px 44px rgba(0, 0, 0, 0.34);
   --glass-shadow-pop: 0 6px 16px rgba(0, 0, 0, 0.4), 0 24px 56px rgba(0, 0, 0, 0.46);
 
-  /* 顶栏：像截图里那条蓝色半透明玻璃 */
   /* 顶栏：实色（不透明），不做半透明玻璃 */
   --topbar-glass: #414f8f;
 
   --glass-scrim: rgba(6, 9, 16, 0.55);
   --glass-input: rgba(255, 255, 255, 0.07);
 
-  /* 背景图上的极轻暗化（只压一点点保证面板可读，背景保持清晰） */
+  /* 背景图上的极轻暗化（仅轻微压暗以保证面板可读，背景保持清晰） */
   --backdrop-veil: linear-gradient(
     180deg,
     rgba(8, 11, 18, 0.08) 0%,

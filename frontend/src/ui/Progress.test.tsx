@@ -20,12 +20,12 @@ describe("Progress", () => {
     expect((bar.querySelector(".progress__bar") as HTMLElement).style.width).toBe("31%");
   });
 
-  it("越界会夹到 0..max", () => {
+  it("越界值钳制到 0..max", () => {
     expect(render({ value: 999, max: 100 }).getAttribute("aria-valuenow")).toBe("100");
     expect(render({ value: -5, max: 100 }).getAttribute("aria-valuenow")).toBe("0");
   });
 
-  it("value 为 null 时是不确定态：没有 aria-valuenow，条会来回跑", () => {
+  it("value 为 null 时为不确定态：没有 aria-valuenow，进度条往返滚动", () => {
     const bar = render({ value: null });
     expect(bar.getAttribute("aria-valuenow")).toBeNull();
     expect(bar.className).toContain("progress--indeterminate");

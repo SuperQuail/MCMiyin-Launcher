@@ -188,8 +188,8 @@ func TestPlatformAssetFallsBackToAnyZip(t *testing.T) {
 
 // 对应 check.rs 的 the_cli_attachment_is_never_chosen。
 func TestCLIAttachmentIsNeverChosen(t *testing.T) {
-	// a9 真事故：CLI 附件也以 -win64.zip 结尾，排在前面时被当成更新包下下来，
-	// 解包后拿 CLI 顶替启动器 —— 用户直接打不开。
+	// HSCL a9 的同类缺陷：CLI 附件也以 -win64.zip 结尾，排在前面时会被当作更新包下载，
+	// 解包后用 CLI 顶替启动器会导致程序无法启动。
 	info := release("0.1.0a10", true)
 	info.Assets = []ReleaseAsset{
 		asset("MCMiyin-Launcher-0.1.0a10-cli-win64.zip", 1),
@@ -200,7 +200,7 @@ func TestCLIAttachmentIsNeverChosen(t *testing.T) {
 		t.Fatalf("CLI 排在前面时也不许选它，挑中的是 %+v", picked)
 	}
 
-	// 只有 CLI 时宁可不更新，也不能拿它顶替启动器
+	// 只有 CLI 时宁可不更新，也不以它顶替启动器
 	onlyCLI := release("0.1.0a10", true)
 	onlyCLI.Assets = []ReleaseAsset{asset("MCMiyin-Launcher-0.1.0a10-cli-win64.zip", 1)}
 	if onlyCLI.PlatformAsset() != nil {
@@ -466,7 +466,7 @@ func TestCheckReportsNetworkFailuresInsteadOfPanicking(t *testing.T) {
 	}
 }
 
-// 自动模式的代理挂了就改直连重试，并把 Via 如实写成"直连（代理请求失败）"。
+// 自动模式下代理不可用时改用直连重试，并把 Via 如实写为「直连（代理请求失败）」。
 func TestCheckFallsBackToDirectWhenTheProxyFails(t *testing.T) {
 	server := releasesServer(t, http.StatusOK, releaseListBody)
 	withReleasesAPI(t, server.URL)
@@ -505,7 +505,7 @@ func TestCheckFallsBackToDirectWhenTheProxyFails(t *testing.T) {
 	}
 }
 
-// 手动代理失败不偷偷改直连。
+// 手动代理失败时不改为直连。
 func TestCheckKeepsManualProxyFailure(t *testing.T) {
 	server := releasesServer(t, http.StatusOK, releaseListBody)
 	withReleasesAPI(t, server.URL)
@@ -544,7 +544,7 @@ func TestCheckReportsRateLimitDetails(t *testing.T) {
 	}
 }
 
-// 代理被限流时，改直连重试的说明要是"代理被限流"。
+// 代理被限流时，改直连重试的说明应为「代理被限流」。
 func TestCheckFallsBackToDirectWhenRateLimited(t *testing.T) {
 	server := releasesServer(t, http.StatusTooManyRequests, `{"message":"API rate limit exceeded"}`)
 	withReleasesAPI(t, server.URL)
@@ -581,7 +581,7 @@ func TestCheckDefaultSettingsIgnorePrereleases(t *testing.T) {
 	withReleasesAPI(t, server.URL)
 
 	settings := DefaultNetworkSettings()
-	settings.ProxyMode = "off" // 别让本机代理影响这条测试
+	settings.ProxyMode = "off" // 避免本机代理影响该测试
 	result := Check("0.1.0", settings, Reporter{})
 	if result.Latest == nil || result.Latest.Version != "0.2.0" {
 		t.Fatalf("默认设置下应当挑 0.2.0，得到 %+v", result.Latest)

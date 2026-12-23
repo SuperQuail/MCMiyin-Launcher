@@ -62,7 +62,7 @@ func hostArchBits() string { return strconv.Itoa(strconv.IntSize) }
 //   - 只有 disallow 规则：从「允许」起算，命中 disallow 即排除。
 //
 // 未知的匹配条件（os.version、features 等）一律忽略，视为满足，
-// 避免把本该可用的库错误排除掉。
+// 避免错误排除本应可用的库。
 func rulesAllow(rules []rule) bool {
 	if len(rules) == 0 {
 		return true
@@ -108,8 +108,8 @@ func ruleMatches(r rule) bool {
 // nativesClassifier 取某条库在指定平台上的 natives 分类器名，并把 ${arch}
 // 占位展开成 32 / 64。
 //
-// 版本 JSON 的 natives 映射用 osx 作 macOS 的键，但有些资料写作 macos，
-// 这里两种都认（优先 osx）。archBits 传 "32" 或 "64"。
+// 版本 JSON 的 natives 映射用 osx 作 macOS 的键，但部分资料写作 macos，
+// 此处两种都识别（优先 osx）。archBits 传 "32" 或 "64"。
 func nativesClassifier(natives map[string]string, platform, archBits string) (string, bool) {
 	if len(natives) == 0 {
 		return "", false

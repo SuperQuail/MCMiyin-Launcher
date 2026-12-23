@@ -1,10 +1,10 @@
 # 启动系统设计（internal/java + internal/launch）
 
-> 目标：把「点一下启动游戏」拆成可离线单测的几段——探测 Java、解析版本继承链、算 classpath
-> 与 natives、装配参数、起进程并把 stdout/stderr 变成日志、退出后判定结果与崩溃原因。
+> 目标：把「启动游戏」拆成可离线单测的几个环节——探测 Java、解析版本继承链、计算 classpath
+> 与 natives、装配参数、启动进程并把 stdout/stderr 转为日志、退出后判定结果与崩溃原因。
 >
 > 代码：`internal/java`（Java 探测）、`internal/launch`（启动），都只用标准库、不联网。
-> 测试：同目录 `*_test.go`（用 `t.TempDir` 搭假 `.minecraft`，不需要真 Java，Linux 也能跑）。
+> 测试：同目录 `*_test.go`（用 `t.TempDir` 搭假 `.minecraft`，不需要真实 Java，Linux 上也可运行）。
 
 ---
 
@@ -26,7 +26,7 @@ internal/java（Java 探测与选择：customPath → JAVA_HOME → PATH → 注
 
 | 层 | 职责 | 不做什么 |
 | --- | --- | --- |
-| `internal/java` | 找出本机所有能跑的 Java，解析版本号与架构，按主版本要求挑一个 | 不关心 Minecraft 版本、不下载 Java |
+| `internal/java` | 找出本机可用的 Java，解析版本号与架构，按主版本要求选择一个 | 不关心 Minecraft 版本、不下载 Java |
 | `internal/launch` | 版本 JSON 合并、rules 求值、classpath、natives 解压、参数装配、进程与日志、崩溃分析、启动脚本 | 不做 UI、不做网络下载、不读启动器配置（全部由 `Options` 传进来） |
 | `app.go` | 校验实例与账号、把 settings 转成 `launch.Options`、会话表与事件、保存对话框 | 不含装配逻辑 |
 
@@ -39,9 +39,9 @@ internal/java（Java 探测与选择：customPath → JAVA_HOME → PATH → 注
 
 ### 2.1 探测来源（优先级从高到低）
 
-1. `settings.JavaPath`（用户指定，**必须存在且能跑**：会真的执行一次 `java`）；
+1. `settings.JavaPath`（用户指定，**必须存在且可执行**：会实际执行一次 `java`）；
 2. `JAVA_HOME/bin/java(.exe)`；
-3. `PATH` 上的 `java(.exe)`（跳过 `Common Files\Oracle\Java\javapath`，那只是个转发器，对齐 HMCL）；
+3. `PATH` 上的 `java(.exe)`（跳过 `Common Files\Oracle\Java\javapath`：该路径只是转发器，对齐 HMCL）；
 4. Windows 注册表：`HKLM\SOFTWARE\JavaSoft\{Java Runtime Environment,Java Development Kit,JRE,JDK}`、
    对应的 `WOW6432Node`，以及 Eclipse Adoptium / AdoptOpenJDK / Microsoft / Zulu / Amazon Corretto /
    BellSoft / GraalVM 的厂商键（只用标准库：并发调 `reg query <key> /s` 解析 `REG_SZ` 路径）；
@@ -64,7 +64,7 @@ internal/java（Java 探测与选择：customPath → JAVA_HOME → PATH → 注
 - `Arch`：`amd64` / `x86-64` / `x64` → `x86_64`，`i386` / `i686` → `x86`，`aarch64` → `arm64`，
   取不到为空字符串。
 
-探测命令都带 5 秒超时、Windows 上带 `HideWindow`（启动器是 GUI 程序，不能让黑框一闪而过）。
+探测命令都带 5 秒超时、Windows 上带 `HideWindow`（启动器为 GUI 程序，需避免控制台窗口闪现）。
 
 ### 2.3 选择规则（`FindFor(requiredMajor, customPath)`）
 
@@ -76,7 +76,7 @@ internal/java（Java 探测与选择：customPath → JAVA_HOME → PATH → 注
 
 `launch` 里的实际策略（`chooseJava`）：
 
-- **设置里指定了 Java 路径就只用它**（对齐 `FileSettings` 语义，不静默替换）：路径不存在 / 跑不起来
+- **设置里指定了 Java 路径就只用它**（对齐 `FileSettings` 语义，不静默替换）：路径不存在或无法执行
   → `设置中指定的 Java 路径不存在：…`；主版本与游戏要求不符 →
   `设置中指定的 Java 与游戏不兼容：需要 Java 17，当前为 Java 8（1.8.0_392），请在设置中修改 Java 路径`。
 - 没指定就按版本要求自动探测（上面的 `FindFor`）。
@@ -92,8 +92,8 @@ internal/java（Java 探测与选择：customPath → JAVA_HOME → PATH → 注
 | 1.17 – 1.20.4 | 17 |
 | 其余（1.16 及更早、快照、解析不出） | 8 |
 
-> 1.17 官方要求 Java 16、1.18 起要求 Java 17；这里 1.17 也按 17 处理，免得用户为了一个 1.17
-> 被迫再装一份 Java 16。快照（`23w14a`）与加载器自定义版本号解析不出正式版本号，走「其余 → 8」。
+> 1.17 官方要求 Java 16、1.18 起要求 Java 17；本项目 1.17 也按 17 处理，避免为一个 1.17 版本
+> 额外安装 Java 16。快照（`23w14a`）与加载器自定义版本号解析不出正式版本号，走「其余 → 8」。
 
 ---
 
@@ -120,8 +120,8 @@ internal/java（Java 探测与选择：customPath → JAVA_HOME → PATH → 注
 对齐 HMCL `CompatibilityRule.appliesToCurrentEnvironment`（也就是官方启动器的语义）：
 
 - 没有 `rules` → 允许；
-- 有 `rules` → 从「不允许」起算，逐条看命中的规则把结果改成它的 `action`（后命中覆盖先命中），
-  最终是 `allow` 才允许。**只写 `disallow` 而没有匹配的 `allow` 时结果为不允许**；
+- 有 `rules` → 从「不允许」起算，命中的规则把结果设为其 `action`（后命中覆盖先命中），
+  最终为 `allow` 才允许。**只写 `disallow` 而没有匹配的 `allow` 时结果为不允许**；
 - `os.name`：`windows` / `linux` / `osx`，也兼容模组包里 `windows-x86_64` 这种 os+arch 合并写法；
 - `os.arch`：`x86` / `x86_64` / `arm64` 与别名（`amd64`、`aarch64`…）先归一化再比；
   带正则元字符时按正则全匹配（对齐 HMCL 的 `Pattern.matches`）；
@@ -152,10 +152,10 @@ internal/java（Java 探测与选择：customPath → JAVA_HOME → PATH → 注
 
 1. 旧式 `natives` 映射：`natives[平台]` 给出分类器名（`natives-windows-${arch}`，`${arch}` 按主机
    位数展开成 `64` / `32`），包在 `downloads.classifiers` 里；
-2. 旧式 `downloads.classifiers` 直接以平台描述符为键（`natives-windows-64` 等，只认以 `native` 开头的键）；
+2. 旧式 `downloads.classifiers` 以平台描述符为键（`natives-windows-64` 等，只认以 `native` 开头的键）；
 3. 现代写法（1.19+）：分类器写在 Maven 坐标第 4 段或 artifact 文件名里。
 
-**按主机架构过滤**（修掉安装阶段的遗留问题）：描述符集合是 HMCL `POSSIBLE_NATIVE_DESCRIPTORS`
+**按主机架构过滤**：描述符集合是 HMCL `POSSIBLE_NATIVE_DESCRIPTORS`
 的思路——变体 `{"" / native / natives}` × 键 `{"" / 架构 / 架构别名 / 位数}`，但**键只列主机架构**。
 x86_64 的 Windows 主机得到 `natives-windows` / `natives-windows-x86_64` / `natives-windows-amd64` /
 `natives-windows-64` 等，**不接受** `natives-windows-x86` 与 `natives-windows-arm64`；arm64 主机反之。
@@ -197,8 +197,8 @@ java
 └─ 用户附加游戏参数                         （settings 里未实现的额外游戏参数，预留）
 ```
 
-- legacy（1.12 及更早）没有 `arguments` 段，`-cp` 由我们补在主类前面；
-  现代版本自己带 `-cp ${classpath}`，不会重复。
+- legacy（1.12 及更早）没有 `arguments` 段，`-cp` 由本项目补在主类前面；
+  现代版本自带 `-cp ${classpath}`，不会重复。
 - 未实现的窗口设置：`has_custom_resolution=false`，所以带该特性规则的 `--width` / `--height` 不出现。
 
 ### 4.1 占位符
@@ -234,13 +234,13 @@ java
 ## 5. 进程、日志与结果（internal/launch/process.go）
 
 `Start(ctx, plan, sink)`：`exec.CommandContext` 起 `java`，工作目录 = `<gameDir>`，
-Windows 上 `SysProcAttr.HideWindow=true`（不弹黑框），stdout 与 stderr 写进同一个 `lineWriter`
+Windows 上 `SysProcAttr.HideWindow=true`（不弹出控制台窗口），stdout 与 stderr 写进同一个 `lineWriter`
 → 两路输出天然合并成一条日志流，按 `\n` 切行、去掉行尾 `\r`，逐行回调 `sink.OnLog`。
-单行超过 64KB 会先吐出去，避免超长堆栈把内存吃光。
+单行超过 64KB 时先输出已缓冲内容，避免超长堆栈占用内存。
 
 进程退出后（`cmd.Wait` 返回）：
 
-1. 把最后半行 flush 出去；
+1. 输出最后未换行的剩余内容；
 2. 算 `Result`：
    - `exit_code`：进程退出码（被信号杀死为 -1）；
    - `launched`：日志里出现过启动标记（`Sound engine started` / `Created: ` / `LWJGL version` /
@@ -302,7 +302,7 @@ cd /d "D:\path\to\.minecraft"
 
 | 方法 | 行为 |
 | --- | --- |
-| `LaunchInstance(instanceID) error` | **同步**校验（实例存在 → 未在运行 → 有选中账号 → Java → 必要文件），失败直接返回中文 error；通过后**异步**起进程，立即返回 `nil` |
+| `LaunchInstance(instanceID) error` | **同步**校验（实例存在 → 未在运行 → 有选中账号 → Java → 必要文件），失败时同步返回中文 error；通过后**异步**启动进程，立即返回 `nil` |
 | `TestGame(instanceID) error` | 同 `LaunchInstance`，游戏参数追加 `--demo`（HMCL 测试模式），事件流程一致 |
 | `StopLaunch(instanceID) error` | 结束该实例进程；没有运行中的该实例时返回 error |
 | `GetLaunchLog(instanceID) []string` | 该实例最近一次会话的日志行（环形缓冲 5000 行，从旧到新）；没有会话返回空切片 |
@@ -331,9 +331,9 @@ cd /d "D:\path\to\.minecraft"
 | `launch:done` | `{ "instance_id", "exit_code", "launched", "crashed", "user_stopped", "crash_report_path", "crash_report", "reason" }` |
 | `launch:error` | `{ "instance_id": string, "error": string }`（异步阶段失败，例如进程创建失败） |
 
-`launch:done` 的载荷就是 `launch.Result` 结构体本身（JSON tag 与上表一致），前端可以直接按字段取。
+`launch:done` 的载荷就是 `launch.Result` 结构体本身（JSON tag 与上表一致），前端按字段读取即可。
 
-时序：`launch:log`（若干）→ `launch:done`。用户点「结束游戏」后同样走 `launch:done`，
+时序：`launch:log`（若干）→ `launch:done`。用户点「结束游戏」后同样经由 `launch:done`，
 只是 `user_stopped=true`、`crashed=false`、`reason=""`。
 
 ---
@@ -345,7 +345,7 @@ cd /d "D:\path\to\.minecraft"
 - **没有版本隔离**：`${game_directory}` 就是 `<gameDir>`，所有实例共用一个存档/模组目录（HMCL 的
   版本隔离还没做）。
 - **不做资源/依赖补全**：缺失文件只报错（`MissingFilesError`），不自动下载补齐；
-  「补全资源」交给 M3 的安装流水线（重装即可）。
+  「补全资源」由安装流水线完成（重新安装即可）。
 - **没有窗口设置**：`has_custom_resolution=false`，`--width/--height` 不出现，`${resolution_*}` 用默认 854×480。
 - **没有 JVM 参数预设 / 内存自动配置**：只加 `-Xmx`，不生成 HMCL 那套 G1GC / JIT 优化参数
   （它们属于 HMCL 的「自动配置」开关，后续做全局游戏设置时再补）。
@@ -353,8 +353,8 @@ cd /d "D:\path\to\.minecraft"
 - **没有 OS 版本探测**：`os.version` 规则在拿不到系统版本时被忽略（不会误杀，也不会精确匹配）。
 - **原生库解压目录每次启动都清空**：多实例共享同一个 `natives` 目录的场景不存在（每实例一个），
   但如果用户手动在 natives 里放了东西会被清掉。
-- **macOS / Linux 只保证能编译与跑单测**：注册表与 Program Files 扫描是 Windows 专属，
-  其它平台走 `/usr/lib/jvm`、Homebrew 等路径；`SysProcAttr.HideWindow` 只在 Windows 生效。
+- **macOS / Linux 只保证可编译与通过单元测试**：注册表与 Program Files 扫描是 Windows 专属，
+  其它平台使用 `/usr/lib/jvm`、Homebrew 等路径；`SysProcAttr.HideWindow` 只在 Windows 生效。
 
 ---
 
@@ -376,8 +376,8 @@ cd /d "D:\path\to\.minecraft"
     crash-report 发现与内容、日志尾部兜底分析、`Stop()` 得到 `user_stopped`、超长行；
   - `GenerateScript`（.bat 引号 / CRLF / 前缀、sh、命令过长报错）与 `LogRing`（容量、覆盖、并发）。
 
-真机实测（Windows，2026-12）：本机 8 个 Java（26.0.1 / 1.8.0_431 / 1.8.0_391 / 1.8.0_301 / 17.0.11 /
-19.0.2 / 21.0.3 / 22.0.1）全部探测到；`FindFor(8)` 选中 1.8.0_431；真实 `1.7.10.json` 装配出 30 条
-classpath（29 库 + 客户端 jar）与完整的 legacy 参数；用真 Java 8 跑生成的 `.bat`（路径带空格）
-命令行解析正确。本机 `dist/.minecraft/versions/1.7.10` 只有版本 JSON 与 `.jar.part`（没有
-libraries/assets），所以真实启动会如实报「缺少 35 个必要文件」——重装一遍即可进入主菜单。
+真机验证（Windows，2026-12）：本机 8 个 Java（26.0.1 / 1.8.0_431 / 1.8.0_391 / 1.8.0_301 /
+17.0.11 / 19.0.2 / 21.0.3 / 22.0.1）全部探测到；`FindFor(8)` 选中 1.8.0_431；真实 `1.7.10.json`
+装配出 30 条 classpath（29 库 + 客户端 jar）与完整的 legacy 参数；生成的 `.bat`（路径带空格）
+用真实 Java 8 执行，命令行解析正确。`dist/.minecraft/versions/1.7.10` 只有版本 JSON 与 `.jar.part`
+时如实报「缺少 35 个必要文件」；补齐文件后离线启动 1.7.10 进入游戏。

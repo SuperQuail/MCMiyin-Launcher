@@ -22,7 +22,7 @@ body {
   overflow: hidden;
 }
 
-/* 背景层（.app-backdrop）由外壳的 app/shell.css 统一定义，这里不再保留旧的模糊规则。 */
+/* 背景层（.app-backdrop）由外壳的 app/shell.css 统一定义，此处不做模糊处理。 */
 
 button {
   font: inherit;
@@ -177,9 +177,8 @@ textarea {
 
 /* ---------- 遮罩弹窗 ----------
  *
- * 放在全局而不是某个组件里：这几个类被外壳（react/app/*）与多个视图共用。
- * 之前它们写在 SlotMenuView 的 <style scoped> 里，外壳用同名类时**完全没有样式**
- * （弹窗会变成一个堆在页面末尾的普通方块），踩过一次。
+ * 放在全局而不是某个组件内：这几个类被外壳（app/*）与多个视图共用，
+ * 若写进组件作用域，外壳使用同名类时会完全失去样式。
  */
 
 .sheet {
@@ -197,7 +196,7 @@ textarea {
 
 .sheet__card {
   width: min(460px, 92vw);
-  /* 弹窗最高只能占满顶栏以下的一屏（.sheet 上下各有 24px 内边距）—— 内容再多也不许溢出屏幕 */
+  /* 弹窗最高只占满顶栏以下的一屏（.sheet 上下各有 24px 内边距），内容再多也不会溢出屏幕 */
   max-height: calc(100vh - var(--header-height) - 48px);
   display: flex;
   flex-direction: column;
@@ -205,7 +204,7 @@ textarea {
   border-radius: var(--radius-lg);
   background: var(--surface-1);
   box-shadow: var(--shadow-3);
-  /* 手写 .sheet__card 的老弹窗没有 .sheet__body，退化成整张卡片滚动 */
+  /* 直接使用 .sheet__card 的弹窗没有 .sheet__body，退化为整张卡片滚动 */
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -229,8 +228,8 @@ textarea {
   font-size: 12.5px;
   line-height: 1.75;
   color: var(--on-surface-variant);
-  /* 弹窗正文里会塞进后端错误原文 / 路径 / URL —— 没有空格的长串必须能断行，
-   * 否则会把卡片横向撑破。 */
+  /* 弹窗正文可能包含后端错误原文 / 路径 / URL：没有空格的长串必须能够断行，
+   * 否则会横向撑破卡片。 */
   overflow-wrap: anywhere;
   word-break: break-word;
 }
@@ -334,11 +333,10 @@ textarea {
 }
 
 
-/* ---------- 页面壳（设置页 / 存档页共用）----------
+/* ---------- 页面壳（各视图共用）----------
  *
- * 版式原语，不属于某个页面：page 管页宽与间距，card panel 是那种不透明的面板
- * （背景壁纸不会透过来），panel__head 是「标题 + 右上操作」那一行。
- * 之前写在 settings.css 里，别的页面要用就只能 import 别人的样式文件。
+ * 版式原语，不属于某个页面：page 负责页宽与间距，card 是面板容器
+ * （玻璃外观由 styles/glass.css 覆盖），panel__head 是「标题 + 右上操作」那一行。
  */
 .page {
   display: flex;
@@ -436,7 +434,7 @@ textarea {
   color: var(--on-surface-variant);
 }
 
-/* 原始错误文本：等宽、可选中、超长自己滚 */
+/* 原始错误文本：等宽字体、可选中、超长时内部滚动 */
 .boot-fail__reason {
   max-height: 180px;
   margin: 0;

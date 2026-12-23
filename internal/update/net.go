@@ -22,9 +22,9 @@ import (
 // 网络层：代理自动选择 + 镜像竞速下载。
 
 const (
-	// connectTimeout 是连接超时。**不设总超时** —— 国内下几十 MB 的包，总超时会把正常下载掐断。
+	// connectTimeout 是连接超时。不设总超时：下载几十 MB 的更新包时，总超时可能中断正常下载。
 	connectTimeout = 10 * time.Second
-	// apiTimeout 是查询 API 的总超时（就一个 JSON）。
+	// apiTimeout 是查询 API 的总超时（仅一个 JSON 响应）。
 	apiTimeout = 20 * time.Second
 	// maxRedirects 是跟随重定向的上限（GitHub 资产会跳到 objects.githubusercontent.com）。
 	maxRedirects = 10
@@ -51,7 +51,7 @@ type NetworkSettings struct {
 	ProxyURL string `json:"proxy_url,omitempty"`
 	// UseMirrors 是否允许走 GitHub 镜像加速，默认 true。
 	UseMirrors bool `json:"use_mirrors"`
-	// ReceivePrereleaseUpdates 接收预发行更新，**默认关闭**。
+	// ReceivePrereleaseUpdates 接收预发行更新，默认关闭。
 	ReceivePrereleaseUpdates bool `json:"receive_prerelease_updates"`
 }
 
@@ -71,11 +71,11 @@ func DefaultNetworkSettings() NetworkSettings {
 // 已经填过内容的保留原样，只把 ProxyMode 归一（空串或认不出来的值按 auto 处理）
 // 并去掉 ProxyURL 两头的空白。
 //
-// 布尔字段不能"看见 false 就补默认" —— 用户显式关掉镜像也是 false。
-// 想少走弯路就这么写：**先取 DefaultNetworkSettings() 再改要改的字段**，
-// 从 JSON 读设置也推荐反序列化到它上面，这样缺字段的旧配置会保留默认值，
-// 显式写 false 的也不会被改回来。（反过来说，`NetworkSettings{UseMirrors: false}`
-// 与 `NetworkSettings{}` 在 Go 里是同一个值，会被当成"没配过"整份补默认。）
+// 布尔字段不能因值为 false 就补默认值：用户显式关闭镜像时同样是 false。
+// 推荐先取 DefaultNetworkSettings() 再覆盖需要修改的字段；从 JSON 读取设置时
+// 也反序列化到该默认值上，这样缺字段的配置会保留默认值，显式写 false 的字段
+// 也不会被改回。（`NetworkSettings{UseMirrors: false}` 与 `NetworkSettings{}`
+// 在 Go 中是同一个值，会被视为「未配置」而整份补默认。）
 func (s NetworkSettings) Normalized() NetworkSettings {
 	if s == (NetworkSettings{}) {
 		return DefaultNetworkSettings()
@@ -100,14 +100,14 @@ func normalizeProxyMode(mode string) ProxyMode {
 // detectedProxy 是自动探测到的代理地址。
 type detectedProxy struct {
 	URL string
-	// Source 是从哪来的，界面要如实告诉用户。
+	// Source 是来源描述，界面需如实告知用户。
 	Source string
 }
 
 // detectProxy 按设置挑一个代理；返回 nil 表示直连。
 //
-// 自动模式的顺序：**环境变量 -> Windows 系统代理 -> 直连**。
-// 环境变量优先是因为它更明确（用户或 CI 特意设的）。
+// 自动模式的顺序：环境变量 → Windows 系统代理 → 直连。
+// 环境变量优先，因为它更明确（由用户或 CI 显式设置）。
 func detectProxy(settings NetworkSettings) *detectedProxy {
 	switch normalizeProxyMode(settings.ProxyMode) {
 	case ProxyModeOff:
@@ -126,7 +126,7 @@ func detectProxy(settings NetworkSettings) *detectedProxy {
 	}
 }
 
-// retryDirect 判断"只有自动选择的代理失败时才改用直连"。手动设置始终使用指定线路。
+// retryDirect 判断「仅在自动选择的代理失败时才改用直连」。手动设置始终使用指定线路。
 func retryDirect(settings NetworkSettings, proxy *detectedProxy) bool {
 	return normalizeProxyMode(settings.ProxyMode) == ProxyModeAuto && proxy != nil
 }
@@ -172,8 +172,8 @@ func pickProxyServer(server string) string {
 
 // buildClient 按代理设置建一个 HTTP 客户端。
 //
-// **必须显式指定代理**：off / 直连 / 代理失败后改直连这几条路径都要真的直连，
-// 不能被 HTTPS_PROXY 悄悄拉回代理上 —— 所以 Transport.Proxy 永远是函数，
+// 必须显式指定代理：off / 直连 / 代理失败后改直连这几条路径都必须真正直连，
+// 不能被 HTTPS_PROXY 隐式拉回代理——因此 Transport.Proxy 始终是函数，
 // 直连时返回 nil, nil。
 func buildClient(proxy *detectedProxy) (*http.Client, error) {
 	transport := &http.Transport{
@@ -225,11 +225,11 @@ type DownloadOutcome struct {
 	Bytes int64
 }
 
-// raceDownload **并发竞速**下载：所有候选同时开跑，第一个成功的胜出，其余立刻放弃。
+// raceDownload 并发竞速下载：所有候选同时开始，第一个成功者胜出，其余立即放弃。
 //
-// 失败信息会一并返回，方便界面告诉用户"直连超时、镜像 403"之类。
+// 失败信息一并返回，便于界面展示「直连超时、镜像 403」等原因。
 func raceDownload(client *http.Client, urls []string, destination string, reporter Reporter, expected string) (DownloadOutcome, error) {
-	// 空地址不算候选（资产没填下载地址时展开出来就是一个空串）
+	// 空地址不算候选（资产缺少下载地址时展开结果为空串）
 	candidates := make([]string, 0, len(urls))
 	for _, rawURL := range urls {
 		if rawURL != "" {
@@ -250,7 +250,7 @@ func raceDownload(client *http.Client, urls []string, destination string, report
 
 	// 第一个拿到完整内容的候选把它置为 true，其余在读取循环里看到就放弃
 	var finished atomic.Bool
-	// 进度只报**跑得最快的那条**：几个镜像同时报会让界面来回跳
+	// 进度只上报进度最快的那条：多个镜像同时上报会让界面来回跳
 	progress := newRaceProgress(reporter, len(candidates))
 
 	type racerResult struct {
@@ -264,7 +264,7 @@ func raceDownload(client *http.Client, urls []string, destination string, report
 		go func(index int, rawURL string) {
 			outcome, err := downloadOne(ctx, client, rawURL, destination, index, &finished, progress, expected)
 			if err == nil {
-				// 已经拿到完整内容：让其它候选立刻收手，别浪费带宽
+				// 已拿到完整内容：让其它候选立即停止，避免浪费带宽
 				cancel()
 			}
 			results <- racerResult{outcome: outcome, err: err}
@@ -282,11 +282,11 @@ func raceDownload(client *http.Client, urls []string, destination string, report
 	return DownloadOutcome{}, fmt.Errorf("所有下载地址均失败：%s", strings.Join(failures, "；"))
 }
 
-// raceProgress 是竞速时的进度汇总：**只报跑得最快那条**的字节数。
+// raceProgress 是竞速时的进度汇总：只上报进度最快那条的字节数。
 //
-// 每个候选各自记录写到哪儿，界面拿到的是「最靠前的那个」——
-// 单调递增，不会在几个镜像之间来回跳。徽标的数值也因此始终是"当前最快"，
-// 而不是"最后一次收到谁的消息"。
+// 每个候选各自记录已写字节数，界面拿到的是「最靠前的那个」——单调递增，
+// 不会在多个镜像之间来回跳。因此徽标数值始终是「当前最快」，
+// 而非「最后一次收到谁的消息」。
 type raceProgress struct {
 	mu       sync.Mutex
 	reporter Reporter
@@ -371,7 +371,7 @@ func downloadOne(
 		buffer := make([]byte, chunkSize)
 		var written int64
 		for {
-			// 别人已经下完了，别浪费带宽
+			// 其它地址已完成下载，避免浪费带宽
 			if finished.Load() {
 				file.Close()
 				return DownloadOutcome{}, fmt.Errorf("%s -> 已被其他地址先完成", rawURL)
@@ -405,7 +405,7 @@ func downloadOne(
 		if err := verifyCandidate(part, expected); err != nil {
 			return DownloadOutcome{}, fmt.Errorf("%s -> %v", rawURL, err)
 		}
-		// 声明自己赢了；如果别人抢先，我们就退场
+		// 声明成功；若其他候选抢先，则放弃本次结果
 		if !finished.CompareAndSwap(false, true) {
 			return DownloadOutcome{}, fmt.Errorf("%s -> 已被其他地址先完成", rawURL)
 		}
@@ -451,12 +451,12 @@ func sha256File(path string) (string, error) {
 	return hex.EncodeToString(hasher.Sum(nil)), nil
 }
 
-// partPath 给每个候选分配自己的临时文件，避免互相踩。
+// partPath 为每个候选分配独立的临时文件，避免相互干扰。
 func partPath(destination string, index int) string {
 	return destination + ".part" + strconv.Itoa(index)
 }
 
-// statusText 把状态码说成 `403 Forbidden` 这样的短句。
+// statusText 把状态码格式化为 `403 Forbidden` 形式的短串。
 func statusText(code int) string {
 	if text := http.StatusText(code); text != "" {
 		return strconv.Itoa(code) + " " + text

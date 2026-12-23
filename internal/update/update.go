@@ -2,26 +2,26 @@
 //
 // 分工：
 //
-//   - version.go：版本号比较（认不出来就当没有更新）
+//   - version.go：版本号比较（无法识别时视为没有更新）
 //   - mirror.go：GitHub 镜像前缀与 URL 改写
-//   - net.go：代理自动选择 + **并发竞速**下载
-//   - check.go：查 Releases、挑最新、校验摘要
+//   - net.go：代理自动选择与并发竞速下载
+//   - check.go：查询 Releases、挑选最新版本、校验摘要
 //   - apply.go：解开更新包、生成替换脚本
 //
-// 设计上的两条底线：
+// 设计上的两条原则：
 //
-//  1. **网络问题不算错误**：检查失败会包进 UpdateCheck.Error 原样返回，
-//     界面显示"检查失败"就行，不该弹一堆红字吓人。
-//  2. **不确定就不动**：版本号认不出来、摘要对不上、包里没有 exe、条目越界 ——
-//     一律拒绝，宁可让用户手动下载。
+//  1. 网络问题不算错误：检查失败的原因包进 UpdateCheck.Error 原样返回，
+//     界面显示「检查失败」即可，不应弹出大量错误信息。
+//  2. 不确定就不改动：版本号无法识别、摘要不匹配、包内没有 exe、条目越界等情况
+//     一律拒绝，由用户手动下载。
 package update
 
 import "strconv"
 
-// Reporter 是更新过程的实时反馈：**把"正在做什么"报给界面**。
+// Reporter 是更新过程的实时反馈：把当前进展报告给界面。
 //
-// 界面靠它渲染内嵌终端与进度条。两个回调都可以留 nil ——
-// 不关心反馈的调用方（启动时的静默检查）传零值就行。
+// 界面据此渲染内嵌终端与进度条。两个回调都可以为 nil，
+// 不关心反馈的调用方（启动时的静默检查）传零值即可。
 type Reporter struct {
 	// Log 写一行日志。
 	Log func(string)
@@ -43,7 +43,7 @@ func (r Reporter) tell(done, total int64) {
 	}
 }
 
-// humanSize 把字节数说成人话。
+// humanSize 把字节数格式化为易读的容量文本。
 func humanSize(bytes int64) string {
 	units := [4]string{"B", "KB", "MB", "GB"}
 	value := float64(bytes)

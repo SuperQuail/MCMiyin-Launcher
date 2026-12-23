@@ -5,9 +5,9 @@ import { Button } from "../ui";
 /**
  * 渲染兜底。
  *
- * React 里抛出的异常不会自己消失 —— 没有这层的话界面直接空白，
- * 用户只能去任务管理器杀进程。这里把原始错误文本摆出来，让人能复制去提 issue。
- * 样式用的是 `base.css` 里的 `.boot-fail*`（和启动阶段的兜底同一套）。
+ * React 中抛出的异常不会自行消失，缺少这层兜底时界面会完全空白，
+ * 用户只能通过任务管理器结束进程。此处展示原始错误文本，便于复制后反馈。
+ * 样式使用 `base.css` 里的 `.boot-fail*`（与启动阶段的兜底共用）。
  */
 export class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
   override state: { error: Error | null } = { error: null };

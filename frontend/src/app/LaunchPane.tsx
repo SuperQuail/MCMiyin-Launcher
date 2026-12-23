@@ -52,7 +52,7 @@ export function LaunchPane() {
     const node = box.current;
     if (!node) return;
     const onWheel = (event: WheelEvent) => {
-      // 菜单自己可以滚（实例很多时），别拿它切换实例
+      // 菜单本身可滚动（实例较多时），此时不切换实例
       if ((event.target as HTMLElement | null)?.closest(".launch__menu")) return;
       if (instances.length === 0) return;
       event.preventDefault();
@@ -68,7 +68,7 @@ export function LaunchPane() {
       void app.launchInstance(instance.id);
       return;
     }
-    // 已经在装：把安装弹窗叫回来，别重复发起
+    // 安装进行中：重新打开安装弹窗，不重复发起
     if (installing) {
       if (app.install) app.openInstallDialog(app.install.version);
       return;
@@ -81,7 +81,7 @@ export function LaunchPane() {
         app.notify("warning", "没有可安装的版本");
         return;
       }
-      // 先起安装再开弹窗：同一帧里两个状态一起落，弹窗直接是进度态
+      // 先发起安装再打开弹窗：同一帧内两个状态同时更新，弹窗直接呈现进度
       void app.startInstall(versionId, { select: true });
       app.openInstallDialog(versionId);
     } catch (error) {

@@ -1,8 +1,8 @@
 /**
  * 实例列表的展示与筛选口径（对齐 HMCL `GameListPage` / `GameItem` / `MainPage`）。
  *
- * 纯函数，视图与测试都直接调 —— 列表行副标题怎么拼、搜索怎么过滤、
- * 启动区滚轮怎么循环、装完之后该选哪个实例，规则都集中在这里。
+ * 纯函数，视图与测试共用：列表行副标题的拼接、搜索过滤、启动区滚轮循环、
+ * 安装完成后的实例选择规则都集中在此。
  */
 
 import { loaderLabel } from "./art";
@@ -39,7 +39,7 @@ export function filterInstances(instances: Instance[], query: string): Instance[
 /**
  * 按实例列表顺序循环切换（启动区滚轮用，对齐 HMCL `FXUtils.onScroll`）。
  *
- * `delta > 0` 下一个、`delta < 0` 上一个；到头就绕回去。列表为空返回空串。
+ * `delta > 0` 下一个、`delta < 0` 上一个；到达边界时循环回到另一端。列表为空返回空串。
  */
 export function cycleInstanceId(instances: Instance[], currentId: string, delta: number): string {
   if (instances.length === 0) return "";
@@ -90,6 +90,6 @@ export function pickLatestReleaseVersion(manifest: GameManifest | null | undefin
     const value = Number.isFinite(time) ? time : 0;
     if (!best || value > best.time) best = { id: version.id, time: value };
   }
-  // `latest.release` 认不出来但清单里有正式版时也放行，免得整条路径断掉
+  // `latest.release` 无法识别但清单中存在正式版时继续处理，避免整条路径中断
   return best?.id ?? "";
 }

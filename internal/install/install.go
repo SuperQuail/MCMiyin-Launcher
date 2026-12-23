@@ -73,7 +73,7 @@ type Options struct {
 // Message 会带上序号（如「下载依赖库 3/12」）表示正在处理第几个，
 // 而 Done 表示已经完成了几个。
 //
-// BytesDone / BytesTotal / Speed 是**整次安装**的聚合量（跨阶段累加，不随阶段
+// BytesDone / BytesTotal / Speed 是整次安装的聚合量（跨阶段累加，不随阶段
 // 归零），对齐 HMCL 任务列表底部的「已下载 / 总量 + 聚合速度」：
 //   - BytesDone 本次安装累计从网络下载的字节数（只增不减）；
 //   - BytesTotal 已知需要下载的总字节数（0 表示未知 / 暂无）；
@@ -133,11 +133,11 @@ func (i *Installer) InstallVersion(ctx context.Context, versionID string, onProg
 	// 一次安装一份计量器：聚合字节与速度不跨次复用。
 	p := &progressEmitter{version: id, fn: onProgress, meter: newMeter()}
 	// 速度采样 goroutine：安装期间每秒补发一条当前阶段的事件。无论成功、失败还是
-	// 取消，返回前都必须停掉它（返回后不再 emit，也不会留下 goroutine）。
+	// 取消，返回前都必须停掉它（返回后不会再有 emit，也不遗留 goroutine）。
 	stopTicker := p.startTicker()
 	defer stopTicker()
 
-	// 阶段 1：版本清单 —— 定位目标版本，顺便拿到版本 JSON 的 sha1。
+	// 阶段 1：版本清单 —— 定位目标版本，并取到版本 JSON 的 sha1。
 	p.emit(StageManifest, "拉取版本清单", 0, 1)
 	manifest, err := i.fetchManifest(ctx)
 	if err != nil {
@@ -224,8 +224,8 @@ func (i *Installer) downloadClient(ctx context.Context, p *progressEmitter, id s
 	if err != nil {
 		return fmt.Errorf("install: 下载客户端 jar 失败: %w", err)
 	}
-	// 收尾用已知的文件大小：优先版本 JSON 里的 size，其次下载器报出来的大小，
-	// 都拿不到时才退回 1/1，免得进度条停在 0/0。
+	// 收尾使用已知的文件大小：优先版本 JSON 里的 size，其次下载器报告的大小，
+	// 都取不到时才退回 1/1，避免进度条停在 0/0。
 	done, total := dl.Size, dl.Size
 	if total <= 0 && lastTotal > 0 {
 		done, total = lastTotal, lastTotal
@@ -287,7 +287,7 @@ type libraryDownload struct {
 //     artifact 分类器本身就是 natives-<平台>）；
 //  2. 没有 artifact、但带 natives 映射或 downloads.classifiers → 「纯 natives 库」
 //     （例如 1.7.10 的 org.lwjgl.lwjgl:lwjgl-platform:2.9.1），它根本没有 artifact
-//     这个文件，按 Maven 坐标硬猜只会 404；这里跳过，交给 natives 阶段按当前平台的
+//     这个文件，按 Maven 坐标推断只会得到 404；这里跳过，交给 natives 阶段按当前平台的
 //     分类器下载；
 //  3. downloads 信息完全为空的老式库（legacy 只写了 name）→ 按 Maven 坐标推导，
 //     走 libraries.minecraft.net（官方启动器也是这样做的）。
@@ -309,7 +309,7 @@ func (i *Installer) libraryPlan(v versionJSON) ([]libraryDownload, error) {
 			rel = mavenPath(lib.Name)
 		}
 		if rel == "" {
-			// 既没有 artifact.path 也没有可用的 Maven 坐标：没什么可下载的。
+			// 既没有 artifact.path 也没有可用的 Maven 坐标：没有可下载的内容。
 			continue
 		}
 		if url == "" {
@@ -349,7 +349,7 @@ type assetDownload struct {
 func (i *Installer) downloadAssets(ctx context.Context, p *progressEmitter, v versionJSON) error {
 	idx := v.AssetIndex
 	if idx.ID == "" || idx.URL == "" {
-		// 极老的版本或快照可能没有资源索引，跳过而不是失败。
+		// 极早期的版本或快照可能没有资源索引，此时跳过而非失败。
 		p.emit(StageAssets, "该版本没有资源索引，跳过", 0, 0)
 		return nil
 	}
@@ -390,7 +390,7 @@ func (i *Installer) downloadAssets(ctx context.Context, p *progressEmitter, v ve
 		return nil
 	}
 	objectsRoot := filepath.Join(i.GameDir, "assets", "objects")
-	// 先把每个对象的本地路径算好：hash 与路径非法时整批报错，不会下了一半才发现。
+	// 先计算每个对象的本地路径：hash 与路径非法时整批报错，避免下载到一半才发现。
 	plan := make([]assetDownload, 0, len(hashes))
 	for _, hash := range hashes {
 		if !validAssetHash(hash) {
@@ -407,8 +407,8 @@ func (i *Installer) downloadAssets(ctx context.Context, p *progressEmitter, v ve
 	for _, item := range plan {
 		p.addTotal(item.dest, item.size)
 	}
-	// 资源对象通常有几千个、每个都很小，串行下载时网络往返完全吃不满带宽；
-	// 按去重后的 hash 并发（对齐 HMCL GameAssetDownloadTask 的 runAll）。
+	// 资源对象通常有数千个且体积很小，串行下载时网络往返无法充分利用带宽；
+	// 因此按去重后的 hash 并发（对齐 HMCL GameAssetDownloadTask 的 runAll）。
 	if err := downloadAll(ctx, plan, func(ctx context.Context, _ int, item assetDownload) error {
 		if err := i.fetchWithFallback(ctx, item.url, item.dest, item.hash, p.progress(nil)); err != nil {
 			return fmt.Errorf("install: 下载资源文件 %s 失败: %w", item.hash, err)
@@ -437,7 +437,7 @@ func (i *Installer) downloadAssets(ctx context.Context, p *progressEmitter, v ve
 //	<GameDir>/assets/virtual/<assetIndex.id>/<资源名>
 //	<GameDir>/resources/<资源名>            （仅 map_to_resources 为真时）
 //
-// 目标已经是普通文件就跳过（对齐 HMCL），重复安装不会反复覆盖；非 virtual
+// 目标已是普通文件时跳过（对齐 HMCL），重复安装不会反复覆盖；非 virtual
 // 索引不会创建 virtual 目录。资源名同样走 resolveUnder，防止索引里的 name 穿越。
 func (i *Installer) rebuildVirtualAssets(ctx context.Context, p *progressEmitter, index assetIndexFile, indexID string) error {
 	if len(index.Objects) == 0 {
@@ -457,7 +457,7 @@ func (i *Installer) rebuildVirtualAssets(ctx context.Context, p *progressEmitter
 	resourcesRoot := filepath.Join(i.GameDir, "resources")
 
 	total := int64(len(names))
-	// 进度已经到 total/total 了，这里只换文案，不再把进度往回拨。
+	// 进度已到 total/total，此处仅更新文案，不回退进度。
 	p.emit(StageAssets, "重建虚拟资源", total, total)
 	for _, name := range names {
 		if err := ctx.Err(); err != nil {
@@ -493,7 +493,7 @@ func (i *Installer) rebuildVirtualAssets(ctx context.Context, p *progressEmitter
 	return nil
 }
 
-// copyFileIfMissing 把 src 复制到 dst；dst 已经是普通文件时跳过（对齐 HMCL）。
+// copyFileIfMissing 把 src 复制到 dst；dst 已是普通文件时跳过（对齐 HMCL）。
 func copyFileIfMissing(src, dst string) error {
 	if info, err := os.Stat(dst); err == nil && info.Mode().IsRegular() {
 		return nil
@@ -525,7 +525,7 @@ func copyFileIfMissing(src, dst string) error {
 // 往回跳）。
 //
 // 每条事件都会带上 meter 当前的聚合字节与速度（BytesDone / BytesTotal / Speed），
-// 所以调用方看到的永远是「此刻」的累计值。
+// 因此调用方始终看到「此刻」的累计值。
 type progressEmitter struct {
 	version string
 	fn      func(StageProgress)
@@ -571,7 +571,7 @@ func (e *progressEmitter) advance(stage, label string, total int64) {
 	e.forward(stage, fmt.Sprintf("%s %d/%d", label, e.done, total), e.done, total)
 }
 
-// finish 上报安装完成：先停掉速度窗口（收尾后不再有下载，速度归零），再发最后一条。
+// finish 上报安装完成：先清零速度窗口（收尾后已无下载，速度归零），再发送最后一条。
 func (e *progressEmitter) finish() {
 	if e == nil {
 		return
@@ -628,8 +628,8 @@ func (e *progressEmitter) tick() {
 
 // startTicker 起一个每 speedSampleInterval 采样速度并补发周期事件的 goroutine。
 //
-// 返回的 stop 会等 goroutine 真正退出（幂等，可以重复调用）：安装结束 / 失败 /
-// 取消都必须停掉它，保证 InstallVersion 返回后不再 emit、也不留下 goroutine。
+// 返回的 stop 会等 goroutine 真正退出（幂等，可重复调用）：安装结束 / 失败 /
+// 取消都必须停掉它，保证 InstallVersion 返回后不会再有 emit，也不遗留 goroutine。
 func (e *progressEmitter) startTicker() (stop func()) {
 	quit := make(chan struct{})
 	exited := make(chan struct{})

@@ -112,14 +112,14 @@ func TestLoadMissingFileReturnsDefaults(t *testing.T) {
 	if want := Default(dir); !reflect.DeepEqual(got, want) {
 		t.Errorf("缺文件时应返回默认值：\n got=%+v\nwant=%+v", got, want)
 	}
-	// Load 是只读操作，不应该顺手把目录建出来。
+	// Load 为只读操作，不应顺带创建目录。
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Errorf("Load 不应创建目录，stat 结果: %v", err)
 	}
 }
 
 // 关键点：Go 的 bool 零值是 false，若直接 unmarshal 到零值结构体，
-// 缺省的 custom_cursor / use_mirrors 会被静默改成 false。这里必须保住默认 true。
+// 缺省的 custom_cursor / use_mirrors 会被静默置为 false。这里必须保住默认 true。
 func TestLoadMissingFieldsKeepDefaults(t *testing.T) {
 	dir := t.TempDir()
 	writeRaw(t, dir, `{"theme":"light"}`)
@@ -631,7 +631,7 @@ func TestNormalize(t *testing.T) {
 			in:   Settings{Network: Network{UseMirrors: false, ReceivePrereleaseUpdates: false}},
 			check: func(t *testing.T, got Settings) {
 				if got.Network.UseMirrors || got.Network.ReceivePrereleaseUpdates {
-					t.Error("Normalize 不该把显式 false 改成 true")
+					t.Error("Normalize 不应把显式 false 改为 true")
 				}
 			},
 		},

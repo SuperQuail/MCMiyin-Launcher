@@ -36,7 +36,7 @@ const iconFileName = "icon.png"
 // jarExt 是客户端 jar / 模组的扩展名。
 const jarExt = ".jar"
 
-// maxChainDepth 限制 inheritsFrom 链的深度，防止环形继承把扫描卡死。
+// maxChainDepth 限制 inheritsFrom 链的深度，防止环形继承导致扫描挂起。
 const maxChainDepth = 16
 
 // Instance 描述一个可启动的游戏实例。
@@ -55,7 +55,7 @@ type Instance struct {
 	// Icon 实例目录里存在 icon.png 时为 "icon.png"，否则为空。
 	Icon string `json:"icon"`
 	// LastPlayed 最后游玩时间（RFC3339，UTC）。这里用实例目录的 mtime 近似，
-	// 取不到时为 空字符串。
+	// 取不到时为空字符串。
 	LastPlayed string `json:"last_played"`
 	// JavaMajor 版本 JSON 里 javaVersion.majorVersion；0 表示未知。
 	JavaMajor int `json:"java_major"`
@@ -151,7 +151,7 @@ func scanInstance(versionsDir, dirName string) (Instance, bool) {
 
 	inst.JavaMajor = javaMajorOfChain(chain)
 
-	// 取不到 mtime 就留空，让排序把它归到「无 last_played」那一组。
+	// 取不到 mtime 时留空，排序时归入「无 last_played」一组。
 	if info, err := os.Stat(dirPath); err == nil {
 		inst.LastPlayed = info.ModTime().UTC().Format(time.RFC3339)
 	}
@@ -162,7 +162,7 @@ func scanInstance(versionsDir, dirName string) (Instance, bool) {
 // findVersionJSON 在实例目录里定位版本 JSON。
 //
 // 优先 <dir>/<name>.json；否则要求目录里恰好有一个 *.json（多于一个时无法判断
-// 哪个是版本 JSON，宁可跳过也不猜）。
+// 哪个是版本 JSON，宁可跳过，不做猜测）。
 func findVersionJSON(dir, name string) (string, bool) {
 	preferred := filepath.Join(dir, name+".json")
 	if isRegularFile(preferred) {
@@ -209,9 +209,9 @@ func readVersionFile(path string) (versionFile, error) {
 
 // collectChain 返回从实例自身到最底层的版本 JSON 链。
 //
-// 父版本按 <versionsDir>/<inheritsFrom>/ 去找。若父版本不在本地磁盘上，
-// 用 inheritsFrom 的字面值补一个只有 ID 的节点当链尾 —— 这样「版本号」和
-// 加载器判定仍能工作（例如只留了 Forge 的补丁 JSON、原版被删掉的情况）。
+// 父版本按 <versionsDir>/<inheritsFrom>/ 查找。若父版本不在本地磁盘上，
+// 用 inheritsFrom 的字面值补一个只有 ID 的节点作为链尾——这样「版本号」与
+// 加载器判定仍可工作（例如仅保留 Forge 补丁 JSON 而原版已删除的情况）。
 // 环形继承由 seen 集合截断，深度另有 maxChainDepth 兜底。
 func collectChain(versionsDir string, self versionFile) []versionFile {
 	chain := []versionFile{self}
@@ -287,7 +287,7 @@ func chainLibraries(chain []versionFile) []library {
 }
 
 // javaMajorOfChain 沿继承链找第一个非零的 javaVersion.majorVersion。
-// 子版本没写 javaVersion 时（常见于加载器补丁 JSON），父版本的值就是答案。
+// 子版本未写 javaVersion 时（常见于加载器补丁 JSON），取父版本的值。
 func javaMajorOfChain(chain []versionFile) int {
 	for _, vf := range chain {
 		if vf.JavaVersion != nil && vf.JavaVersion.MajorVersion > 0 {

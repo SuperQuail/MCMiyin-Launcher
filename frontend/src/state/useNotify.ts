@@ -2,53 +2,53 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { ToastAction, ToastItem, ToastKind } from "../ui/Toast";
 
-/** 说话的口子：别的组件只认它，不认外壳是谁。 */
+/** 提示入口：其他组件只依赖该函数，不依赖外壳实现。 */
 export type Notify = (kind: ToastKind, message: string) => void;
 
-/** 一条提示挂多久。 */
+/** 单条提示的显示时长。 */
 export const TOAST_MS = 4200;
-/** 同时最多显示几条：再来的**挤掉最旧的**（最新的那条最重要）。 */
+/** 同时显示的最大条数：超出时移除最旧的一条（最新的提示优先）。 */
 export const TOAST_MAX = 3;
-/** 退场动画时长 —— 和 `ui/toast.css` 里的 toast-out 对齐。 */
+/** 退场动画时长，与 `ui/toast.css` 里的 toast-out 对齐。 */
 const LEAVE_MS = 200;
 /**
- * 走表的精度。每条自己挂一串 `setTimeout` 也能做，但那样悬停暂停要逐个清、逐个重排；
- * 用**绝对时刻 + 一个定时器扫**就只平移时刻，暂停只是把 now 冻住。
+ * 计时精度。每条提示单独挂 `setTimeout` 也可实现，但悬停暂停时需要逐个清除并重排；
+ * 采用**绝对时刻 + 单个定时器扫描**只需平移时刻，暂停时冻结当前时刻即可。
  */
 const TICK_MS = 100;
 
-/** 队列里的条目：在 `ToastItem` 之上多两个绝对时刻。 */
+/** 队列里的条目：在 `ToastItem` 之上增加两个绝对时刻。 */
 interface Entry extends ToastItem {
-  /** 什么时候开始退场；null = 不自动消失（带动作按钮的那种） */
+  /** 开始退场的时间；`null` 表示不自动消失（带动作按钮的提示）。 */
   expiresAt: number | null;
-  /** 什么时候真正卸载 */
+  /** 真正卸载的时间。 */
   removeAt: number | null;
 }
 
 export interface NotifyApi {
-  /** 提示队列，**最新的在前**（离屏幕右下角最近的那条）。 */
+  /** 提示队列，**最新的在前**（最靠近屏幕右下角）。 */
   toasts: ToastItem[];
   notify: Notify;
-  /** 带一个动作按钮说话：这条不自动消失，除非点了按钮或 ✕。 */
+  /** 带动作按钮的提示：不自动消失，需点击按钮或关闭按钮。 */
   notifyAction: (kind: ToastKind, message: string, action: ToastAction) => void;
-  /** 关掉某一条（✕ 按钮用）—— 精确到 id，不是「关掉当前这条」。 */
+  /** 关闭指定提示（关闭按钮使用）；按 id 精确匹配。 */
   dismiss: (id: number) => void;
-  /** 鼠标压在这一叠上：整叠暂停倒计时。 */
+  /** 鼠标悬停在提示区域上：整组暂停倒计时。 */
   pause: () => void;
-  /** 移开：接着走，剩余时间不丢。 */
+  /** 鼠标移开：继续倒计时，保留剩余时间。 */
   resume: () => void;
 }
 
 /**
- * 右下角那一叠提示。
+ * 右下角的提示队列。
  *
- * 状态跟着外壳走（不散在模块里）：提示只由外壳渲染，别的组件拿 `notify` 说话。
- * 挂载点在 `AppShell`、**不在 `.view` 里** —— 切页不能把没读完的提示弄丢。
+ * 状态由外壳持有（不放在模块级变量中）：提示只由外壳渲染，其他组件通过 `notify` 触发。
+ * 挂载点在 `AppShell`，**不在 `.view` 内**，切换页面不会丢失尚未读完的提示。
  */
 export function useNotify(): NotifyApi {
   const [entries, setEntries] = useState<Entry[]>([]);
   const nextId = useRef(1);
-  /** 暂停的时刻；null = 没暂停。 */
+  /** 暂停的时刻；`null` 表示未暂停。 */
   const pausedAt = useRef<number | null>(null);
 
   const push = useCallback((entry: Omit<Entry, "expiresAt" | "removeAt">, sticky: boolean) => {
@@ -81,7 +81,7 @@ export function useNotify(): NotifyApi {
     );
   }, []);
 
-  // 连着进来两个 enter 事件时别把暂停的起点往后推 —— 那会白送一段时间
+  // 连续触发两次 enter 事件时不覆盖暂停起点，否则会额外延长显示时间
   const pause = useCallback(() => {
     pausedAt.current ??= Date.now();
   }, []);

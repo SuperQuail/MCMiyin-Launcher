@@ -8,7 +8,7 @@ import (
 )
 
 // 这一组是纯函数：版本号 / release 文件 / `java -version` 输出的解析都在这里，
-// 不碰文件系统也不起进程，方便在任意平台（含 Linux CI）上做单元测试。
+// 不访问文件系统也不启动进程，便于在任意平台（含 Linux CI）上做单元测试。
 
 // versionQuotePattern 匹配 `java -version` 输出里的版本号：
 // `openjdk version "17.0.2" 2022-01-18`、`java version "1.8.0_392"`。
@@ -132,7 +132,7 @@ func ParseReleaseFile(content string) (version, arch string) {
 // NormalizeArch 把各家对架构的写法归一到 "x86_64" / "x86" / "arm64"。
 //
 // 对齐 HMCL Architecture.parseArchName：amd64、x86-64、x64、intel64 都算 x86_64；
-// i386/i686/ia32 算 x86；aarch64 算 arm64。认不出来的写法原样返回（小写），
+// i386/i686/ia32 算 x86；aarch64 算 arm64。无法识别的写法按小写原样返回，
 // 空串仍返回空串。
 func NormalizeArch(raw string) string {
 	v := strings.ToLower(strings.TrimSpace(raw))
@@ -156,7 +156,7 @@ func NormalizeArch(raw string) string {
 // CompareVersions 比较两个版本号字符串：按 `.` `_` `-` `+` 切段，逐段比较数字，
 // 数字段比完再比字符串。返回 -1（a<b）、0（相等）或 1（a>b）。
 //
-// 用来在多个 Java 里挑版本号最高的一个：1.8.0_392 > 1.8.0_301，17.0.11 > 17.0.9。
+// 用于在多个 Java 中挑选版本号最高者：1.8.0_392 > 1.8.0_301，17.0.11 > 17.0.9。
 func CompareVersions(a, b string) int {
 	as := splitVersion(a)
 	bs := splitVersion(b)

@@ -31,8 +31,8 @@
 
 /* ---------- 遮罩弹窗 ---------- */
 
-/* 遮罩只压暗、自己不做模糊：带 backdrop-filter 的元素会成为「背景根」，
- * 里面的 .sheet__card 就只能模糊这层遮罩（玻璃感直接没了）。让卡片自己去模糊页面。 */
+/* 遮罩只压暗、自身不做模糊：带 backdrop-filter 的元素会成为「背景根」，
+ * 内部的 .sheet__card 只能模糊这层遮罩，玻璃质感会失效；因此由卡片自行模糊页面。 */
 .sheet {
   background: var(--glass-scrim);
   backdrop-filter: none;
@@ -318,8 +318,8 @@
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent);
 }
 
-/* 勾选的对勾：控件层用的是 `--surface-1`（深色下是深灰，压在蓝底上看不清），
- * 这里换成 `--on-accent`（白），深色主题才读得出来。 */
+/* 勾选的对勾：控件层使用 `--surface-1`（深色下为深灰，在蓝底上对比不足），
+ * 这里改为 `--on-accent`（白色），保证深色主题下的可读性。 */
 .checkbox__input:checked + .checkbox__box::after {
   border-right-color: var(--on-accent);
   border-bottom-color: var(--on-accent);
@@ -397,7 +397,7 @@
 
 /* 菜单 / 下拉 / 浮层：淡入 + 轻微下移。用 `translate` / `scale` 而不是 `transform`：
  * 下拉往上翻时组件在 inline style 里写了 `transform: translateY(-100%)`，
- * 动画写 transform 会把它盖掉（CSS 动画优先级高于 inline style）。 */
+ * 动画若使用 transform 会覆盖它（CSS 动画优先级高于 inline style）。 */
 @keyframes pop-in {
   from {
     opacity: 0;
@@ -418,7 +418,7 @@
     scroll-behavior: auto !important;
   }
 
-  /* 加载与进行中的指示器不能停，放慢就行 */
+  /* 加载与进行中的指示器不能停止，改为放慢 */
   .btn__spinner,
   .boot__spinner {
     animation: btn-spin 2.4s linear infinite !important;

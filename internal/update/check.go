@@ -27,7 +27,7 @@ const (
 // releasesAPIBase 是 GitHub API 的根地址；测试里会覆盖成 httptest 的地址。
 var releasesAPIBase = "https://api.github.com"
 
-// releasesAPI 返回列全部发行的地址（要按版本号自己挑最大，不能信 `latest`）。
+// releasesAPI 返回列出全部发行的地址（需按版本号自行挑选最大者，不能依赖 `latest`）。
 func releasesAPI(repo string) string {
 	return fmt.Sprintf("%s/repos/%s/releases?per_page=30", releasesAPIBase, repo)
 }
@@ -52,15 +52,15 @@ type ReleaseInfo struct {
 	Notes       string         `json:"notes"`
 	Prerelease  bool           `json:"prerelease"`
 	Assets      []ReleaseAsset `json:"assets"`
-	// Draft 只在读 GitHub 载荷时用得着：草稿在 Check 里就被滤掉，永远不会出现在结果里。
+	// Draft 仅在读取 GitHub 载荷时使用：草稿在 Check 中已被过滤，不会出现在结果里。
 	Draft bool `json:"-"`
 }
 
 // PlatformAsset 挑出适合当前平台的包：优先 `*-win64.zip`。
 //
-// **只认启动器那个包**。CLI 是给开发者的单独附件，也以 .zip 结尾；
-// 以前只按 "-win64.zip" 挑，CLI 排在列表前面时就会被当成更新包下下来 ——
-// 解包后拿 CLI 顶替启动器，用户直接打不开（HSCL a9 真事故）。
+// 只接受启动器自身的包：CLI 是面向开发者的独立附件，同样以 .zip 结尾，若排在
+// 列表前面会被误当作更新包下载——解包后用 CLI 顶替启动器会导致程序无法启动
+// （参见 HSCL a9 的同类缺陷）。因此按名称排除含 cli 的附件。
 func (r ReleaseInfo) PlatformAsset() *ReleaseAsset {
 	for i := range r.Assets {
 		asset := &r.Assets[i]
@@ -83,15 +83,15 @@ type UpdateCheck struct {
 	Current string `json:"current"`
 	// Latest 是找到的最新版本；一个都没找到就是 nil。
 	Latest *ReleaseInfo `json:"latest"`
-	// Available 表示有没有更新。
+	// Available 表示是否存在可用更新。
 	Available bool `json:"available"`
-	// Via 是走的是什么网络路径（直连 / 某个代理），界面要如实显示。
+	// Via 是所走的网络路径（直连 / 某个代理），界面需如实显示。
 	Via string `json:"via,omitempty"`
 	// Error 是查不到时的原因，供界面提示。
 	Error string `json:"error,omitempty"`
 }
 
-// ghRelease 是 GitHub 的 release 载荷（只取我们要的字段）。
+// ghRelease 是 GitHub 的 release 载荷（只取所需字段）。
 type ghRelease struct {
 	TagName     string    `json:"tag_name"`
 	HTMLURL     string    `json:"html_url"`
@@ -125,12 +125,12 @@ func parseDigest(digest string) string {
 	return strings.ToLower(hex)
 }
 
-// isHexDigit 判断是不是十六进制数字。
+// isHexDigit 判断字节是否为十六进制数字。
 func isHexDigit(byte byte) bool {
 	return (byte >= '0' && byte <= '9') || (byte >= 'a' && byte <= 'f') || (byte >= 'A' && byte <= 'F')
 }
 
-// toRelease 把 GitHub 的载荷转成我们的模型。
+// toRelease 把 GitHub 的载荷转换成内部模型。
 func toRelease(dto ghRelease) ReleaseInfo {
 	assets := make([]ReleaseAsset, 0, len(dto.Assets))
 	for _, asset := range dto.Assets {
@@ -157,11 +157,11 @@ func toRelease(dto ghRelease) ReleaseInfo {
 	}
 }
 
-// PickLatest 从列表里挑出**版本号最大**的那个。
+// PickLatest 从列表里挑出版本号最大的那个。
 //
-// 不能直接用 /releases/latest，也不能取列表第一个 —— GitHub 是按**创建时间**
-// 排序的，补发的旧版本会排在前面（参考实现踩过这个坑）。
-// 草稿、认不出版本号的 tag 一律跳过；includePrerelease 为 false 时预发行也跳过。
+// 不能直接使用 /releases/latest，也不能取列表第一项：GitHub 按创建时间排序，
+// 补发的旧版本会排在前面。
+// 草稿、无法识别版本号的 tag 一律跳过；includePrerelease 为 false 时预发行也跳过。
 func PickLatest(releases []ReleaseInfo, includePrerelease bool) *ReleaseInfo {
 	var best *ReleaseInfo
 	for index := range releases {
@@ -186,12 +186,12 @@ func PickLatest(releases []ReleaseInfo, includePrerelease bool) *ReleaseInfo {
 	if best == nil {
 		return nil
 	}
-	// 交出去的是副本：调用方改它不该影响传进来的列表
+	// 返回副本：调用方修改不会影响传入的列表
 	picked := *best
 	return &picked
 }
 
-// failedCheck 是一次检查失败时的返回（网络问题不算错误，包起来给界面显示就行）。
+// failedCheck 是一次检查失败时的返回（网络问题不算错误，包装后交由界面展示）。
 func failedCheck(current, via, reason string) UpdateCheck {
 	return UpdateCheck{Current: current, Via: via, Error: reason}
 }
@@ -232,7 +232,7 @@ func queryReleases(repo string, settings NetworkSettings, reporter Reporter) (st
 	return body, via, failure
 }
 
-// Check 检查更新。**网络失败不算错误**：原因放进 UpdateCheck.Error，可用性为 false。
+// Check 检查更新。网络失败不算错误：原因写入 UpdateCheck.Error，可用性为 false。
 func Check(current string, settings NetworkSettings, reporter Reporter) UpdateCheck {
 	settings = settings.Normalized()
 	reporter.say("开始检查更新（当前版本 " + current + "）")
@@ -388,7 +388,7 @@ func Download(asset ReleaseAsset, settings NetworkSettings, dest string, reporte
 	return outcome, nil
 }
 
-// shortSource 把下载地址说短一点（镜像前缀很长，刷屏）。
+// shortSource 缩短下载地址的展示文本（镜像前缀较长）。
 func shortSource(rawURL string) string {
 	if strings.HasPrefix(rawURL, "https://api.github.com/") {
 		return "GitHub 附件 API"
@@ -403,7 +403,7 @@ func shortSource(rawURL string) string {
 // httpFailure 是 HTTP 失败的原因。
 type httpFailure struct {
 	message string
-	// rateLimited 表示 403 / 429：多半是**额度或限流**，换条线路（比如直连）往往就好了。
+	// rateLimited 表示 403 / 429：多为额度或限流，换一条线路（例如直连）通常即可恢复。
 	rateLimited bool
 }
 
@@ -428,8 +428,8 @@ func getText(client *http.Client, rawURL string) (string, *httpFailure) {
 	defer response.Body.Close()
 
 	if response.StatusCode < 200 || response.StatusCode > 299 {
-		// 把 GitHub 给的原话带出来 —— 它会明说是不是限流、限的是哪个 IP，
-		// 笼统来一句"失败了"根本没法排查。
+		// 保留 GitHub 返回的原始信息：它会说明是否被限流、限的是哪个 IP，
+		// 笼统提示「失败」无法排查问题。
 		remaining := response.Header.Get("X-RateLimit-Remaining")
 		if remaining == "" {
 			remaining = "-"

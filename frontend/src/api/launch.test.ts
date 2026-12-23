@@ -83,7 +83,7 @@ describe("合并本地与后端缓冲的日志", () => {
 });
 
 describe("会话状态", () => {
-  it("启动中 / 运行中算「正在跑」", () => {
+  it("启动中 / 运行中视为「正在运行」", () => {
     expect(isLaunching(session({ status: "starting" }))).toBe(true);
     expect(isLaunching(session({ status: "running" }))).toBe(true);
     expect(isLaunching(session({ status: "exited", exitCode: 0 }))).toBe(false);
@@ -109,7 +109,7 @@ describe("会话状态", () => {
     expect(launchStatusLabel(null)).toBe("");
   });
 
-  it("只有「崩了且不是用户结束进程」才弹崩溃窗口", () => {
+  it("仅当进程崩溃且非用户结束进程时弹出崩溃窗口", () => {
     expect(shouldOpenCrash(done({ crashed: true }))).toBe(true);
     expect(shouldOpenCrash(done({ crashed: true, user_stopped: true }))).toBe(false);
     expect(shouldOpenCrash(done())).toBe(false);

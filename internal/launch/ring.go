@@ -7,9 +7,9 @@ const DefaultLogCapacity = 5000
 
 // LogRing 是固定容量的日志行环形缓冲。
 //
-// 前端日志窗口可能在后端已经推了一批 launch:log 之后才挂载，GetLaunchLog 就是
-// 用来补齐这些「早期日志」的：后端每收到一行就 Add 一次，前端来取时 Lines 返回
-// 当前缓冲里的全部行（从旧到新）。容量满了以后丢最旧的，保证内存有上限。
+// 前端日志窗口可能在后端已推送一批 launch:log 之后才挂载，GetLaunchLog 用于
+// 补齐这些「早期日志」：后端每收到一行就 Add 一次，前端来取时 Lines 返回
+// 当前缓冲里的全部行（从旧到新）。容量满后丢弃最旧的行，保证内存有上限。
 //
 // 所有方法都是并发安全的（启动 goroutine 在写，Wails 绑定线程在读）。
 type LogRing struct {

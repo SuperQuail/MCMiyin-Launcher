@@ -45,7 +45,7 @@ export function InstancesView({ onNavigate }: { onNavigate: (view: ViewId) => vo
   const selectedId = app.settings.selected_instance;
   const closeMenu = useCallback(() => setMenu(null), []);
 
-  // 停止输入 100ms 后再过滤（输入过程中列表不跳）
+  // 停止输入 100ms 后再过滤，避免输入过程中列表跳动
   useEffect(() => {
     if (!searching) return;
     const timer = setTimeout(() => setDebounced(query), SEARCH_DEBOUNCE_MS);

@@ -48,13 +48,13 @@ func (i *Installer) installNatives(ctx context.Context, p *progressEmitter, id s
 		return nil
 	}
 
-	// 阶段一：并发补齐缺的 natives 包。现代版本 JSON 里的原生库本身就是普通依赖库：
-	// libraries 阶段已经把它下到 libraries/<path> 了，这里文件在（且 sha1 对得上）
-	// 就直接跳过下载，不再下一遍。
+	// 阶段一：并发补齐缺失的 natives 包。现代版本 JSON 里的原生库本身就是普通依赖库：
+	// libraries 阶段已把它下载到 libraries/<path>，此处文件存在（且 sha1 匹配）
+	// 时跳过下载，不重复下载。
 	//
-	// 只有真正要下的包才计入聚合下载总量（BytesTotal）：已经就位的包不会再产生
-	// 下载字节，计进去会让 BytesDone 永远追不上 BytesTotal。就位判定先串行做完，
-	// 后面的并发 worker 直接用结果，不会重复算 sha1。
+	// 只有真正要下载的包才计入聚合下载总量（BytesTotal）：已就位的包不会再产生
+	// 下载字节，计入会使 BytesDone 无法追上 BytesTotal。就位判定先串行完成，
+	// 后续并发 worker 直接使用结果，不会重复计算 sha1。
 	needDownload := make([]bool, len(tasks))
 	for idx, task := range tasks {
 		if nativesPackageReady(task.dest, task.sha1) {
@@ -75,7 +75,7 @@ func (i *Installer) installNatives(ctx context.Context, p *progressEmitter, id s
 		return err
 	}
 
-	// 阶段二：按原顺序解压。extractNatives 不会覆盖同样大小的已有文件，所以先解出来
+	// 阶段二：按原顺序解压。extractNatives 不会覆盖同样大小的已有文件，因此先解出
 	// 的那份会留在原地。
 	for _, task := range tasks {
 		if err := ctx.Err(); err != nil {
@@ -211,7 +211,7 @@ func nativeDescriptors(platform, arch, bits string) []string {
 
 // nativeClassifierEntry 在 downloads.classifiers 里找当前平台的原生库描述符键。
 //
-// 只认以 "native" 开头的键（对齐 HMCL Library.isNative()）：描述符集合里的
+// 只接受以 "native" 开头的键（对齐 HMCL Library.isNative()）：描述符集合里的
 // "" / "windows" / "windows-64" 不算原生库键。按描述符顺序取第一个命中的。
 func nativeClassifierEntry(classifiers map[string]downloadInfo, descriptors []string) (string, downloadInfo, bool) {
 	if len(classifiers) == 0 {
@@ -284,11 +284,11 @@ func artifactBaseName(rel string) string {
 	return slash
 }
 
-// nativesPackageReady 判断原生库包是不是已经就位，避免 libraries 阶段刚下完的
-// 文件在 natives 阶段又下一遍。
+// nativesPackageReady 判断原生库包是否已经就位，避免 libraries 阶段刚下载的
+// 文件在 natives 阶段重复下载。
 //
-// 文件不存在（或不是普通文件）→ false；sha1 为空时文件在就算就位；
-// 有 sha1 时要求内容校验通过，对不上就重下。
+// 文件不存在（或不是普通文件）→ false；sha1 为空时文件存在即视为就位；
+// 有 sha1 时要求校验通过，不匹配则重新下载。
 func nativesPackageReady(path, sha1Hex string) bool {
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() {
@@ -323,7 +323,7 @@ func fileSHA1(path string) (string, error) {
 // 跳过目录条目、extract.exclude 列出的前缀（如 "META-INF/"）以及 META-INF/，
 // 并拒绝绝对路径与「..」条目（zip-slip）。
 //
-// 目标位置已经是同样大小的普通文件就不再重写（对齐 HMCL 的
+// 目标位置已是同样大小的普通文件时跳过重写（对齐 HMCL 的
 // setReplaceExistentFile(false)）：现代版本 JSON 会把同一平台的
 // natives-windows / natives-windows-arm64 / natives-windows-x86 都列进来，
 // 先解出来的那份留在原地，不会被后面的架构变体覆盖。

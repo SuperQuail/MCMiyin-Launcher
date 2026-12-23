@@ -72,18 +72,18 @@ describe("实例搜索过滤（对齐 HMCL GameListPage.createPredicate）", () 
 });
 
 describe("启动区滚轮循环切换实例（对齐 HMCL FXUtils.onScroll）", () => {
-  it("往下滚到下一个，到头绕回第一个", () => {
+  it("向下滚动切换到下一个，到达末尾回到第一个", () => {
     expect(cycleInstanceId(INSTANCES, "1.20.1-fabric", 1)).toBe("1.19.2-forge");
     expect(cycleInstanceId(INSTANCES, "1.21-neoforge", 1)).toBe("1.20.4");
     expect(cycleInstanceId(INSTANCES, "1.20.4", 1)).toBe("1.20.1-fabric");
   });
 
-  it("往上滚到上一个，到头绕回最后一个", () => {
+  it("向上滚动切换到上一个，到达开头回到最后一个", () => {
     expect(cycleInstanceId(INSTANCES, "1.19.2-forge", -1)).toBe("1.20.1-fabric");
     expect(cycleInstanceId(INSTANCES, "1.20.1-fabric", -1)).toBe("1.20.4");
   });
 
-  it("当前没选中：往后取第一个，往前取最后一个", () => {
+  it("当前未选中：向下取第一个，向上取最后一个", () => {
     expect(cycleInstanceId(INSTANCES, "", 1)).toBe("1.20.1-fabric");
     expect(cycleInstanceId(INSTANCES, "missing", -1)).toBe("1.20.4");
   });
@@ -102,7 +102,7 @@ describe("装完之后选中哪个实例", () => {
     expect(findInstalledInstance(list, "1.21.4")?.id).toBe("vanilla-1.21.4");
   });
 
-  it("没有 id 命中时按名字 / 版本号 + 原版加载器找", () => {
+  it("没有 id 命中时按名字 / 版本号 + 原版加载器匹配", () => {
     const list = [
       ...INSTANCES,
       makeInstance({ id: "custom-id", name: "1.21.4", version: "1.21.4" }),
@@ -150,7 +150,7 @@ describe("启动区「开始游戏」挑最新正式版（对齐 HMCL launchNoGa
     expect(pickLatestReleaseVersion(manifest)).toBe("1.21.4");
   });
 
-  it("latest.release 认不出来时退到发布时间最新的正式版", () => {
+  it("latest.release 无法识别时回退到发布时间最新的正式版", () => {
     expect(
       pickLatestReleaseVersion({ ...manifest, latest: { release: "9.9.9", snapshot: "" } }),
     ).toBe("1.21.4");
@@ -163,7 +163,7 @@ describe("启动区「开始游戏」挑最新正式版（对齐 HMCL launchNoGa
     ).toBe("1.21.4");
   });
 
-  it("清单里没有正式版（只有愚人节 / 快照）就返回空串", () => {
+  it("清单中没有正式版（仅有愚人节 / 快照）时返回空串", () => {
     expect(
       pickLatestReleaseVersion({
         latest: { release: "", snapshot: "24w46a" },

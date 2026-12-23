@@ -32,8 +32,8 @@ const TAB_PLACEHOLDER: Record<TabId, { art: string; text: string }> = {
 /**
  * 实例设置页（对齐 HMCL `GameInstancePage`）：**顶部横向页签** + 下方内容。
  *
- * 页签用控件层的 `Choice`（原生 radio，键盘与读屏行为白给），横排的 tab 外观
- * 由 `.tabs` 那组布局 CSS 给。内容这一批只有「游戏设置」有真实数据，其余是占位。
+ * 页签复用控件层的 `Choice`（原生 radio，自带键盘与读屏支持），横向 tab 外观
+ * 由 `.tabs` 的布局 CSS 实现。目前只有「游戏设置」有真实数据，其余为占位。
  */
 export function InstanceView({ onNavigate }: { onNavigate: (view: ViewId) => void }) {
   const app = useAppState();

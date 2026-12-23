@@ -12,15 +12,15 @@ import (
 
 // nativesMu 串行化「清空 + 解压」natives 目录的过程。
 //
-// 每个实例有自己独立的 natives 目录，正常不会互相干扰；但 Prepare 可能被并发调用
-// （比如连点两次启动不同实例），清空目录是破坏性操作，串行化最省心。
+// 每个实例有自己独立的 natives 目录，通常不会互相干扰；但 Prepare 可能被并发调用
+// （例如连续两次启动不同实例），清空目录属于破坏性操作，因此对其串行化。
 var nativesMu sync.Mutex
 
 // prepareNativesDir 清空并重建 natives 目录，然后把 tasks 里的 jar 解压进去。
 //
 // 对齐 HMCL DefaultLauncher.decompressNatives：先清空目标目录，再逐个解压，
-// 已经存在且大小相同的文件不重写（setReplaceExistentFile(false)）。
-// 没有任何 natives 包时也会建出空目录——-Djava.library.path 指向它。
+// 已存在且大小相同的文件跳过重写（setReplaceExistentFile(false)）。
+// 即使没有任何 natives 包也会创建空目录，因为 -Djava.library.path 指向该目录。
 func prepareNativesDir(nativesDir string, tasks []nativeTask) error {
 	nativesMu.Lock()
 	defer nativesMu.Unlock()
@@ -33,7 +33,7 @@ func prepareNativesDir(nativesDir string, tasks []nativeTask) error {
 		return fmt.Errorf("清空 natives 目录 %q 失败：%v", nativesDir, err)
 	}
 	for _, task := range tasks {
-		// 缺失的 natives 包已经在启动前校验里报出来了，这里跳过即可。
+		// 缺失的 natives 包已在启动前校验中报告，此处跳过。
 		if !isRegularFile(task.jarPath) {
 			continue
 		}
@@ -65,7 +65,7 @@ func cleanDir(dir string) error {
 //
 // 跳过目录条目、META-INF/、extract.exclude 列出的前缀，以及 .sha1 / .git 结尾的文件
 // （对齐 HMCL 的解压过滤），并拒绝绝对路径与「..」条目（zip-slip）。
-// 目标位置已经是同样大小的普通文件就不再重写。
+// 目标位置已是同样大小的普通文件时跳过重写。
 func extractNatives(zipPath, destDir string, excludes []string) error {
 	zr, err := zip.OpenReader(zipPath)
 	if err != nil {

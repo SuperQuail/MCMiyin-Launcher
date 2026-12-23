@@ -8,7 +8,7 @@ import (
 // 版本分类取值，即 VersionSummary.Kind。
 //
 // release / snapshot 对应清单里的 type，april_fools 是从 snapshot 里挑出来的
-// 愚人节快照，old 涵盖 old_beta / old_alpha 以及清单里其它认不出的 type
+// 愚人节快照，old 涵盖 old_beta / old_alpha 以及清单中其它无法识别的 type
 // （对齐 HMCL VersionsPage 的 VersionTypeFilter）。
 const (
 	VersionKindRelease    = "release"
@@ -20,10 +20,10 @@ const (
 // minYearMajorVersion 是 HMCL 里「按年份编号的正式版本号」的起始主版本号。
 //
 // 主版本号不是 1 又小于 26 的写法（如 2.0）不算正式版本号；同理，以年份开头的
-// 快照写法（26w14a）也不再当作传统快照，而是落到「非标准写法」分支。
+// 快照写法（26w14a）不属于传统快照，归入「非标准写法」分支。
 const minYearMajorVersion = 26
 
-// unobfuscatedSuffixes 是 HMCL 认的两个「未混淆」标记，判定形态前要先剥掉。
+// unobfuscatedSuffixes 是 HMCL 识别的两个「未混淆」标记，判定形态前需要先剥离。
 var unobfuscatedSuffixes = []string{"_unobfuscated", " Unobfuscated"}
 
 // versionIDForm 是版本 id 的形态，对应 HMCL GameVersionNumber 的几个解析分支。
@@ -69,7 +69,7 @@ func classifyVersion(versionType, id string) string {
 //   - 正式版本号（含 pre / rc 后缀）与远古版本都不是。
 func isAprilFools(id string) bool {
 	if id == "" {
-		// 空 id 不是版本号：HMCL 会把它落到 Special 分支判成愚人节，这里直接判否。
+		// 空 id 不是版本号：HMCL 会将其归入 Special 分支判为愚人节，此处直接返回否。
 		return false
 	}
 	switch versionIDFormOf(id) {
@@ -144,8 +144,8 @@ func isOldVersionID(id string) bool {
 // isLegacySnapshotID 判定传统快照 id（如 24w46a）：两位年份 + 'w' + 两位周 +
 // 一个小写字母，末尾可以带未混淆标记。
 //
-// 与 HMCL 一致：年份 >= 26 的写法不再算传统快照（26 起是按年份编号的正式版本号），
-// 所以 26w14a 会落到非标准写法分支 —— 它本来就是 2026 年的愚人节快照。
+// 与 HMCL 一致：年份 >= 26 的写法不算传统快照（26 起为按年份编号的正式版本号），
+// 因此 26w14a 归入非标准写法分支——它本身是 2026 年的愚人节快照。
 func isLegacySnapshotID(id string) bool {
 	base := trimUnobfuscated(id)
 	if len(base) != 6 || base[2] != 'w' {
@@ -205,7 +205,7 @@ func isReleaseVersionID(id string) bool {
 	return isReleaseSuffix(suffix)
 }
 
-// isReleaseSuffix 判断正式版本号的后缀是否是 HMCL 认的那几种。
+// isReleaseSuffix 判断正式版本号的后缀是否为 HMCL 识别的那几种。
 func isReleaseSuffix(suffix string) bool {
 	if suffix == "" {
 		return true

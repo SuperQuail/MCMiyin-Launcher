@@ -1,10 +1,12 @@
 # 弥音版 Minecraft 启动器 · 实现规划
 
-> 目标：用 **Go 后端 + React 前端**，按 HMCL 的功能与界面布局，结合 HSCL（SC2 弥音启动器）的控件层与弥音美术资产，做一个我们自己的 Minecraft 启动器，并带**启动器内自定义鼠标指针**。
+> 目标：用 **Go 后端 + React 前端**，按 HMCL 的功能与界面布局，结合 HSCL（SC2 弥音启动器）的控件层与弥音美术资产，实现本项目自己的 Minecraft 启动器，并带**启动器内自定义鼠标指针**。
 >
-> 状态：**基础功能补齐阶段**（M1 外壳、M2 配置/实例/账号、M3 多线程下载与原版安装、M4 启动（后端 + 接线 + 日志/崩溃窗口）已完成）。
+> 状态：**基础功能补齐阶段**（M0 脚手架、M1 外壳、M2 配置/实例/账号、M3 多线程下载与原版安装、M4 启动（后端 + 接线 + 日志/崩溃窗口）已完成）。
 
-**开发总约定（所有参与者必读，完整版见仓库根目录 `AGENTS.md`）**：当前处于基础功能补齐阶段，除「特定要求」外，所有后端实现与前端 UI 逻辑都必须尽可能复刻 HMCL（`reference/HMCL/` 为只读参考：先查 HMCL 怎么写再写；包结构、数据流、版本解析规则、筛选取值/默认值、页面结构、弹窗流程、中文文案都对齐 HMCL 的 `HMCLCore/`、`HMCL/` 与 `I18N_zh_Hans.properties`）。HMCL 的 GPL 代码只按行为重写、不复制；JavaFX 控件用 HSCL React 控件层重绘。我们的特定要求（Go+React/Wails、HSCL 控件与弥音美术、固定夜间调色/实色顶栏、背景不模糊、首页仅背景、方形头像、自定义指针、背景池、隐藏 `.miyin/` 设置、`.minecraft` 对齐 HMCL、远程更新对齐 HSCL 且默认只接收发行版、多线程下载器默认启用可配置并支持自定义链接与暂停/恢复/重新下载、下载页版本默认筛选正式版、不使用 HMCL logo 与星际争霸素材、文案精简、QuailEgg 发布）优先于 HMCL 原行为。
+**开发总约定（所有参与者必读，完整版见仓库根目录 `AGENTS.md`）**：当前处于基础功能补齐阶段，除「特定要求」外，所有后端实现与前端 UI 逻辑都必须尽可能复刻 HMCL。`reference/HMCL/` 为只读参考，实现前先查阅 HMCL 的写法；包结构、数据流、版本解析规则、筛选取值/默认值、页面结构、弹窗流程、中文文案都对齐 HMCL 的 `HMCLCore/`、`HMCL/` 与 `I18N_zh_Hans.properties`。HMCL 的 GPL 代码只按行为重写、不复制；JavaFX 控件用 HSCL React 控件层重绘。
+
+特定要求优先于 HMCL 原行为，包括：Go + React/Wails、HSCL 控件与弥音美术、固定夜间调色与实色顶栏、背景不模糊、首页仅背景、方形头像、自定义指针、背景池、隐藏 `.miyin/` 设置、`.minecraft` 对齐 HMCL、远程更新对齐 HSCL 且默认只接收发行版、多线程下载器默认启用且可配置并支持自定义链接与暂停/恢复/重新下载、下载页版本默认筛选正式版、不使用 HMCL logo 与《星际争霸》素材、文案精简、QuailEgg 发布。
 
 ---
 
@@ -13,57 +15,56 @@
 | 资料 | 位置 | 用法 |
 | --- | --- | --- |
 | HMCL 源码（JavaFX / Java） | `reference/HMCL/`（浅克隆，`.gitignore` 已忽略） | **只读参考**：功能、界面布局、引擎行为 |
-| HSCL 控件与资产 | `D:/Code/Rust/HSCL/`（位于本仓库外，直接读取） | **复用来源**：React 控件层、设计令牌、弥音立绘、自定义指针 |
-| HMCL 静态美术 | `reference/HMCL/HMCL/src/main/resources/assets/img/` | **可用**（按本次授权）：启动器图标、壁纸、模组加载器图标、装饰图 |
+| HSCL 控件与资产 | `D:/Code/Rust/HSCL/`（位于本仓库外，只读引用） | **复用来源**：React 控件层、设计令牌、弥音立绘、自定义指针 |
+| HMCL 静态美术 | `reference/HMCL/HMCL/src/main/resources/assets/img/` | **可用**：启动器图标、壁纸、模组加载器图标、装饰图 |
 
-合规备注：HMCL 代码为 GPL-3.0-or-later，我们**不复制其代码**，只按行为重新实现；HMCL 的静态美术资产沿用 HMCL 的许可，公开发布前需再复核一次。
+合规备注：HMCL 代码为 GPL-3.0-or-later，本项目**不复制其代码**，只按行为重新实现；HMCL 的静态美术资产沿用 HMCL 的许可，公开发布前需复核。
 
 ---
 
 ## 1. 可复用资产清单（HSCL）
 
-### 1.1 控件层（`ui/src/react/ui/`，React 18）
+### 1.1 控件层（`frontend/src/ui/`，React 18）
 
 | 控件 | 文件 | 用途 |
 | --- | --- | --- |
-| `Button` | `Button.tsx` | primary / tonal / text / outline / danger，`loading` 转圈 |
+| `Button` | `Button.tsx` | primary / tonal / text / outline / danger，`loading` 显示加载态 |
 | `Field` | `Field.tsx` + `field.css` | 表单一行（标签 + 控件 + 错误/提示） |
 | `Checkbox` | `Checkbox.tsx` + `checkbox.css` | 开关/勾选 |
 | `Choice` | `Choice.tsx` + `choice.css` | 单选段落按钮（原生 radio 无障碍） |
 | `Disclosure` | `Disclosure.tsx` + `disclosure.css` | 折叠面板（原生 details） |
 | `Progress` | `Progress.tsx` + `progress.css` | 进度条，支持不确定态、detail 文本 |
-| `Select` | `Select.tsx` | 下拉选择 |
-| `Sheet` | `Sheet.tsx` | 遮罩弹窗（title / body / actions） |
+| `Select` | `Select.tsx` + `select.css` | 下拉选择 |
+| `Sheet` | `Sheet.tsx` | 遮罩弹窗（title / body / actions，portal 到 `document.body`） |
 | `Toast` | `Toast.tsx` + `toast.css` | 全局提示 |
 
-配套样式：`styles/tokens.css`（设计令牌：Material 3 蓝色主色、浅/深两套主题、圆角、阴影、动效曲线）、`styles/base.css`（`.btn` / `.sheet` 等全局类）、`ripple.css`、`tailwind.css`。
+配套样式：`styles/tokens.css`（设计令牌：弥音夜间调色、圆角、阴影、动效曲线）、`styles/base.css`（`.btn` / `.sheet` 等全局类）、`styles/glass.css`（液态玻璃层）、`ripple.css`。
 
-外壳范式（可参照，不整包搬）：`AppShell.tsx`（顶栏 / 页签 / 窗口按钮 / 内容区 / 全局弹窗）、`Dialogs.tsx`、`ContextMenu.tsx`、`ErrorBoundary.tsx`、`BootGate.tsx`、`SplashScreen.tsx`。
+外壳结构（参照实现，不整体搬入）：`AppShell.tsx`（顶栏 / 页签 / 窗口按钮 / 内容区 / 全局弹窗）、`TitleBar.tsx`、`Sidebar.tsx`、`LaunchPane.tsx`、`FloatingMenu.tsx`、`ErrorBoundary.tsx`。
 
-### 1.2 弥音美术（`ui/public/`）
+### 1.2 弥音美术（`frontend/public/`）
 
-| 文件 | 说明 | 建议用途 |
+| 文件 | 说明 | 用途 |
 | --- | --- | --- |
-| `miyin/wink.png`（680×680） | 眨眼比心立绘 | 主页 / 欢迎区看板娘 |
-| `miyin/chibi.png` | Q 版握拳 | 小尺寸吉祥物、图标位、加载中 |
-| `miyin/portrait.png` | 特写立绘 | 关于页 / 账号页 |
-| `miyin/cry.png` | 哭脸 | 空状态、错误提示（崩溃窗口 / 无实例） |
-| `backdrop.jpg` | 背景图 | 主窗口背景 |
-| `开屏动画.mp4` | 4MB 开屏动画 | 启动闪屏（可设置里可跳过） |
+| `miyin/wink.png`（680×680） | 眨眼比心立绘 | 首页 / 欢迎区看板娘 |
+| `miyin/portrait.png`（560×560） | 特写立绘 | 关于页 / 账号页 |
+| `miyin/cry.png`（400×400） | 哭脸 | 空状态、错误提示（崩溃窗口 / 无实例） |
+| `miyin/avatar.png`（512×512） | 头像 | 左上角图标、默认用户头像、exe 与窗口图标 |
+| `splash.mp4` | 开屏动画 | 启动闪屏（预留） |
 
-### 1.3 自定义鼠标指针（`ui/public/cursors/miyin/pointer/` + `src/api/customCursor.ts`）
+### 1.3 自定义鼠标指针（`frontend/public/cursors/miyin/pointer/` + `frontend/src/api/customCursor.ts`）
 
 - 17 个 32px PNG：`normal-select` `link` `text-select` `precision-select` `busy` `work` `help-select` `unavailable` `move` `alternate-select` `horizontal-resize` `vertical-resize` `diagonal-resize-1/2` `handwriting` `location-select` `person-select`。
-- 机制：`customCursor.ts` 遍历样式表的 `CSSStyleRule`，把 `cursor: <关键字>` 改成 `url("/cursors/miyin/pointer/xx.png") 5 5, <关键字>`；关闭时按记录的原始值还原。开关存 `localStorage`，默认开启。
-- 移植时放到 `frontend/public/cursors/miyin/pointer/`，`main.tsx` 首帧前调用 `applyInitialCursor()`；设置页提供「启动器内使用自定义鼠标指针」开关。无需改写逻辑，只需保证所有可点击元素都走带 `cursor` 的样式（原生按钮 `cursor: pointer` 覆盖需补一条规则）。
+- 机制：`customCursor.ts` 遍历样式表的 `CSSStyleRule`，把 `cursor: <关键字>` 替换为 `url("/cursors/miyin/pointer/xx.png") 5 5, <关键字>`；关闭时按记录的原始值还原。开关存 `localStorage`，默认开启。
+- 接线：`main.tsx` 在首帧前调用 `applyInitialCursor()`；设置页提供「启动器内使用自定义鼠标指针」开关。所有可点击元素都需要带 `cursor` 的样式（原生按钮的 `cursor: pointer` 需要额外覆盖规则）。
 
-### 1.4 HMCL 静态美术（`reference/HMCL/.../assets/img/`）
+### 1.4 HMCL 静态美术（`reference/HMCL/.../assets/img/` → `frontend/public/art/`）
 
-- `icon.png / icon@2x / @4x / @8x`、`icon-title.png`、`icon-mac.png` → 应用图标、窗口标题图标（可换成弥音风图标，先留作底稿）
-- `wallpapers/2015-06-22.jpg`、`2016-02-25.jpg`、`2021-08-26.jpg` → 可选背景（和 `backdrop.jpg` 一起做「背景」设置项）
-- 模组加载器图标：`forge` `neoforge` `fabric` `legacyfabric` `quilt` `optifine` `cleanroom`（每套 @1x/@2x）→ 实例列表 / 安装向导里的加载器标识
-- 装饰图：`chest` `craft_table` `furnace` `grass` `chicken` `command` `unknown_pack` `unknown_server` `terracotta` `github` `discord` `mcmod` `mcim` → 下载页 / 实例页图标与占位图
-- `nbt/` → NBT 查看器图标（若做 NBT 页）
+- `icon.png / icon@2x / @4x / @8x`、`icon-title.png`、`icon-mac.png` → 应用图标底稿（实际使用弥音头像）
+- `wallpapers/2015-06-22.jpg`、`2016-02-25.jpg`、`2021-08-26.jpg` → 背景池（`art/wallpapers/`）
+- 模组加载器图标：`forge` `neoforge` `fabric` `legacyfabric` `quilt` `optifine` `cleanroom`（每套 @1x/@2x）→ 实例列表 / 安装向导里的加载器标识（`art/loaders/`）
+- 装饰图：`chest` `command` `craft_table` `furnace` `grass` `unknown_pack` `unknown_server` → 下载页 / 实例页图标与占位图（`art/`）
+- `nbt/` → NBT 查看器图标（若实现 NBT 页）
 
 ---
 
@@ -79,10 +80,10 @@ HMCL 三个模块：`HMCL`（456 个 Java 文件，JavaFX + JFoenix UI）、`HMC
   - 实例：`GameAdvancedListItem`（当前实例卡，点击进实例设置，滚轮切换实例，右键弹实例菜单）
   - 实例管理 `GameListPage`
   - 下载 `DownloadPage`
-  - 设置 `SettingsPage`（点它时先定位到「游戏设置」分区，再进启动器设置）
+  - 设置 `SettingsPage`（进入时先定位到「游戏设置」分区，再进启动器设置）
   - 联机 `TerracottaPage`（多人联机模组，可选）
   - 反馈/聊天（进设置页的反馈分区）
-- **首页 `MainPage`**：右下角 `launchPane` = 大号启动按钮「启动游戏」（随实例状态变文字：未选实例→「安装新游戏」等）+ 下拉菜单按钮（启动日志 / 其他操作），滚轮在实例间切换；顶部有更新气泡 / 公告卡片。
+- **首页 `MainPage`**：右下角 `launchPane` = 大号启动按钮「启动游戏」（文字随实例状态变化：未选实例时显示「安装新游戏」等）+ 下拉菜单按钮（启动日志 / 其他操作），滚轮在实例间切换；顶部有更新气泡 / 公告卡片。
 - **实例管理 `GameListPage`**：实例卡片列表（图标、名称、版本、加载器徽标、上次游玩时间），右键菜单（启动测试 / 生成启动脚本 / 重命名 / 复制 / 删除 / 补全资源 / 清理等），顶部「新建实例」「导入整合包」。
 - **实例设置 `GameInstancePage`**：页签 — 游戏设置（独立设置）、安装器列表、模组、资源包、世界/存档、Schematics、截图、服务器；右上角菜单含重命名 / 复制 / 删除 / 清洗等。
 - **下载 `DownloadPage`**：左侧分类导航
@@ -94,7 +95,7 @@ HMCL 三个模块：`HMCL`（456 个 Java 文件，JavaFX + JFoenix UI）、`HMC
 
 ### 2.2 核心能力（HMCLCore → Go 侧职责）
 
-| 领域 | HMCL 位置 | 我们要做的 |
+| 领域 | HMCL 位置 | 本项目职责 |
 | --- | --- | --- |
 | 版本清单 | `download/game/`、`download/ComponentRemoteVersion` | 拉取 Mojang `version_manifest_v2.json`，支持 BMCLAPI 等镜像源切换 |
 | 实例与版本 JSON | `game/GameInstance`、`GameInstancePatch`、`Library`、`CompatibilityRule`、`Arguments`、`RuledArgument`、`ExtractRules`、`AssetIndex`、`DownloadInfo` | 解析 version JSON / 继承（inheritsFrom）/ 补丁；库的 OS 规则、natives 分类与解压、资源索引与对象校验（SHA1） |
@@ -112,21 +113,21 @@ HMCL 三个模块：`HMCL`（456 个 Java 文件，JavaFX + JFoenix UI）、`HMC
 
 | 层 | 选择 | 理由 |
 | --- | --- | --- |
-| 桌面壳 + 后端 | **Go + Wails v2**（Windows WebView2） | 对应 HSCL 的 Tauri 形态；Go 直接写业务，Wails 提供窗口/绑定/事件/资产打包；单 exe 分发 |
-| 前端 | **React 18 + TypeScript + Vite** | 与 HSCL 控件层同构，可直接搬 `react/ui` 与 `tokens.css` |
+| 桌面壳 + 后端 | **Go + Wails v2**（Windows WebView2） | 与 HSCL 的 Tauri 形态对应；Go 承担业务逻辑，Wails 提供窗口/绑定/事件/资产打包；单 exe 分发 |
+| 前端 | **React 18 + TypeScript + Vite** | 与 HSCL 控件层同构，可复用 `react/ui` 与 `tokens.css` |
 | 状态 | 轻量自写 Context/Hooks（沿用 HSCL `AppState` 风格） | 不引入重依赖 |
-| 配置 | JSON（`%APPDATA%/MinecraftMiyinLauncher/` 或绿色版同目录） | 与 HMCL 类似，便携 |
-| 工具链 | Go 1.27（已装）、Node 24、pnpm 11.21；Wails CLI 需安装 | — |
+| 配置 | JSON（隐藏目录 `.miyin/`，与 `.minecraft/` 同级） | 与 HMCL 类似，便携 |
+| 工具链 | Go 1.27、Node 24、pnpm 11；Wails CLI 需自行安装（`go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.4`） | — |
 
-> 备选：若 Wails CLI 安装受阻，可退到「Go HTTP/WS 本地服务 + 系统 WebView2 窗口（go-webview2）」或「Go 后端 + Tauri 壳」。默认走 Wails v2。
-
-### 3.1 目录结构（规划）
+### 3.1 目录结构
 
 ```text
 MinecraftMiYinLauncher/
 ├─ .gitignore
 ├─ reference/HMCL/            # 只读参考，已忽略
-├─ docs/PLAN.md
+├─ docs/PLAN.md               # 实现规划
+├─ docs/INSTALL.md            # 原版安装系统设计
+├─ docs/LAUNCH.md             # 启动系统设计
 ├─ main.go                    # Wails 入口
 ├─ app.go                     # 绑定层：把 internal/* 暴露给前端
 ├─ wails.json
@@ -134,75 +135,81 @@ MinecraftMiYinLauncher/
 ├─ internal/
 │   ├─ config/                # 启动器配置、路径、主题、指针开关
 │   ├─ game/                  # 实例、版本 JSON、继承/补丁、库与 OS 规则、资源索引
-│   ├─ download/              # 版本清单、镜像源（Mojang/BMCLAPI）、并发下载、校验
-│   ├─ launch/                # 启动参数拼接、占位符、进程管理、日志流
-│   ├─ java/                  # Java 探测、版本解析、JRE 下载
-│   ├─ auth/                  # 离线 / 微软 OAuth / authlib-injector
-│   ├─ modloader/             # forge / neoforge / fabric / quilt / optifine 安装
-│   ├─ modpack/               # mrpack / curse / multimc 导入导出
-│   ├─ addon/                 # mods / resourcepacks / saves / servers 扫描
-│   └─ update/                # 启动器自更新（后期）
+│   ├─ download/              # 多线程分片下载引擎、断点续传、重试、sha1 校验
+│   ├─ install/               # 原版安装流水线（清单、版本 JSON、库、natives、资源）
+│   ├─ launch/                # 启动参数装配、占位符、进程管理、日志流、崩溃分析
+│   ├─ java/                  # Java 探测、版本解析
+│   ├─ auth/                  # 离线账号（M5 起加微软 OAuth / authlib-injector）
+│   ├─ update/                # 启动器自更新
+│   └─ version/               # 启动器版本号
 ├─ frontend/
 │   ├─ index.html
 │   ├─ src/
 │   │   ├─ main.tsx
 │   │   ├─ api/               # bridge（Wails 调用封装）+ demo 演示后端 + types
-│   │   ├─ ui/                # 从 HSCL 搬来的控件层 + 样式
-│   │   ├─ styles/            # tokens.css / base.css / ripple.css
-│   │   ├─ app/               # AppShell / TitleBar / Sidebar / Dialogs / Toast
+│   │   ├─ ui/                # 控件层 + 样式
+│   │   ├─ styles/            # tokens.css / base.css / glass.css / ripple.css
+│   │   ├─ app/               # AppShell / TitleBar / Sidebar / LaunchPane / FloatingMenu / ErrorBoundary
 │   │   ├─ state/             # 账号、实例、下载、设置等 hooks
-│   │   └─ views/             # home / instances / instance / download / accounts / settings
+│   │   └─ views/             # home / instances / instance / download / accounts / settings / launch
 │   └─ public/
-│       ├─ miyin/             # wink chibi portrait cry
+│       ├─ miyin/             # wink / portrait / cry / avatar
 │       ├─ cursors/miyin/pointer/
-│       ├─ backdrop.jpg
+│       ├─ backgrounds/       # 弥音插画 3 张 + 忘却的旋律 4 张
 │       ├─ splash.mp4
-│       └─ art/               # HMCL + 弥音静态美术（wallpapers、加载器图标、装饰图）
+│       └─ art/               # HMCL 静态美术（wallpapers、loaders、装饰图）
 └─ build/                     # 图标与打包资源
 ```
+
+待补的包（M5）：`internal/modloader/`、`internal/modpack/`、`internal/addon/`。
 
 ---
 
 ## 4. 实施步骤（里程碑）
 
 ### M0 · 脚手架与资产搬运
-1. 初始化 Go module + Wails v2 项目（`wails init -n MinecraftMiYinLauncher -t react-ts` 或手工搭）。
-2. 新建 `frontend/`，从 HSCL 复制：`react/ui/*`、`styles/tokens.css`、`styles/base.css`、`ripple.css`、`api/customCursor.ts`、`customCursor.test.ts`。
-3. 复制弥音资产：`miyin/*.png`、`cursors/miyin/pointer/*.png`、`backdrop.jpg`、`开屏动画.mp4`；按需从 `reference/HMCL/.../assets/img/` 复制壁纸、加载器图标、装饰图到 `frontend/public/art/`。
-4. `main.tsx` 首帧前调用 `applyInitialCursor()`，`AppShell` 骨架 + 演示数据模式（不依赖 Go 也能在浏览器 `pnpm dev` 看界面）。
-- **验收**：`pnpm dev` 能看到带弥音背景/立绘/自定义指针的启动器外壳；`wails dev` 能起窗口。
+> 状态：**已完成**。
+
+1. 初始化 Go module + Wails v2 项目（`wails init -n MinecraftMiYinLauncher -t react-ts` 或手工搭建）。
+2. 新建 `frontend/`，复用 HSCL 的 `react/ui/*`、`styles/tokens.css`、`styles/base.css`、`ripple.css`、`api/customCursor.ts`、`customCursor.test.ts`。
+3. 复制弥音资产：`miyin/*.png`、`cursors/miyin/pointer/*.png`、`splash.mp4`；按需从 `reference/HMCL/.../assets/img/` 复制壁纸、加载器图标、装饰图到 `frontend/public/art/`。
+4. `main.tsx` 首帧前调用 `applyInitialCursor()`，`AppShell` 骨架 + 演示数据模式（不依赖 Go 也可在浏览器 `pnpm dev` 预览界面）。
+- **验收**：`pnpm dev` 可见带弥音背景/立绘/自定义指针的启动器外壳；`wails dev` 能启动窗口。
 
 ### M1 · 外壳与导航（复刻 HMCL 布局）
+> 状态：**已完成**。
+
 1. 自绘标题栏（标题图标 + 标题 + 最小化/最大化/关闭，支持拖动、双击最大化、边缘缩放）。
 2. 左侧导航栏（分类：账号 / 实例 / 设置），条目：账号卡、当前实例卡、实例管理、下载、启动器设置（→ 联机可选）。
-3. 中央页面切换（淡入/滑动过渡），右下角悬浮 `launchPane`（大启动按钮 + 下拉菜单，滚轮切实例）。
-4. 主题：浅/深色（`data-theme`），持久化；toast / sheet / 右键菜单基础件。
-5. 设置页加「启动器内使用自定义鼠标指针」开关（默认开），联动 `customCursor.ts`。
+3. 中央页面切换（淡入/滑动过渡），右下角悬浮 `launchPane`（大启动按钮 + 下拉菜单，滚轮切换实例）。
+4. 主题：固定夜间调色（`data-theme`），持久化；toast / sheet / 右键菜单基础件。
+5. 设置页加「启动器内使用自定义鼠标指针」开关（默认开启），联动 `customCursor.ts`。
 - **验收**：界面结构与 HMCL 首页一致；所有可点击控件显示弥音指针，关闭开关后恢复系统指针。
 
 ### M2 · 配置、实例与账号（无网络也能用）
+> 状态：**已完成**。
+
 1. `internal/config`：启动器配置文件（游戏目录、Java 路径、全局内存/JVM 参数、主题、语言、指针开关、镜像源）。
 2. `internal/game`：扫描 `versions/` 目录下每个版本文件夹（`<id>.json` + `<id>.jar`），生成实例列表；实例元数据（最后游玩、图标、加载器识别）；支持重命名 / 复制 / 删除 / 打开目录。
-3. 实例管理页 + 实例设置页页签骨架（先接 模组 / 资源包 / 存档 / 服务器 / 截图 扫描，mods 启用禁用即改后缀）。
+3. 实例管理页 + 实例设置页页签骨架（模组 / 资源包 / 存档 / 服务器 / 截图 扫描，mods 启用禁用即改后缀）。
 4. `internal/auth`：离线账号（UUID v3 / MD5 规则）创建、切换、编辑、删除；账号列表页。
 5. 游戏设置页：Java 选择（先手动 + 系统扫描）、内存滑块、JVM 参数、窗口大小。
-- **验收**：能新建离线账号、管理实例列表、切换主题与指针、重启后配置保留。
+- **验收**：可新建离线账号、管理实例列表、切换主题与指针，重启后配置保留。
 
 ### M3 · 下载与安装引擎
+> 状态：**已完成**。
+
 1. `internal/download`：HTTP 客户端（重试、断点、进度事件）、镜像源（官方 / BMCLAPI）、并发下载队列、SHA1 校验、缓存。
 2. 版本清单拉取与缓存；版本列表（正式版/快照/远古版 + 过滤）。
 3. 原版安装流水线：版本 JSON → 客户端 jar → 库（含 OS/arch 规则）→ 资源索引 → 资源对象（按需/全部）→ natives 解压。
 4. 下载任务中心：进度条（`Progress`）、详情、取消、失败重试；任务日志。
 5. 安装向导（新建实例）：选择版本 → 实例名 → 确认 → 安装完成。
-- **验收**：能下载并安装一个原版版本（如 1.20.1），目录结构与官方启动器兼容。
+- **验收**：可下载并安装一个原版版本（如 1.20.1），目录结构与官方启动器兼容。
 
 ### M4 · 启动
-> 状态：**后端已完成**（`internal/java`、`internal/launch`、`app.go` 绑定与事件、`docs/LAUNCH.md`）；
-> 已完成（后端 `internal/java`、`internal/launch` + 前端接线 + 日志窗口/崩溃窗口；事件契约见 `docs/LAUNCH.md` §7；已真机实测 1.7.10 离线启动进游戏）。
+> 状态：**已完成**（`internal/java`、`internal/launch` + 前端接线 + 日志窗口 / 崩溃窗口；事件契约见 `docs/LAUNCH.md` §7；已真机验证 1.7.10 离线启动进入游戏）。
 
-1. ✅ `internal/java`：Windows 注册表（`reg query`，只用标准库）与常见路径扫描 Java，解析版本与架构
-   （release 文件 → `java -version`），按游戏要求的 Java 主版本选择（精确匹配、多版本取最高、
-   自定义路径优先且不静默替换）。
+1. ✅ `internal/java`：Windows 注册表（`reg query`，只用标准库）与常见路径扫描 Java，解析版本与架构（release 文件 → `java -version`），按游戏要求的 Java 主版本选择（精确匹配、多版本取最高、自定义路径优先且不静默替换）。
 2. ✅ `internal/launch`：
    - ✅ 合并 `inheritsFrom` 链（深度上限 16，环形/缺失报错），产出 classpath（去重、规则过滤、纯 natives 库剔除）；
    - ✅ natives 目录解压（清空重建，旧式 `natives` 映射 + 现代 `:natives-windows`，**按主机架构过滤**）、`java.library.path`；
@@ -211,26 +218,28 @@ MinecraftMiYinLauncher/
    - ✅ 启动进程（Windows 隐藏控制台窗口）、stdout/stderr 合并成逐行日志、退出码处理；
    - ✅ 崩溃分析：找本次新生成的 `crash-reports/*.txt` 并按 7 类线索给出中文原因（`launch:done.reason`）；
    - ✅ `GenerateScript` 生成 `.bat`（UTF-8 + `chcp 65001`，参数按 cmd 规则加引号）。
-3. ✅ 后端：日志环形缓冲（每实例 5000 行，`GetLaunchLog` 补齐早期日志）+ 启动前校验
-   （`*MissingFilesError`，报缺失数量并提示重新安装）；⏳ 前端：日志窗口（实时 tail）与崩溃窗口（配 `miyin/cry.png`）。
-- **验收**：后端可在离线账号下装配并启动原版（真机 1.7.10 目录不完整时如实报缺失文件）；
-  日志与崩溃提示的**界面**由前端按 `docs/LAUNCH.md` §7 的事件契约接入。
+3. ✅ 后端：日志环形缓冲（每实例 5000 行，`GetLaunchLog` 补齐早期日志）+ 启动前校验（`*MissingFilesError`，报缺失数量并提示重新安装）；✅ 前端：日志窗口（实时 tail）与崩溃窗口（配 `miyin/cry.png`）。
+- **验收**：离线账号下可装配并启动原版（真机验证 1.7.10 离线启动进入游戏；目录不完整时如实报缺失文件）；日志与崩溃提示的界面按 `docs/LAUNCH.md` §7 的事件契约接入。
 
 ### M5 · 加载器、账号与内容管理
+> 状态：**下一步**。
+
 1. `internal/modloader`：Fabric / Quilt / LegacyFabric（profile JSON 生成）、Forge / NeoForge（下载安装器并执行 `--installClient` 流程）、OptiFine；安装向导中可选加载器与版本。
 2. 微软账号登录（OAuth 设备码或本地回调）、token 刷新；authlib-injector 外置登录（下载注入器 + 服务器管理）。
 3. 整合包：`.mrpack`（Modrinth）、CurseForge zip、MultiMC 实例导入；导出整合包（含 mods / 配置）。
 4. 远程内容浏览器（模组 / 资源包 / 光影 / 世界）：Modrinth 与 CurseForge API，搜索、筛选、安装到指定实例。
 5. 实例设置里的安装器列表（可删加载器）、世界备份可选。
-- **验收**：能装 Fabric/Forge 实例、用微软账号登录、导入一个 mrpack 整合包并启动。
+- **验收**：可安装 Fabric/Forge 实例、使用微软账号登录、导入一个 mrpack 整合包并启动。
 
 ### M6 · 完善与发布
+> 状态：**进行中**（更新引擎与 QuailEgg 发布流水线已就位）。
+
 1. 更新检查与自更新（按通道）、公告卡片。
 2. Java 自动下载安装（Adoptium API）。
-3. 主题包 / 个性化（背景图选择：弥音 backdrop 或 HMCL 壁纸）、语言（中英）。
-4. NBT 查看、世界备份、Terracotta 联机等按优先级排（可后置）。
+3. 主题包 / 个性化（背景图选择：弥音插画、HMCL 壁纸、忘却的旋律、自定义图片）、语言（中英）。
+4. NBT 查看、世界备份、Terracotta 联机等按优先级排序（可后置）。
 5. 打包：应用图标（弥音）、单 exe 绿色版、版本信息、测试与文档。
-- **验收**：发布包可在干净 Windows 10/11 上运行。
+- **验收**：发布包可在干净的 Windows 10/11 上运行。
 
 ---
 
@@ -238,7 +247,7 @@ MinecraftMiYinLauncher/
 
 | 优先级 | 功能 |
 | --- | --- |
-| **P0** | 窗口外壳与导航、账号（离线）、实例管理（增删改查/复制/打开目录）、版本下载与原版安装、Java 探测、启动与日志、设置（游戏/启动器）、主题（浅/深）、自定义指针 |
+| **P0** | 窗口外壳与导航、账号（离线）、实例管理（增删改查/复制/打开目录）、版本下载与原版安装、Java 探测、启动与日志、设置（游戏/启动器）、主题（固定夜间调色）、自定义指针 |
 | **P1** | 微软登录、Fabric/Forge/NeoForge/Quilt 安装、模组/资源包/存档/服务器/截图管理、整合包导入、Java 自动下载、崩溃窗口与崩溃分析、更新检查 |
 | **P2** | 远程内容浏览（Modrinth/CurseForge）、整合包导出、authlib-injector 外置登录、OptiFine、NBT 编辑、世界备份、Terracotta 联机、主题包 |
 
@@ -247,19 +256,19 @@ MinecraftMiYinLauncher/
 ## 6. 自定义指针规格
 
 - 资源：`frontend/public/cursors/miyin/pointer/*.png`（32×32，热点 5,5）。
-- 逻辑：移植 `customCursor.ts`（`applyInitialCursor` / `setCustomCursorEnabled` / `isCustomCursorEnabled`），对 CSS 规则逐条改写，保留原关键字作回退。
+- 逻辑：`customCursor.ts`（`applyInitialCursor` / `setCustomCursorEnabled` / `isCustomCursorEnabled`），对 CSS 规则逐条改写，保留原关键字作回退。
 - 覆盖映射：default/pointer/text/crosshair/wait/progress/help/not-allowed/move/grab/alias/copy/col-resize/ew-resize/row-resize/ns-resize/nwse-resize/nesw-resize → 对应图片。
-- 补充：窗口原生按钮区域（标题栏）也要有 `cursor: pointer`；`Cursor` 指针只在 WebView 内容区生效，窗口边框由系统接管（正常）。
+- 补充：窗口原生按钮区域（标题栏）也需要 `cursor: pointer`；指针只在 WebView 内容区生效，窗口边框由系统接管。
 - 设置项：设置页「外观」分区一个开关，默认开启；变更即时生效，不重启。
 
 ---
 
-## 7. 待确认（有默认值，不阻塞开工）
+## 7. 已定默认值
 
-1. **桌面壳**：默认 Wails v2（`wails` CLI 当前未安装，M0 第一步安装）。
-2. **发布形态**：默认单 exe 便携版（配置放 exe 同目录 `data/`，可改）。
-3. **账号范围**：默认 P0 只做离线账号，微软登录放 M5。
-4. **Terracotta 联机 / NBT 编辑 / 世界备份**：默认降级到 P2。
+1. **桌面壳**：Wails v2。
+2. **发布形态**：单 exe 便携版；启动器配置放同级隐藏目录 `.miyin/`，游戏目录为同级 `.minecraft/`。
+3. **账号范围**：P0 只做离线账号，微软登录放 M5。
+4. **Terracotta 联机 / NBT 编辑 / 世界备份**：降级到 P2。
 
 ---
 

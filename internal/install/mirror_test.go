@@ -91,7 +91,7 @@ func TestMirrorURL(t *testing.T) {
 	}
 }
 
-// TestInstallWithMirrors 镜像可用时所有下载都走 BMCLAPI，不再碰官方源。
+// TestInstallWithMirrors 镜像可用时所有下载都走 BMCLAPI，不访问官方源。
 func TestInstallWithMirrors(t *testing.T) {
 	f := newFixture(t)
 	if added := f.fetcher.mirrorAll(); added == 0 {
@@ -158,8 +158,8 @@ func TestInstallMirrorAndOfficialBothFail(t *testing.T) {
 	}
 }
 
-// TestInstallMirrorAndOfficialBothFailMessage 两个源都失败时，错误文案要短且能看懂：
-// 带「镜像与官方源均下载失败」，只留两边的根因（不重复长 URL），并且仍能用
+// TestInstallMirrorAndOfficialBothFailMessage 两个源都失败时，错误文案应简短且易于理解：
+// 带「镜像与官方源均下载失败」，只保留两边的根因（不重复长 URL），并且仍能用
 // errors.Is / errors.As 追溯原始错误。
 func TestInstallMirrorAndOfficialBothFailMessage(t *testing.T) {
 	// 用一个「和真实下载器同形状」的假下载器：外层文案带 URL，根因在内层
@@ -212,7 +212,7 @@ func TestBriefError(t *testing.T) {
 	if got := briefError(errors.New("   ")); got == "" {
 		t.Fatal("文案为空时应当有兜底")
 	}
-	// 多错误（errors.Join）不再往下拆，但也不能崩。
+	// 多错误（errors.Join）不继续向下拆分，但也不能崩溃。
 	joined := errors.Join(inner, errors.New("另一个错误"))
 	if got := briefError(joined); got == "" {
 		t.Fatal("多错误也要给出非空文案")

@@ -50,7 +50,7 @@ describe("速度格式化（对齐 HMCL download.speed.*）", () => {
     expect(formatSpeed(120 * MB)).toBe("120.0 MiB/s");
   });
 
-  it("负数与非数当 0", () => {
+  it("负数与非数按 0 处理", () => {
     expect(formatSpeed(-1)).toBe("0 B/s");
     expect(formatSpeed(-1024 * 1024)).toBe("0 B/s");
     expect(formatSpeed(Number.NaN)).toBe("0 B/s");
@@ -133,7 +133,7 @@ describe("安装阶段列表", () => {
     ]);
   });
 
-  it("取消：已完成的那几行算成功，当前阶段与后面都算等待（不再是进行中）", () => {
+  it("取消：已完成的阶段视为成功，当前阶段与后续阶段均为等待", () => {
     const rows = deriveInstallStages(makeState({ status: "canceled", speed: 0 }));
     expect(rows.map((row) => row.status)).toEqual([
       "success",
@@ -144,7 +144,7 @@ describe("安装阶段列表", () => {
       "waiting",
       "waiting",
     ]);
-    // 取消后当前阶段按「等待」处理：不再显示 n/total（同还没走到的阶段）
+    // 取消后当前阶段按「等待」处理：不显示 n/total（与尚未到达的阶段一致）
     expect(rows[3].detail).toBe("");
   });
 

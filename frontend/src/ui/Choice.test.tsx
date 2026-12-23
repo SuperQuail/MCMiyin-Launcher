@@ -5,8 +5,8 @@ import { describe, expect, it } from "vitest";
 import { Choice } from "./Choice";
 
 /**
- * Choice 的结构必须是**原生 radio**（无障碍与键盘行为白给），样式才做成段落按钮。
- * 这里钉住三件事：有几个 radio、选中的是哪个、禁用是否传下去。
+ * Choice 的结构必须是**原生 radio**（自带无障碍与键盘支持），外观呈现为段落按钮。
+ * 这里固定三件事：radio 的数量、选中的是哪一项、禁用状态是否传递。
  */
 function render(props: Parameters<typeof Choice<string>>[0]): HTMLFieldSetElement {
   const host = document.createElement("div");
@@ -22,7 +22,7 @@ describe("Choice", () => {
     { value: "rename", label: "重命名后导入", hint: "两个版本并存" },
   ];
 
-  it("渲染成一排原生 radio，选中的那个带 checked", () => {
+  it("渲染为一组原生 radio，选中项带 checked", () => {
     const fieldset = render({ value: "rename", options, onChange: () => {} });
     const radios = fieldset.querySelectorAll("input[type=radio]");
     expect(radios).toHaveLength(2);
@@ -30,7 +30,7 @@ describe("Choice", () => {
     expect((radios[1] as HTMLInputElement).checked).toBe(true);
   });
 
-  it("选中的那个带高亮类，另一个没有", () => {
+  it("选中项带高亮类，其他项没有", () => {
     const fieldset = render({ value: "overwrite", options, onChange: () => {} });
     const labels = fieldset.querySelectorAll("label.choice__option");
     expect(labels[0].className).toContain("choice__option--on");
@@ -45,7 +45,7 @@ describe("Choice", () => {
     }
   });
 
-  it("给了 hint 就渲染在下面", () => {
+  it("提供 hint 时渲染在下方", () => {
     const fieldset = render({ value: "overwrite", options, onChange: () => {}, label: "版本冲突", hint: "两个版本各自启用互不影响" });
     expect(fieldset.querySelector("legend")?.textContent).toBe("版本冲突");
     expect(fieldset.querySelector(".choice__foot")?.textContent).toBe("两个版本各自启用互不影响");

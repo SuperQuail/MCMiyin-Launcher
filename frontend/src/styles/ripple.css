@@ -1,11 +1,10 @@
 
 /* ---------- 点击波纹 ----------
  *
- * 由用户侧外壳（react/app/useShellEffects.ts）的全局 mousedown 监听插入 <span class="ripple">，
- * 位置和尺寸由 JS 按落点算；波纹放在独立的 .ripple-layer 里按目标矩形裁剪，
- * 避免目标重新渲染时丢失定位祖先。
+ * 全局 mousedown 监听在落点插入 `<span class="ripple">`，位置与尺寸由 JS 计算；
+ * 波纹放在独立的 `.ripple-layer` 中按目标矩形裁剪，避免目标重新渲染时丢失定位祖先。
  *
- * overflow: hidden —— 波纹要裁在元素圆角里，否则会溢出成方块。
+ * overflow: hidden：波纹需要裁剪在元素圆角内，否则会溢出为方块。
  */
 
 .ripple-layer {
@@ -34,8 +33,8 @@
 
 /* ---------- 页面切换 ----------
  *
- * mode="out-in"：旧的先走、新的再来，两边都淡一下并轻微位移，
- * 免得页面像被"啪"地换掉。位移方向统一往上，读起来是"往下翻"。
+ * 成对的进入 / 离开过渡类：离开的页面先淡出并轻微上移，进入的页面随后淡入，
+ * 位移方向统一向上。
  */
 .view-enter-active {
   transition: opacity 0.2s ease, transform 0.24s cubic-bezier(0.2, 0.8, 0.3, 1);
@@ -60,7 +59,7 @@
     display: none;
   }
 
-  /* 悬停抬起由各组件自己的 :hover 负责，这里只负责在减少动效时按住它 */
+  /* 悬停抬起由各组件自身的 :hover 负责，这里只在减少动效时取消 */
   .slot:hover,
   .variant:hover {
     transform: none;

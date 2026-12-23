@@ -26,7 +26,7 @@ const (
 	// copyBufferSize 是单次读写缓冲区大小。
 	copyBufferSize = 32 << 10
 
-	// 续传 sidecar 的周期落盘间隔：崩溃后最多丢这么多进度。
+	// 续传 sidecar 的周期落盘间隔：崩溃后最多丢失该时长的进度。
 	sidecarSaveInterval = 2 * time.Second
 
 	// maxRedirects 是允许的最大重定向次数：对齐 HMCL FetchTask（重定向超过 20 次
@@ -89,8 +89,8 @@ func newEngine(s Settings, proxy func(*http.Request) (*url.URL, error)) *engine 
 		MaxIdleConns:          maxIdleConns,
 		MaxIdleConnsPerHost:   maxIdleConnsPerHost,
 		// 不自动升级 HTTP/2：多路复用会把并发 Range 请求挤到同一条连接上，
-		// 多线程下载就退化成单连接了。（DialContext 非空 + 这里为 false 已足够
-		// 关掉自动升级。）
+		// 多线程下载会退化为单连接。（DialContext 非空且此处为 false 已足以
+		// 关闭自动升级。）
 		ForceAttemptHTTP2: false,
 	}
 	return &engine{
@@ -119,7 +119,7 @@ func (e *engine) closeIdle() {
 // attempts 返回单个请求（首请求或分片）最多尝试几次。
 //
 // 语义对齐 HMCL FetchTask 的「每个候选源重试 retry 次」（attemptsLimit = retry + 1）；
-// HMCL 的 DEFAULT_RETRY 是 5，我们把重试次数做成可配置项（Settings.Retries，默认 3，
+// HMCL 的 DEFAULT_RETRY 是 5，本实现把重试次数做成可配置项（Settings.Retries，默认 3，
 // 见 AGENTS「多线程下载器设置」）。
 func (e *engine) attempts() int {
 	return max(e.settings.Retries, 0) + 1
@@ -146,7 +146,7 @@ func (e *engine) newRequest(ctx context.Context, rawURL string) (*http.Request, 
 // 对应 HMCL FetchTask：连接超时与读取超时都取 NetworkUtils.TIMEOUT（10 秒）。
 // Go 的 http.Response.Body 没有 setReadTimeout，所以这里给每次请求派生一个可取消
 // 的 context：读取空闲超过 readIdleTimeout 就取消它，阻塞中的 Read 会立刻返回错误；
-// 正常读完的响应体在 Close 时才释放 context（连接照旧回连接池复用）。
+// 正常读完的响应体在 Close 时才释放 context（连接仍回连接池复用）。
 func (e *engine) do(ctx context.Context, rawURL string, setHeader func(*http.Request)) (*http.Response, error) {
 	reqCtx, cancel := context.WithCancel(ctx)
 	req, err := e.newRequest(reqCtx, rawURL)
@@ -223,12 +223,12 @@ type probeInfo struct {
 	// etag / modified 是服务器给出的校验器，用于判断续传是否仍然有效。
 	etag     string
 	modified string
-	// reuse 是还没读过的 200 响应：小文件/不支持 Range 时它就是完整内容，单线程
-	// 路径直接流式写盘，不再发第二个请求。
+	// reuse 是尚未读取的 200 响应：小文件 / 不支持 Range 时它就是完整内容，单线程
+	// 路径直接流式写盘，无需再次请求。
 	reuse *http.Response
 }
 
-// takeReuse 取走可复用的响应体（取走后 probeInfo 不再负责关闭它）。
+// takeReuse 取走可复用的响应体（取走后由调用方负责关闭）。
 func (p *probeInfo) takeReuse() *http.Response {
 	resp := p.reuse
 	p.reuse = nil
@@ -262,8 +262,8 @@ func (e *engine) fetch(ctx context.Context, rawURL, dest, sha1Hex string, onProg
 	}
 	sha1Hex = strings.ToLower(strings.TrimSpace(sha1Hex))
 
-	// 目标文件已存在且摘要一致：直接成功，一个请求都不发——安装时能省掉
-	// 成千上万个已经下好的资源文件的重复下载。
+	// 目标文件已存在且摘要一致：直接成功，不发起任何请求——安装时可省掉
+	// 成千上万个已下载资源文件的重复下载。
 	if sha1Hex != "" {
 		if fi, err := os.Stat(dest); err == nil && fi.Mode().IsRegular() {
 			if sum, _, herr := hashFileSHA1(dest); herr == nil && sum == sha1Hex {
@@ -277,9 +277,9 @@ func (e *engine) fetch(ctx context.Context, rawURL, dest, sha1Hex string, onProg
 
 	// 期望长度：首请求拿到 Content-Length 时按它校验，未知时（-1）跳过长度校验。
 	//
-	// 镜像节点之间缓存不一致（特别是 BMCLAPI 上更新频繁的版本清单）时，首请求看到
-	// 的长度可能和后续分片请求看到的不一样：分片请求会收到 416 或总长度对不上。
-	// 这时把暂存全部作废、重新请求再下一遍，而不是直接失败。
+	// 镜像节点之间缓存不一致（尤其是 BMCLAPI 上更新频繁的版本清单）时，首请求看到的
+	// 长度可能与后续分片请求不同：分片请求会收到 416 或总长度不匹配。
+	// 此时作废全部暂存、重新请求下载，而非直接失败。
 	const maxResourceRestarts = 2
 
 	var (
@@ -307,7 +307,7 @@ func (e *engine) fetch(ctx context.Context, rawURL, dest, sha1Hex string, onProg
 			// 大文件（且开着多线程）：按 ChunkSize 切片并发下载。
 			err = e.downloadChunked(ctx, rawURL, dest, pr, sha1Hex, p)
 			if errors.Is(err, errRangeIgnored) {
-				// 首请求说支持 Range、真正取分片时却返回 200：清掉暂存，退回单线程整包下载。
+				// 首请求声明支持 Range、实际取分片时却返回 200：清除暂存，退回单线程整包下载。
 				_ = discardStaging(dest)
 				expected = -1
 				p.setDone(0)
@@ -382,7 +382,7 @@ func (e *engine) open(ctx context.Context, rawURL string) (*probeInfo, error) {
 				return info, nil
 			}
 			// 小文件 / 不支持 Range / 长度未知：这份 200 响应体就是完整内容，
-			// 留给单线程路径直接流式写盘（不再发第二个请求）。
+			// 留给单线程路径直接流式写盘（无需再次请求）。
 			info.reuse = resp
 			return info, nil
 
@@ -406,8 +406,8 @@ func (e *engine) open(ctx context.Context, rawURL string) (*probeInfo, error) {
 				lastErr = httpStatusError(code)
 				continue
 			}
-			// 4xx 之类的永久错误不再重试（对齐 HMCL FetchTask：404 直接
-			// FileNotFoundException，不会对同一个地址再试）。
+			// 4xx 之类的永久错误不重试（对齐 HMCL FetchTask：404 直接抛出
+			// FileNotFoundException，不对同一地址重试）。
 			return nil, permanentError{httpStatusError(code)}
 		}
 	}
@@ -539,7 +539,7 @@ func (r *chunkRun) saveState(syncFile bool) error {
 	return saveSidecar(r.sidePath, sc)
 }
 
-// run 起 workers 个并发 worker 跑完所有未完成的分片。
+// run 启动 workers 个并发 worker 处理所有未完成的分片。
 func (r *chunkRun) run(ctx context.Context) error {
 	pending := make([]*chunk, 0, len(r.chunks))
 	for _, c := range r.chunks {
@@ -572,14 +572,14 @@ func (r *chunkRun) run(ctx context.Context) error {
 			firstErr = err
 		case errors.Is(err, errRangeIgnored) && !errors.Is(firstErr, errRangeIgnored) &&
 			!errors.Is(firstErr, errResourceChanged):
-			// 「服务器忽略 Range」比其他错误更有用：它能降级成整包下载救回来。
+			// 「服务器忽略 Range」比其他错误更有价值：可降级为整包下载并恢复。
 			firstErr = err
 		}
 		mu.Unlock()
 		cancel()
 	}
 
-	// 周期落盘续传状态：崩溃或断电后最多丢 sidecarSaveInterval 的进度。
+	// 周期落盘续传状态：崩溃或断电后最多丢失 sidecarSaveInterval 期间的进度。
 	stopSaver := make(chan struct{})
 	saverDone := make(chan struct{})
 	go func() {
@@ -631,7 +631,7 @@ func (r *chunkRun) run(ctx context.Context) error {
 	<-saverDone
 
 	if firstErr != nil {
-		// 把当前进度写进 sidecar 供下次续传：Pause 会等这里跑完才返回，所以
+		// 把当前进度写入 sidecar 供下次续传：Pause 会等此处执行完才返回，因此
 		// 返回之后 .part.json 一定存在。
 		_ = r.saveState(true)
 		return firstErr
@@ -645,8 +645,8 @@ func (r *chunkRun) run(ctx context.Context) error {
 
 // fetchChunk 下载单个分片的剩余区间，写到文件对应偏移。
 //
-// 重试计数只统计「没有实质进展」的失败：服务器把区间截短（很多 CDN 单次最多给
-// 几 MB）时会继续下一个往返而不消耗重试次数，只有反复拿到 5xx/断流才真正耗尽
+// 重试计数只统计「没有实质进展」的失败：服务器将区间截短（许多 CDN 单次最多返回
+// 几 MB）时会继续下一个往返而不消耗重试次数，只有反复遇到 5xx 或断流才真正耗尽
 // 重试预算。
 func (e *engine) fetchChunk(ctx context.Context, rawURL string, c *chunk, f *os.File, p *progress, total int64) error {
 	attempts := e.attempts()
@@ -692,7 +692,7 @@ func (e *engine) fetchChunk(ctx context.Context, rawURL string, c *chunk, f *os.
 		case http.StatusPartialContent:
 			// 继续往下校验 Content-Range 并复制。
 		case http.StatusOK:
-			// 首请求说支持 Range、真正取分片时又忽略：不能把整包数据写到中间偏移上。
+			// 首请求声明支持 Range、实际取分片时却忽略：不能把整包数据写到中间偏移上。
 			_ = resp.Body.Close()
 			return errRangeIgnored
 		default:
@@ -716,7 +716,7 @@ func (e *engine) fetchChunk(ctx context.Context, rawURL string, c *chunk, f *os.
 			continue
 		}
 		if gotTotal >= 0 && gotTotal != total {
-			// 远程资源总长度和探测时不一样了。
+			// 远程资源总长度与探测时不一致。
 			_ = resp.Body.Close()
 			return errResourceChanged
 		}
@@ -743,7 +743,7 @@ func (e *engine) fetchChunk(ctx context.Context, rawURL string, c *chunk, f *os.
 
 // downloadSingle 用单连接整包流式下载（对齐 HMCL FileDownloadTask 的默认路径）。
 //
-// 首请求（open）已经把那份 200 响应留在 pr.reuse 里时直接复用，不再发第二个请求；
+// 首请求（open）已把那份 200 响应留在 pr.reuse 里时直接复用，无需再次请求；
 // 服务器不支持 Range、长度未知、关闭多线程、或者分片路径降级时都走这里。
 func (e *engine) downloadSingle(ctx context.Context, rawURL, dest string, pr *probeInfo, p *progress) error {
 	partPath, sidePath := stagingPaths(dest)
@@ -757,9 +757,9 @@ func (e *engine) downloadSingle(ctx context.Context, rawURL, dest string, pr *pr
 			_ = f.Close()
 		}
 	}()
-	// 单流下载会把 .part 清空重写，上一次分片下载留下的 sidecar 就不再描述这份内容了：
-	// 必须一并删掉，否则下次分片续传会按过期的分片进度跳过其实还没写的区间。
-	// （用户中途把「多线程」开关切来切去时就会碰到这种组合。）
+	// 单流下载会清空重写 .part，上一次分片下载留下的 sidecar 与这份内容已不对应：
+	// 必须一并删除，否则下次分片续传会按过期的分片进度跳过尚未写入的区间。
+	// （用户中途切换「多线程」开关时会出现这种组合。）
 	_ = os.Remove(sidePath)
 
 	p.setTotal(pr.total)
@@ -817,7 +817,7 @@ func (e *engine) downloadSingle(ctx context.Context, rawURL, dest string, pr *pr
 			lastErr = cerr
 			continue
 		}
-		// 服务器给了 Content-Length 就得下满，少了说明连接被截断
+		// 服务器给出 Content-Length 就必须下载满，缺少说明连接被截断
 		// （对齐 HMCL FetchTask 的 "Unexpected file size" 校验）。
 		if pr.total >= 0 && written != pr.total {
 			lastErr = fmt.Errorf("文件长度不符：期望 %d 字节，实际收到 %d 字节", pr.total, written)
@@ -838,7 +838,7 @@ func (e *engine) downloadSingle(ctx context.Context, rawURL, dest string, pr *pr
 
 // finalize 校验长度与 sha1，通过后把 .part 原子 rename 成 dest 并清理 sidecar。
 //
-// expectedSize < 0 表示长度未知（单线程整包下载）。校验不通过时会删掉暂存的
+// expectedSize < 0 表示长度未知（单线程整包下载）。校验不通过时会删除暂存的
 // .part，避免下次续传拼出错误文件；dest 全程不被触碰。
 func finalize(dest, partPath, sidePath, sha1Hex string, expectedSize int64) error {
 	if expectedSize >= 0 {
@@ -917,13 +917,13 @@ func copyToFile(body io.Reader, f *os.File, off int64, p *progress, buf []byte) 
 	}
 }
 
-// errRangeIgnored 表示服务器在首请求里声明支持 Range，真正取分片时却返回了 200
+// errRangeIgnored 表示服务器在首请求中声明支持 Range，实际取分片时却返回了 200
 // （整包响应）。这时不能把整包数据写到中间偏移，要让上层退回单线程整包下载。
 var errRangeIgnored = errors.New("服务器忽略了 Range 请求")
 
 // errResourceChanged 表示下载过程中远程资源的大小发生了变化（典型场景：镜像
-// 节点之间缓存不一致，首请求和分片请求落到了不同版本的文件）。这时已下载的
-// 分片不可信，上层会清空暂存并重新请求后再下一遍。
+// 节点之间缓存不一致，首请求与分片请求落到了不同版本的文件）。此时已下载的
+// 分片不可信，上层会清空暂存并重新发起下载。
 var errResourceChanged = errors.New("远程资源已变化")
 
 // permanentError 标记重试没有意义的错误（写盘失败、4xx 等）。
@@ -932,7 +932,7 @@ type permanentError struct{ err error }
 func (e permanentError) Error() string { return e.err.Error() }
 func (e permanentError) Unwrap() error { return e.err }
 
-// isPermanent 判断错误是否属于「重试也没用」。
+// isPermanent 判断错误是否属于「重试无意义」的情况。
 func isPermanent(err error) bool {
 	var pe permanentError
 	return errors.As(err, &pe)
@@ -947,7 +947,7 @@ func isRetryableStatus(code int) bool {
 }
 
 // httpStatusError 构造带状态文本的 HTTP 错误（如「HTTP 404 Not Found」）：
-// 只写状态码时用户看不出 404 与 403 的区别，加上标准状态文本更好读。
+// 仅写状态码时用户无法区分 404 与 403，附上标准状态文本更易读。
 func httpStatusError(code int) error {
 	if text := http.StatusText(code); text != "" {
 		return fmt.Errorf("HTTP %d %s", code, text)

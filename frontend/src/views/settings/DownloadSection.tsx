@@ -92,8 +92,8 @@ function TaskRow({ task, speed }: { task: DownloadTask; speed: number }) {
 /**
  * 设置页的「下载」分区：多线程下载器配置 + 自定义链接下载 + 任务列表。
  *
- * 任务列表来自后端 `ListDownloads` 与 `download:update` 事件（状态在 AppState 里），
- * 所有操作都是「调后端 → 后端推事件 → 列表跟着更新」。
+ * 任务列表来自后端 `ListDownloads` 与 `download:update` 事件（状态在 AppState 中），
+ * 所有操作都是「调用后端 → 后端推送事件 → 列表随之更新」。
  */
 export function DownloadSection() {
   const app = useAppState();
@@ -108,7 +108,7 @@ export function DownloadSection() {
   const [touched, setTouched] = useState(false);
   const [adding, setAdding] = useState(false);
 
-  // 后端存的设置变了（刚拉回来 / 别处改了），草稿跟着走
+  // 后端设置变化（首次读取或在别处修改）时同步草稿
   useEffect(() => {
     setThreads(String(download.threads));
     setRetries(String(download.retries));
@@ -145,7 +145,7 @@ export function DownloadSection() {
     }
     setAdding(true);
     try {
-      // 保存对话框：用户取消（空串）就到此为止
+      // 保存对话框：用户取消时返回空串，此时中止
       const dest = await app.pickDownloadFile(fileNameFromUrl(target));
       if (!dest) return;
       await app.addCustomDownload(target, dest);

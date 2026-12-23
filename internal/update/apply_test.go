@@ -117,7 +117,7 @@ func TestFindPayloadRejectsMissingExe(t *testing.T) {
 
 // 对应 apply.rs 的 a_package_with_only_the_cli_is_rejected。
 func TestFindPayloadRejectsCLIOnlyPackage(t *testing.T) {
-	// 真事故：更新包里只有 CLI 时，它会被当成新启动器。
+	// 更新包中只有 CLI 时，它会被当作新启动器。
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "miyin-cli.exe"), []byte("stub"), 0o644); err != nil {
 		t.Fatalf("写文件: %v", err)

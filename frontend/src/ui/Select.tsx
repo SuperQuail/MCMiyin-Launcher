@@ -12,13 +12,13 @@ export interface SelectOption {
 }
 
 /**
- * 项目自己的下拉。
+ * 下拉选择。
  *
- * **弹层挂在 document.body 上（portal）+ position: fixed** —— 不能放在触发器里面：
- * 它在滚动容器（比如组详情那份文件列表）里会被裁掉，容器一滚动位置也会错。
- * 坐标按触发器的屏幕矩形算，空间不够就往上翻。
+ * **弹层 portal 到 document.body + position: fixed**：不能放在触发器内部，
+ * 否则在滚动容器中会被裁剪，容器滚动时位置也会偏移。
+ * 坐标按触发器的屏幕矩形计算，空间不足时向上翻转。
  *
- * 只做用得上的：点开、选中、点外面关、Esc 关、上下键移动、Enter 选。
+ * 支持的操作：展开、选中、点击外部关闭、Esc 关闭、上下键移动、Enter 确认。
  */
 export function Select({
   value,

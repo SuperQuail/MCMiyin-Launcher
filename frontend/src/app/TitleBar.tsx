@@ -31,14 +31,14 @@ function WinButton({
  *
  * 窗口是**无边框**的（`Frameless: true`，见 main.go），所以最小化 / 最大化 / 关闭
  * 得自己画。Wails v2 靠 CSS 变量 `--wails-draggable` 决定哪块能拖：
- * 整条标题栏是 `drag`，窗口按钮那几块改成 `no-drag`，否则按钮点不动。
+ * 整条标题栏是 `drag`，窗口按钮区域为 `no-drag`，否则按钮无法点击。
  *
- * 图标是弥音头像（`/miyin/avatar.png`）—— 不用 HMCL 的 logo。
+ * 图标是弥音头像（`/miyin/avatar.png`），不使用 HMCL 的 logo。
  * 浏览器演示模式下窗口命令是空操作，按钮照常显示。
  *
- * 窗口按钮左边是更新按钮：**只有检查到有可更新的版本时才出现**，
- * 没有更新时那一块什么都不画。点它直接走完整更新流程
- * （未下载 → 下载并显示进度；已下载 → 重启安装）。
+ * 窗口按钮左侧是更新按钮：**仅在检查到可更新版本时出现**，
+ * 没有更新时不渲染任何内容。点击后执行完整更新流程
+ * （未下载则下载并显示进度，已下载则重启安装）。
  */
 export function TitleBar({ title }: { title: string }) {
   const app = useAppState();
@@ -92,7 +92,7 @@ export function TitleBar({ title }: { title: string }) {
       className="titlebar"
       style={drag}
       onDoubleClick={(event) => {
-        // 双击按钮区不该顺带把窗口最大化
+        // 双击按钮区域不应触发窗口最大化
         if ((event.target as HTMLElement | null)?.closest(".winctl, .titlebar__update")) return;
         toggleMaximise();
       }}

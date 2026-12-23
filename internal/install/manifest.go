@@ -75,7 +75,7 @@ func (m manifestFile) find(versionID string) (manifestEntry, bool) {
 	return manifestEntry{}, false
 }
 
-// summary 转成对外的 Manifest（丢掉内部才需要的 sha1）。
+// summary 转成对外的 Manifest（去除仅内部使用的 sha1）。
 func (m manifestFile) summary() Manifest {
 	out := Manifest{
 		Latest:   m.Latest,
@@ -94,7 +94,7 @@ func (m manifestFile) summary() Manifest {
 }
 
 // ListVersions 拉取版本清单，解析后返回；同时把原始 JSON 缓存到
-// <GameDir>/versions/.manifest.json（目录不存在会自动创建）。
+// <GameDir>/versions/.manifest.json（目录不存在时自动创建）。
 //
 // UseMirrors 为 true 时同样优先走 BMCLAPI 镜像，失败回退官方地址。
 func (i *Installer) ListVersions(ctx context.Context) (Manifest, error) {
@@ -111,7 +111,7 @@ func (i *Installer) ListVersions(ctx context.Context) (Manifest, error) {
 // fetchManifest 下载并解析版本清单，同时刷新磁盘缓存。
 //
 // 下载先落到临时文件，解析成功后才改名成缓存文件，避免一次失败的拉取
-// 把上一次可用的缓存冲掉。镜像返回的内容解析失败（例如镜像节点缓存不一致）
+// 覆盖上一次可用的缓存。镜像返回的内容解析失败（例如镜像节点缓存不一致）
 // 同样视为失败并回退官方地址。
 func (i *Installer) fetchManifest(ctx context.Context) (manifestFile, error) {
 	cachePath := filepath.Join(i.GameDir, "versions", manifestCacheName)

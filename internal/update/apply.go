@@ -12,11 +12,11 @@ import (
 
 // 落地更新：下载 -> 解开 -> 生成替换脚本 -> 由调用方退出程序。
 //
-// # 为什么要脚本
+// # 为什么需要脚本
 //
-// Windows 上**不能覆盖正在运行的 exe**。所以流程是：把新 exe 先放好，
-// 写一个 `.cmd`，它等主程序退出后重试拷贝、再启动新版本，最后删掉自己。
-// 这是绿色版软件的标准做法，也避免了往系统里装任何东西。
+// Windows 上不能覆盖正在运行的 exe。因此流程是：先放好新 exe，
+// 写一个 `.cmd`，它等主程序退出后重试拷贝、启动新版本，最后删除自身。
+// 这是绿色版软件的常规做法，也避免向系统安装任何组件。
 
 // Staged 是下载并解开好的更新，等用户点头就能换上去。
 type Staged struct {
@@ -35,9 +35,9 @@ type Staged struct {
 	Bytes int64  `json:"bytes"`
 }
 
-// startUpdateScript 起一个独立进程跑替换脚本。
+// startUpdateScript 启动独立进程执行替换脚本。
 //
-// 做成变量是为了测试能替掉它：真的弹一个 cmd 出来没法在测试里收场。
+// 定义为变量以便测试替换：真实启动 cmd 进程无法在测试中收尾。
 var startUpdateScript = launchScript
 
 // UpdatesDir 是更新暂存目录：`<dataDir>/temp/updates`。
@@ -47,8 +47,8 @@ func UpdatesDir(dataDir string) string {
 
 // Stage 下载一个发行包并解开，返回待安装的东西。
 //
-// version 只用来给目录命名；解压完会**从包里找出真正的 exe**，
-// 因为用户机器上的启动器可能是任意名字（甚至被改过名），不能写死。
+// version 只用于目录命名；解压后从包中找出真正的 exe，
+// 因为用户机器上的启动器可能使用任意名称（甚至被改名），不能写死。
 func Stage(asset ReleaseAsset, settings NetworkSettings, dataDir, version string, reporter Reporter) (Staged, error) {
 	root := filepath.Join(UpdatesDir(dataDir), "staging")
 	if err := os.RemoveAll(root); err != nil {
@@ -105,8 +105,8 @@ func unpackPayload(archive, unpacked string) (string, []string, error) {
 
 // extractZip 把 zip 整包解开到 destination。
 //
-// 先列一遍清单：越界条目（`..`、绝对路径、盘符）在这里就整体拒绝，
-// 而不是指望解压过程替我们挡住。
+// 先遍历条目清单：越界条目（`..`、绝对路径、盘符）在此整体拒绝，
+// 而不依赖解压过程拦截。
 func extractZip(archive, destination string) error {
 	reader, err := zip.OpenReader(archive)
 	if err != nil {
@@ -138,7 +138,7 @@ func extractZip(archive, destination string) error {
 	return nil
 }
 
-// isSafeZipName 判断包内条目名是否安全（照 HSCL archive.rs 的 is_safe_name）。
+// isSafeZipName 判断包内条目名是否安全（对齐 HSCL archive.rs 的 is_safe_name）。
 func isSafeZipName(name string) bool {
 	normalized := strings.ReplaceAll(name, `\`, "/")
 	if strings.HasPrefix(normalized, "/") {
@@ -180,7 +180,7 @@ func writeZipEntry(entry *zip.File, target string) error {
 
 // findPayload 在解开的目录里找 exe 与其它要一起换掉的文件。
 //
-// 只在**顶层**找，兼容只有 exe 或附带文档的平铺更新包。
+// 只在顶层查找，兼容仅含 exe 或附带文档的平铺更新包。
 func findPayload(root string) (string, []string, error) {
 	entries, err := os.ReadDir(root)
 	if err != nil {
@@ -209,10 +209,10 @@ func findPayload(root string) (string, []string, error) {
 	return executable, extras, nil
 }
 
-// pickExecutable 先认死名字 `MCMiyin-Launcher.exe`，再退回任意顶层 exe。
+// pickExecutable 优先匹配固定名字 `MCMiyin-Launcher.exe`，否则退回任意顶层 exe。
 //
-// CLI 不是启动器：拿它顶替会把启动器换成一个命令行工具（HSCL a9 真事故），
-// 所以名字里带 `cli` 的 exe 一律不当候选。
+// CLI 不是启动器：用它顶替会把启动器换成一个命令行工具（参见 HSCL a9 的同类缺陷），
+// 因此名字中带 `cli` 的 exe 一律不作为候选。
 func pickExecutable(files []string) string {
 	var fallback string
 	for _, path := range files {
@@ -236,7 +236,7 @@ func pickExecutable(files []string) string {
 
 // Apply 生成并启动替换脚本。
 //
-// 调用方拿到返回后**应当立刻退出程序** —— 脚本在等我们让出 exe 的文件锁。
+// 调用方拿到返回后应当立即退出程序——脚本在等待本进程释放 exe 的文件锁。
 func Apply(staged Staged, currentExe, dataDir string, reporter Reporter) error {
 	if err := validateStaged(staged); err != nil {
 		return err
@@ -264,7 +264,7 @@ func Apply(staged Staged, currentExe, dataDir string, reporter Reporter) error {
 	return nil
 }
 
-// validateStaged 在写脚本之前先确认要换上去的东西真的在。
+// validateStaged 在写脚本之前确认待替换的文件确实存在。
 func validateStaged(staged Staged) error {
 	if strings.TrimSpace(staged.Executable) == "" {
 		return errors.New("尚未下载更新：缺少新版可执行文件")
@@ -288,8 +288,8 @@ func validateStaged(staged Staged) error {
 
 // winDir 返回 Windows 路径的目录部分。
 //
-// 不直接用 filepath.Dir：脚本永远按 Windows 规则生成，在 Linux 上跑测试时
-// 也要把 `\` 当分隔符（否则 `C:\Game\Launcher\x.exe` 会被判成没有目录）。
+// 不使用 filepath.Dir：脚本始终按 Windows 规则生成，在 Linux 上跑测试时
+// 同样要把 `\` 视为分隔符（否则 `C:\Game\Launcher\x.exe` 会被判为没有目录）。
 func winDir(path string) string {
 	index := strings.LastIndexAny(path, `\/`)
 	if index < 0 {
@@ -331,12 +331,12 @@ func buildScript(staged Staged, currentExe string) (string, error) {
 	lines := []string{
 		"@echo off",
 		"chcp 65001 >nul",
-		"rem 由 MCMiyin Launcher 的自动更新生成；跑完会把自己删掉",
+		"rem 由 MCMiyin Launcher 的自动更新生成；执行完毕后自行删除",
 		"",
 		fmt.Sprintf(`set "SRC=%s"`, staged.Executable),
 		fmt.Sprintf(`set "DST=%s"`, currentExe),
 		"",
-		"rem 等主程序把 exe 的文件锁放掉；最多重试 30 次",
+		"rem 等待主程序释放 exe 的文件锁；最多重试 30 次",
 		"set /a tries=0",
 		":retry",
 		`copy /y "%SRC%" "%DST%" >nul 2>&1`,

@@ -5,8 +5,8 @@ import "./checkbox.css";
 /**
  * 复选框。
  *
- * 结构是原生 checkbox（键盘与读屏行为白给），外观按控件层令牌画。
- * 页面不直接写 <input type="checkbox">；开关类设置用它。
+ * 结构为原生 checkbox（自带键盘与读屏支持），外观按控件层令牌绘制。
+ * 页面不直接书写 `<input type="checkbox">`；开关类设置使用本组件。
  */
 export function Checkbox({
   checked,

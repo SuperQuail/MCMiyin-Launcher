@@ -6,7 +6,7 @@ import "./installProgress.css";
  * 安装阶段列表（对齐 HMCL `TaskListPane` 的 `StageNode`）。
  *
  * 7 行固定顺序的紧凑竖列：左侧状态图标 + 阶段标题（带 ` - n/total`）。
- * 图标照 HMCL 的四态：待处理 `more` / 进行中 `arrow` / 完成 `check` / 失败 `close`。
+ * 图标对齐 HMCL 的四种状态：待处理 `more` / 进行中 `arrow` / 完成 `check` / 失败 `close`。
  */
 const STATUS_ICON: Record<InstallStageStatus, IconName> = {
   waiting: "more",

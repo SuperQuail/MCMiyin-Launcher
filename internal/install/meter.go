@@ -40,12 +40,12 @@ func newMeter() *meter {
 
 // wrap 给一次 Fetcher.Fetch 的进度回调包一层计量，返回包装后的回调。
 //
-// last 是「这个文件上一次上报的 done」，所以 delta 就是这一批新增的字节数，累加
-// 到全局 bytesDone 与当前 1 秒窗口里。delta < 0 说明下载器把 done 重置了（换源
-// 重下、单线程重试清零），这时只把基准挪到新的 done，不累加负值。
+// last 是「这个文件上一次上报的 done」，因此 delta 即这一批新增的字节数，累加
+// 到全局 bytesDone 与当前 1 秒窗口。delta < 0 说明下载器重置了 done（换源重下、
+// 单线程重试清零），此时仅将基准调整到新的 done，不累加负值。
 //
 // 下载器跳过已存在文件时会回调一次 (size, size)，这里按字节照常计入：首次安装
-// 完全准确，重装时它表现为一次突发（文件本来就在，其实没走网络）。
+// 完全准确，重装时表现为一次突发（文件已存在，未实际走网络）。
 //
 // onProgress 可以为 nil（多文件阶段只计量、不上报字节进度）。
 func (m *meter) wrap(onProgress func(done, total int64)) func(done, total int64) {
@@ -107,7 +107,7 @@ func (m *meter) sample() int64 {
 	return m.speed
 }
 
-// clearSpeed 把速度与窗口清零。安装收尾时用：不会再下载了，速度就是 0。
+// clearSpeed 把速度与窗口清零。安装收尾时使用：此时已无下载，速度归零。
 func (m *meter) clearSpeed() {
 	m.mu.Lock()
 	defer m.mu.Unlock()

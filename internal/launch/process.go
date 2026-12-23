@@ -16,8 +16,8 @@ import (
 
 // 日志与崩溃分析相关的常量。
 const (
-	// maxLogLineBytes 是单行日志的缓冲上限：超过就先把已有内容当作一行吐出去，
-	// 避免某一行特别长（比如超长的堆栈）把内存吃光。
+	// maxLogLineBytes 是单行日志的缓冲上限：超过时先把已有内容作为一行输出，
+	// 避免单行过长（如超长堆栈）耗尽内存。
 	maxLogLineBytes = 64 * 1024
 	// crashReportLimit 是返回给前端的 crash-report 内容上限（512KB）。
 	crashReportLimit = 512 * 1024
@@ -30,11 +30,11 @@ type Result struct {
 	InstanceID string `json:"instance_id"`
 	// ExitCode 进程退出码（被信号杀死时为 -1）。
 	ExitCode int `json:"exit_code"`
-	// Launched 日志里是否出现过「游戏确实启动起来了」的标记。
+	// Launched 日志里是否出现过「游戏确实已启动」的标记。
 	Launched bool `json:"launched"`
 	// Crashed 是否属于异常退出：exit_code != 0 或生成了 crash-report，且不是用户主动结束。
 	Crashed bool `json:"crashed"`
-	// UserStopped 是否是用户点「结束游戏」结束的（此时不弹崩溃窗）。
+	// UserStopped 是否是用户点「结束游戏」结束的（此时不弹出崩溃窗口）。
 	UserStopped bool `json:"user_stopped"`
 	// CrashReportPath 本次启动新生成 / 更新的最新 crash-report 路径；没有则为空。
 	CrashReportPath string `json:"crash_report_path"`
@@ -86,11 +86,11 @@ func (s *Session) Result() Result {
 // Stop 结束这个会话的进程（用户主动点「结束游戏」）。
 //
 // 被 Stop 结束的会话在 launch:done 里带 user_stopped=true、crashed=false，
-// 前端据此不弹崩溃窗。重复调用与进程已退出时都是安全的。
+// 前端据此不弹出崩溃窗口。重复调用与进程已退出时都是安全的。
 func (s *Session) Stop() {
 	select {
 	case <-s.done:
-		return // 已经结束了，不要再把结果改写成「用户结束」
+		return // 会话已结束，此时不改写为「用户结束」
 	default:
 	}
 
@@ -110,7 +110,7 @@ func (s *Session) Stop() {
 // Start 启动游戏进程并立刻返回（进程的等待与日志读取在后台 goroutine 里做）。
 //
 // stdout 与 stderr 合并成逐行日志交给 sink.OnLog；进程退出后算出 Result 交给
-// sink.OnDone。ctx 被取消时进程会被杀掉（启动器退出时的兜底）。
+// sink.OnDone。ctx 被取消时进程会被终止（启动器退出时的兜底）。
 func Start(ctx context.Context, plan *Plan, sink Sink) (*Session, error) {
 	if plan == nil {
 		return nil, errors.New("launch: 缺少启动方案")
@@ -159,7 +159,7 @@ func (s *Session) wait(writer *lineWriter, sink Sink, before map[string]fileStam
 	defer close(s.done)
 
 	_ = s.cmd.Wait()
-	// 把最后一行（没有换行结尾的）也吐出去。
+	// 输出最后一行（无换行结尾）的内容。
 	writer.Flush()
 
 	exitCode := 0
@@ -206,7 +206,7 @@ func (s *Session) wait(writer *lineWriter, sink Sink, before map[string]fileStam
 	}
 }
 
-// addLog 记录一行日志：判断是否「真的启动过」，并把最近若干行留在尾部供崩溃分析。
+// addLog 记录一行日志：判断是否「确实启动过」，并把最近若干行留在尾部供崩溃分析。
 func (s *Session) addLog(line string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -254,7 +254,7 @@ func (w *lineWriter) Write(p []byte) (int, error) {
 	for {
 		idx := bytes.IndexByte(w.buf, '\n')
 		if idx < 0 {
-			// 没有换行：如果缓冲已经很大（超长行），先当作一行吐出去。
+			// 没有换行：若缓冲已达上限（超长行），则先作为一行输出。
 			if len(w.buf) >= maxLogLineBytes {
 				w.emit(string(w.buf))
 				w.buf = w.buf[:0]
@@ -267,7 +267,7 @@ func (w *lineWriter) Write(p []byte) (int, error) {
 	}
 }
 
-// Flush 把缓冲里剩下的半行吐出去（进程退出后调用）。
+// Flush 输出缓冲中剩余的不完整行（进程退出后调用）。
 func (w *lineWriter) Flush() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -288,9 +288,9 @@ func (w *lineWriter) emit(line string) {
 	}
 }
 
-// ---------- 是否真的启动过 ----------
+// ---------- 是否确实启动过 ----------
 
-// launchMarkers 是「游戏确实起来了」的日志标记（小写比较），对齐 HMCL 的日志判断思路：
+// launchMarkers 是「游戏确实已启动」的日志标记（小写比较），对齐 HMCL 的日志判断思路：
 // 现代版本看声音引擎 / 纹理图集，老版本看 LWJGL 版本与 Setting user。
 var launchMarkers = []string{
 	"sound engine started",
@@ -301,7 +301,7 @@ var launchMarkers = []string{
 	"openal initialized",
 }
 
-// looksLaunched 判断一行日志是不是「游戏确实启动起来了」的标记。
+// looksLaunched 判断一行日志是否为「游戏确实已启动」的标记。
 func looksLaunched(line string) bool {
 	lower := strings.ToLower(line)
 	for _, marker := range launchMarkers {
@@ -343,7 +343,7 @@ func snapshotCrashReports(gameDir string) map[string]fileStamp {
 
 // findCrashReport 找出本次启动新生成 / 更新过的最新 crash-report，并读出内容。
 //
-// 没有就返回空字符串（这是常态：正常退出、或者游戏根本没跑到写 crash-report 的阶段）。
+// 没有就返回空字符串（这是常态：正常退出，或游戏未运行到写出 crash-report 的阶段）。
 func findCrashReport(gameDir string, before map[string]fileStamp) (path, content string) {
 	dir := filepath.Join(gameDir, "crash-reports")
 	entries, err := os.ReadDir(dir)
@@ -366,7 +366,7 @@ func findCrashReport(gameDir string, before map[string]fileStamp) (path, content
 		}
 		stamp := fileStamp{modTime: info.ModTime(), size: info.Size()}
 		if old, ok := before[entry.Name()]; ok && old == stamp {
-			// 内容和启动前一样：不是这次写出来的。
+			// 内容与启动前一致：非本次写出。
 			continue
 		}
 		found = append(found, candidate{path: filepath.Join(dir, entry.Name()), modTime: info.ModTime()})

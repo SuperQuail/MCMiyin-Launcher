@@ -9,7 +9,7 @@ import "./launch.css";
 const LOG_TAIL_LINES = 200;
 
 /**
- * 崩溃窗口（对齐 HMCL `GameCrashWindow`）：只在「崩了且不是用户自己结束进程」时弹。
+ * 崩溃窗口（对齐 HMCL `GameCrashWindow`）：仅在进程崩溃且非用户主动结束进程时弹出。
  *
  * 结构：哭脸 + 一句提示 + 崩溃原因（`game.crash.reason`）、游戏信息键值对
  * （`game.crash.info`），以及两块可折叠的等宽详块 —— 崩溃报告与游戏日志。

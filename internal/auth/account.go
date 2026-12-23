@@ -5,9 +5,9 @@
 //
 //	UUID = UUID.nameUUIDFromBytes(("OfflinePlayer:" + name).getBytes(UTF_8))
 //
-// 也就是 MD5("OfflinePlayer:" + name) 的 16 字节，再把版本位改成 3（MD5 版 UUID）、
-// variant 位改成 RFC 4122 的 10xx。这样离线账号进服后与「服务端用同样规则算出的
-// 离线 UUID」一致，不会被当成新玩家。
+// 也就是 MD5("OfflinePlayer:" + name) 的 16 字节，再把版本位置为 3（MD5 版 UUID）、
+// variant 位置为 RFC 4122 的 10xx。这样离线账号进入服务器后与「服务端按同样规则算出的
+// 离线 UUID」一致，不会被当作新玩家。
 package auth
 
 import (
@@ -22,7 +22,7 @@ import (
 	"unicode/utf8"
 )
 
-// 账号类型取值（Account.Type）。后续接入微软登录时会新增类型。
+// 账号类型取值（Account.Type）。目前仅有离线类型，微软登录尚未接入。
 const (
 	TypeOffline = "offline"
 )
@@ -51,8 +51,8 @@ var (
 // Account 是一个启动器账号。
 type Account struct {
 	// ID 账号在启动器内的唯一标识，用 UUID 字符串。
-	// 离线账号直接用离线 UUID（见 OfflineUUID），因此同名账号天然同 id、
-	// 重名的情形已经被 AddOffline 拦住。
+	// 离线账号直接用离线 UUID（见 OfflineUUID），因此同名账号的 id 必然相同，
+	// 重名情形已由 AddOffline 拦截。
 	ID string `json:"id"`
 	// Type 账号类型，目前只有 "offline"。
 	Type string `json:"type"`
@@ -71,7 +71,7 @@ type Account struct {
 //
 //	UUID.nameUUIDFromBytes(("OfflinePlayer:" + name).getBytes(UTF_8)).toString()
 //
-// 即 MD5 摘要后把第 7 字节高 4 位改成版本号 3、第 9 字节高 2 位改成 10，
+// 即 MD5 摘要后把第 7 字节高 4 位置为版本号 3、第 9 字节高 2 位置为 10，
 // 再按 8-4-4-4-12 输出小写十六进制。例如 "Notch" →
 // b50ad385-829d-3141-a216-7e7d7539ba7f。
 func OfflineUUID(name string) string {
@@ -92,9 +92,9 @@ func AccountsPath(dataDir string) string {
 
 // List 读取 <dataDir>/accounts.json 里的账号列表。
 //
-// 文件不存在时返回空切片（不是 nil）且不报错，方便前端直接当作 [] 用。
+// 文件不存在时返回空切片（不是 nil）且不报错，便于前端直接当作 [] 使用。
 // 若文件被手工改坏（例如同时勾了两个 selected），返回前会只保留第一个选中项，
-// 保证调用方拿到的列表始终是自洽的。
+// 保证调用方拿到的列表始终自洽。
 func List(dataDir string) ([]Account, error) {
 	return load(dataDir)
 }
@@ -142,7 +142,7 @@ func AddOffline(dataDir, name string) (Account, error) {
 // Remove 删除指定 id 的账号。
 //
 // 若删掉的正是当前选中的账号，选中状态会交给剩余列表里的第一个账号；
-// 删完一个不剩时就没有选中账号了。id 不存在时返回包装了 ErrAccountNotFound 的错误。
+// 全部删除后没有选中账号。id 不存在时返回包装了 ErrAccountNotFound 的错误。
 func Remove(dataDir, id string) error {
 	accounts, err := load(dataDir)
 	if err != nil {
@@ -238,7 +238,7 @@ func save(dataDir string, accounts []Account) error {
 }
 
 // writeFileAtomic 用「同目录临时文件 + rename」写文件：rename 在同一分区上是原子的，
-// 崩溃时目标文件要么是旧内容、要么是完整的新内容。
+// 崩溃时目标文件要么是旧内容，要么是完整的新内容。
 func writeFileAtomic(path string, data []byte) error {
 	dir := filepath.Dir(path)
 
@@ -292,8 +292,8 @@ func hasSelected(accounts []Account) bool {
 	return false
 }
 
-// keepFirstSelected 保证最多只有一个账号处于选中状态（保留列表里最先出现的那个）。
-// 用于自愈被手工改过的 accounts.json。
+// keepFirstSelected 保证最多只有一个账号处于选中状态（保留列表里最先出现的那个），
+// 用于修正被手工改过的 accounts.json。
 func keepFirstSelected(accounts []Account) {
 	seen := false
 	for i := range accounts {

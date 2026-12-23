@@ -10,8 +10,8 @@ import "./accounts.css";
 /**
  * 账号页（对齐 HMCL `AccountListPage` 的离线部分）。
  *
- * 这一批只做离线账号：新建（`AddOfflineAccount`）、切换（`SelectAccount`）、
- * 删除（`RemoveAccount`）。微软登录与 authlib-injector 外置登录在后面。
+ * 支持离线账号的新建（`AddOfflineAccount`）、切换（`SelectAccount`）与删除
+ * （`RemoveAccount`）；微软登录与 authlib-injector 外置登录尚未接入。
  */
 export function AccountsView() {
   const app = useAppState();

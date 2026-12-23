@@ -1,4 +1,4 @@
-/* 由 scripts/scope-vue-styles.mjs 从 src/ui/Field.vue 抽出，请勿手改 */
+/* 取自 HSCL 控件层 Field 组件的样式，请勿手动修改 */
 .field {
   display: block;
   margin-bottom: 10px;
@@ -52,8 +52,8 @@
   margin: 0;
 }
 
-/* row 是两列网格：提示/错误必须落在第 2 列，否则它会跑到标签底下，
-   把整行撑成两行、右侧控件又顶在第一行 —— 看起来就是歪的 */
+/* row 是两列网格：提示/错误必须落在第 2 列，否则会掉到标签下方，
+   把整行撑成两行，右侧控件则仍停在第一行，导致错位 */
 .field--row > .field__hint,
 .field--row > .field__error {
   grid-column: 2;

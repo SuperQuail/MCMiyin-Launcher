@@ -272,14 +272,14 @@ func TestProbeUsesReleaseFile(t *testing.T) {
 		t.Errorf("Probe 结果 = %+v", j)
 	}
 
-	// Verify 会实际执行 java：这个 stub 跑不起来，必须报错而不是静默通过。
+	// Verify 会实际执行 java：这个 stub 无法执行，必须报错而非静默通过。
 	if _, err := Verify(javaPath); err == nil {
-		t.Errorf("Verify 应当因为 stub 跑不起来而报错")
+		t.Errorf("Verify 应当因为 stub 无法执行而报错")
 	}
 }
 
 // TestDetectAllIncludesCustomPathFirst 验证 DetectAll 把可用的自定义路径排在最前。
-// 只有在机器上真的能跑 java 时才断言（没有 Java 的环境跳过）。
+// 仅在机器上存在可执行的 java 时才断言（没有 Java 的环境跳过）。
 func TestDetectAllIncludesCustomPathFirst(t *testing.T) {
 	all := DetectAll("")
 	if len(all) == 0 {

@@ -1,7 +1,7 @@
 /**
  * 下载相关的纯函数（链接校验与文件名推断）。
  *
- * 设置页的「自定义链接下载」与演示后端共用这一份，免得两边规则不一致。
+ * 设置页的「自定义链接下载」与演示后端共用这一份实现，避免两边规则不一致。
  */
 
 /** 是否是合法的 http / https 链接。 */
@@ -21,7 +21,7 @@ export function isHttpUrl(value: string): boolean {
 /**
  * 从链接里推断文件名（拿最后一段路径）。
  *
- * 推断不出来（链接结尾是 `/`、带查询串但路径为空、不是合法链接）时用 `fallback`。
+ * 无法推断时（链接以 `/` 结尾、带查询串但路径为空、不是合法链接）使用 `fallback`。
  */
 export function fileNameFromUrl(url: string, fallback = "download.bin"): string {
   try {
@@ -42,7 +42,7 @@ export function fileNameFromUrl(url: string, fallback = "download.bin"): string 
   }
 }
 
-/** 从本地路径里取文件名（`\` 与 `/` 都认）；空路径返回空串。 */
+/** 从本地路径里取文件名（`\` 与 `/` 均识别）；空路径返回空串。 */
 export function fileNameFromPath(path: string): string {
   const trimmed = path.trim();
   if (!trimmed) return "";

@@ -8,12 +8,12 @@
 /** 主题两档。界面**固定夜间**（`dark`），字段仍保留以对齐 Go 侧配置。 */
 export type ThemeMode = "light" | "dark";
 
-/** 界面固定使用的主题（不再有日/夜切换）。 */
+/** 界面固定使用的主题。 */
 export const FIXED_THEME: ThemeMode = "dark";
 
-/** 背景标识：`random` —— 每次启动从背景池里随机挑一张。**默认值**。 */
+/** 背景标识：`random` —— 每次启动从背景池中随机选取一张。**默认值**。 */
 export const BACKGROUND_RANDOM = "random";
-/** 背景标识：`miyin` —— 纯 CSS 渐变 + 弥音立绘（不用图片文件）。 */
+/** 背景标识：`miyin` —— 纯 CSS 渐变 + 弥音立绘（不使用图片文件）。 */
 export const BACKGROUND_MIYIN = "miyin";
 /** 背景标识：`custom` —— 用户自选的图片（路径记在 `custom_background`）。 */
 export const BACKGROUND_CUSTOM = "custom";
@@ -111,7 +111,7 @@ export interface UpdateProgress {
   total: number;
 }
 
-/** 版本类型分类（后端按 HMCL 规则算好，前端只照着分档）。 */
+/** 版本类型分类（后端按 HMCL 规则计算，前端仅用于分档筛选）。 */
 export type GameVersionKind = "release" | "snapshot" | "april_fools" | "old";
 
 /** 版本类型筛选的五档（对齐 HMCL `VersionTypeFilter`）。 */
@@ -284,18 +284,18 @@ export interface LaunchLogEvent {
   line: string;
 }
 
-/** `launch:done` 的载荷：一次启动的结局。 */
+/** `launch:done` 的载荷：一次启动的结果。 */
 export interface LaunchDone {
   instance_id: string;
   exit_code: number;
-  /** 进程是否真的起来了（false = 还没进游戏就退了）。 */
+  /** 进程是否成功启动（`false` 表示尚未进入游戏即退出）。 */
   launched: boolean;
   crashed: boolean;
   /** 用户主动结束进程（这种情况不算崩溃）。 */
   user_stopped: boolean;
   crash_report_path: string;
   crash_report: string;
-  /** 崩溃原因（后端分析出来的那一句）；正常退出时是空串。 */
+  /** 崩溃原因（后端分析结果）；正常退出时为空串。 */
   reason: string;
 }
 
@@ -372,7 +372,7 @@ export interface NetworkSettings {
 
 /** 启动器设置（持久化在 Go 侧）。 */
 export interface Settings {
-  /** 界面主题。**固定 `dark`**（界面没有切换入口，保存时也一直写 `dark`）。 */
+  /** 界面主题。固定为 `dark`，界面不提供切换入口，保存时始终写 `dark`。 */
   theme: ThemeMode;
   /** 启动器内是否使用自定义鼠标指针。**默认开启**。 */
   custom_cursor: boolean;
@@ -429,7 +429,7 @@ export interface Account {
  * 页面只认这个接口，不认 `window.go`，也不认演示数据 —— 换后端不用改视图。
  */
 export interface LauncherApi {
-  /** `desktop` = 跑在 Wails 窗口里；`demo` = 纯浏览器 dev，用演示数据。 */
+  /** `desktop` = 运行在 Wails 窗口内；`demo` = 纯浏览器 dev，使用演示数据。 */
   readonly mode: "desktop" | "demo";
 
   getVersion(): Promise<string>;
@@ -441,13 +441,13 @@ export interface LauncherApi {
   saveSettings(settings: Settings): Promise<void>;
 
   /**
-   * 打开文件选择框挑一张自定义背景。
+   * 打开文件选择框选择一张自定义背景。
    *
    * 后端会把图片复制进数据目录、把 `background` 设成 `custom` 并落盘，
-   * 然后把图片的 **data URL** 返回给前端直接显示；用户取消选择时返回空串。
+   * 返回图片的 **data URL** 供前端显示；用户取消选择时返回空串。
    */
   pickCustomBackground(): Promise<string>;
-  /** 读取已经保存的自定义背景（data URL）；没设置过或文件丢了返回空串。 */
+  /** 读取已经保存的自定义背景（data URL）；未设置或文件丢失时返回空串。 */
   loadCustomBackground(): Promise<string>;
 
   listInstances(): Promise<Instance[]>;
@@ -458,7 +458,7 @@ export interface LauncherApi {
 
   /** 可安装的原版游戏版本清单。 */
   listGameVersions(): Promise<GameManifest>;
-  /** 开始安装某个版本：立即返回，后台跑，进度走 `onInstallProgress`。 */
+  /** 开始安装某个版本：立即返回，后台执行，进度通过 `onInstallProgress` 推送。 */
   installVersion(versionId: string): Promise<void>;
   /** 取消正在进行的安装（会等安装 goroutine 收尾后返回）；没有任务时 reject。 */
   cancelInstall(): Promise<void>;
@@ -467,7 +467,7 @@ export interface LauncherApi {
   launchInstance(instanceId: string): Promise<void>;
   /** 测试模式启动（游戏参数带 `--demo`）。 */
   testGame(instanceId: string): Promise<void>;
-  /** 结束正在运行的实例进程；没有在跑时 reject。 */
+  /** 结束正在运行的实例进程；没有运行中的进程时 reject。 */
   stopLaunch(instanceId: string): Promise<void>;
   /** 生成启动脚本（弹保存对话框），返回保存路径；用户取消返回空串。 */
   generateLaunchScript(instanceId: string): Promise<string>;
@@ -476,7 +476,7 @@ export interface LauncherApi {
 
   /** 当前全部下载任务（多线程下载器）。 */
   listDownloads(): Promise<DownloadTask[]>;
-  /** 打开保存对话框挑一个保存路径；用户取消返回空串。 */
+  /** 打开保存对话框选择保存路径；用户取消返回空串。 */
   pickDownloadFile(defaultName: string): Promise<string>;
   /** 新建一个自定义链接下载任务。 */
   addCustomDownload(url: string, dest: string): Promise<DownloadTask>;
@@ -537,7 +537,7 @@ export function defaultSettings(): Settings {
   };
 }
 
-/** 给后端回传的松散对象补齐缺省字段（Go 侧字段没加全时界面不至于炸）。 */
+/** 给后端回传的松散对象补齐缺省字段，避免 Go 侧字段缺失时界面异常。 */
 export function normalizeSettings(raw: unknown): Settings {
   const base = defaultSettings();
   if (!raw || typeof raw !== "object") return base;
@@ -546,7 +546,7 @@ export function normalizeSettings(raw: unknown): Settings {
     download?: Partial<DownloadSettings>;
   };
   return {
-    // 界面固定夜间：后端哪怕存了 light 也拉回 dark
+    // 界面固定夜间：后端即使存了 light 也归一化为 dark
     theme: FIXED_THEME,
     custom_cursor: value.custom_cursor ?? base.custom_cursor,
     background: normalizeBackground(value.background),
@@ -574,7 +574,7 @@ function normalizeProxyMode(mode: unknown): ProxyMode {
   return mode === "off" || mode === "manual" || mode === "auto" ? mode : "auto";
 }
 
-/** 把一个可能缺失 / 非法的整数值收进 `[min, max]`；认不出来就用缺省值。 */
+/** 把一个可能缺失 / 非法的整数值收进 `[min, max]`；无法解析时使用缺省值。 */
 function clampInt(value: unknown, fallback: number, min: number, max: number): number {
   const parsed = typeof value === "number" ? value : Number.parseInt(String(value ?? ""), 10);
   if (!Number.isFinite(parsed)) return fallback;
@@ -612,8 +612,8 @@ export function normalizeDownload(raw: unknown): DownloadSettings {
 const MELODY_ID = /^melody-\d+$/;
 
 /**
- * 背景标识归一化：认不出来的值（旧版的 `backdrop`、手改坏的值等）一律回退到
- * **默认的 `random`** —— 与 Go 侧 `normalizeBackground` 的口径一致。
+ * 背景标识归一化：未知取值一律回退到默认的 `random`，
+ * 与 Go 侧 `normalizeBackground` 的口径一致。
  */
 export function normalizeBackground(id: unknown): string {
   if (typeof id !== "string") return DEFAULT_BACKGROUND;

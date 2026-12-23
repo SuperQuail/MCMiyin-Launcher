@@ -6,7 +6,7 @@ on:
   pull_request:
     branches: [main]
 
-# 同一分支/PR 上旧任务一律取消，省额度也省等待
+# 同一分支/PR 上的旧任务一律取消，避免并发排队
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -32,7 +32,7 @@ jobs:
       - name: 检查开发约定
         run: node scripts/check-conventions.mjs
 
-  # 后端：只跑 internal/... 里的纯 Go 包。
+  # 后端：只运行 internal/... 里的纯 Go 包。
   # 根包 main.go 需要 Wails 与 embed frontend/dist，交给下面的 build job。
   backend:
     name: 后端测试 (${{ matrix.os }})
@@ -89,8 +89,8 @@ jobs:
         working-directory: frontend
         run: pnpm test
 
-  # 桌面端：Windows 上验证完整构建（前端产物要先进 build/bin 再 go build）。
-  # 这里跑一遍 wails build，确保 PR 不会悄悄把发布构建弄坏。
+  # 桌面端：Windows 上验证完整构建（前端产物必须先构建，再执行 wails build）。
+  # 执行一次 wails build，确保 PR 不破坏发布构建。
   build:
     name: 完整构建 (windows)
     runs-on: windows-latest
@@ -116,8 +116,8 @@ jobs:
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
 
-      # main.go 里是 //go:embed all:frontend/dist，目录不存在的话 go build 直接失败，
-      # 所以这一步必须先于 wails build / go build。
+      # main.go 里是 //go:embed all:frontend/dist，目录不存在时 go build 会失败，
+      # 因此这一步必须先于 wails build / go build。
       - name: 前端产物
         shell: bash
         run: |
@@ -139,7 +139,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $exe = 'build/bin/MCMiyin-Launcher.exe'
-          if (-not (Test-Path $exe)) { throw "没找到 $exe" }
+          if (-not (Test-Path $exe)) { throw "未找到 $exe" }
           $size = (Get-Item $exe).Length / 1MB
           Write-Host "产物: $exe ($([math]::Round($size, 2)) MB)"
 

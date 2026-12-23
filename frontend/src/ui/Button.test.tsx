@@ -30,7 +30,7 @@ function renderButton(props: Parameters<typeof Button>[0]): HTMLButtonElement {
 }
 
 describe("Button", () => {
-  it("默认是最弱的一档（text），不带 btn-lg", () => {
+  it("默认为最弱的一档（text），不带 btn-lg", () => {
     const button = renderButton({ children: "取消" });
 
     expect(button.classList.contains("btn")).toBe(true);
@@ -38,7 +38,7 @@ describe("Button", () => {
     expect(button.classList.contains("btn-lg")).toBe(false);
   });
 
-  it("每个 variant 都映射到自己那一档 class", () => {
+  it("每个 variant 都映射到对应的 class", () => {
     for (const variant of VARIANTS) {
       const button = renderButton({ variant, children: "x" });
       expect(button.classList.contains(`btn-${variant}`), `${variant} 那一档的 class 没拼上`).toBe(true);
@@ -50,17 +50,17 @@ describe("Button", () => {
     expect(renderButton({ size: "md", children: "x" }).classList.contains("btn-lg")).toBe(false);
   });
 
-  it("disabled 透传到原生按钮（点不动、也不在 tab 链里）", () => {
+  it("disabled 透传到原生按钮（不可点击，也不在 Tab 顺序中）", () => {
     expect(renderButton({ disabled: true, children: "保存" }).disabled).toBe(true);
     expect(renderButton({ children: "保存" }).disabled).toBe(false);
   });
 
-  it("type 默认 button（表单里不会意外提交），要提交时显式传", () => {
+  it("type 默认为 button（表单内不会意外提交），需要提交时显式传入", () => {
     expect(renderButton({ children: "x" }).type).toBe("button");
     expect(renderButton({ type: "submit", children: "x" }).type).toBe("submit");
   });
 
-  it("title 透传（图标按钮靠它说明自己是什么）", () => {
+  it("title 透传（图标按钮通过它说明用途）", () => {
     expect(renderButton({ title: "删掉它", children: "x" }).title).toBe("删掉它");
   });
 
@@ -68,7 +68,7 @@ describe("Button", () => {
     expect(renderButton({ children: "导入战役包" }).textContent).toBe("导入战役包");
   });
 
-  it("点击真的接上了 onClick", async () => {
+  it("点击会触发 onClick", async () => {
     const onClick = vi.fn();
     const host = document.createElement("div");
     document.body.appendChild(host);
@@ -92,7 +92,7 @@ describe("Button", () => {
     expect(onClick).toHaveBeenCalledTimes(1);
   });
 
-  it("loading：禁用 + aria-busy + 转圈，文案还在", () => {
+  it("loading：禁用 + aria-busy + 旋转指示器，文案保留", () => {
     const button = renderButton({ loading: true, children: "导出中…" });
     expect(button.disabled).toBe(true);
     expect(button.getAttribute("aria-busy")).toBe("true");

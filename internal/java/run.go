@@ -10,8 +10,8 @@ import (
 	"time"
 )
 
-// probeTimeout 是执行 `java -version` 这类探测命令的超时时间：正常 100ms 内就返回，
-// 卡住（比如损坏的可执行文件）时不能让启动流程一直等。
+// probeTimeout 是执行 `java -version` 这类探测命令的超时时间：正常 100ms 内返回，
+// 进程卡住（例如可执行文件损坏）时不应让启动流程无限等待。
 const probeTimeout = 5 * time.Second
 
 // javaExeName 返回当前平台上 java 可执行文件的名字。
@@ -22,8 +22,8 @@ func javaExeName() string {
 	return "java"
 }
 
-// runJavaVersion 执行 `<java> -XshowSettings:properties -version` 拿版本与架构；
-// 拿不到版本再退回 `<java> -version`。两条命令都把结果打在 stderr，所以合并读。
+// runJavaVersion 执行 `<java> -XshowSettings:properties -version` 获取版本与架构；
+// 取不到版本时退回 `<java> -version`。两条命令都把结果输出到 stderr，因此合并读取。
 func runJavaVersion(javaPath string) (version, arch string) {
 	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
 	defer cancel()
@@ -33,7 +33,7 @@ func runJavaVersion(javaPath string) (version, arch string) {
 		if v != "" {
 			return v, a
 		}
-		// 极老的 JDK 不支持 -XshowSettings，输出里只有 `version "..."`。
+		// 极早期的 JDK 不支持 -XshowSettings，输出中仅有 `version "..."`。
 		if v := ParseVersionLine(out); v != "" {
 			return v, a
 		}
@@ -41,13 +41,13 @@ func runJavaVersion(javaPath string) (version, arch string) {
 	return ParseVersionLine(runCapture(ctx, javaPath, "-version")), ""
 }
 
-// runCapture 执行命令并把 stdout+stderr 一起返回；命令跑不起来时返回空串。
+// runCapture 执行命令并把 stdout+stderr 一起返回；命令无法执行时返回空串。
 func runCapture(ctx context.Context, name string, args ...string) string {
 	cmd := hiddenCmd(ctx, name, args...)
 	var buf bytes.Buffer
 	cmd.Stdout = &buf
 	cmd.Stderr = &buf
-	// WaitDelay 保证 ctx 超时后不会因为管道没关而一直等下去。
+	// WaitDelay 保证 ctx 超时后不会因管道未关闭而无限等待。
 	cmd.WaitDelay = time.Second
 	_ = cmd.Run()
 	return buf.String()
@@ -65,8 +65,8 @@ func commonCandidates() []string {
 		if dir == "" {
 			continue
 		}
-		// 对齐 HMCL：Oracle 在 PATH 里放的 javapath 只是个转发器，
-		// 既不是完整 JDK 也容易和真实安装重复，跳过它。
+		// 对齐 HMCL：Oracle 在 PATH 中放置的 javapath 只是转发器，
+		// 既非完整 JDK，也容易与真实安装重复，因此跳过。
 		if runtime.GOOS == "windows" &&
 			strings.Contains(strings.ToLower(dir), `\common files\oracle\java\`) {
 			continue
@@ -76,11 +76,11 @@ func commonCandidates() []string {
 	return out
 }
 
-// scanJavaDir 在 base 下最多向下找 depth 层，收集所有 `<dir>/bin/java(.exe)` 候选。
+// scanJavaDir 在 base 下最多向下查找 depth 层，收集所有 `<dir>/bin/java(.exe)` 候选。
 //
 // 常见的厂商目录结构都是一层（Program Files\Java\jdk-17\bin\java.exe），macOS 的
-// .jdk 包是三层（X.jdk/Contents/Home/bin/java），所以 depth 传 3 就能全覆盖。
-// 目录不存在或读不了就跳过，不报错；每层最多看 64 个子目录，避免误指到巨型目录。
+// .jdk 包是三层（X.jdk/Contents/Home/bin/java），因此 depth 取 3 即可全覆盖。
+// 目录不存在或无法读取时跳过，不报错；每层最多读取 64 个子目录，避免指向过大的目录。
 func scanJavaDir(base string, depth int) []string {
 	if depth <= 0 || strings.TrimSpace(base) == "" {
 		return nil

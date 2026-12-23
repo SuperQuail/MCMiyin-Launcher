@@ -2,7 +2,7 @@
  * 下载页「游戏」tab 的版本类型筛选与展示（对齐 HMCL `VersionsPage` 的
  * `VersionTypeFilter` 与 `RemoteVersionListCell`）。
  *
- * 过滤与标签是纯函数，视图与测试共用一份，免得两处口径走偏。
+ * 过滤与标签都是纯函数，视图与测试共用同一份实现，避免两处口径不一致。
  */
 
 import { DECOR } from "./art";

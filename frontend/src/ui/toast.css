@@ -29,9 +29,9 @@
   animation: toast-in 0.24s var(--ease);
 }
 
-/* 叠在后面的那几条：压暗、缩一点、只露一行（Sonner 的做法）。
-   间距用**正的** —— 负 margin 在 column-reverse 里跟"往上叠"是反方向的，
-   试过 -40px，第二条直接躲到第一条背后去了。 */
+/* 叠在后面的几条：压暗、缩小、只显示一行（Sonner 的做法）。
+   间距使用**正值**：负 margin 在 column-reverse 中与「向上堆叠」方向相反，
+   会使后一条被前一条遮挡。 */
 .toast:not(:first-child) {
   margin-bottom: 10px;
   margin-right: 12px;

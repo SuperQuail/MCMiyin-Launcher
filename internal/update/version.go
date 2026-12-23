@@ -8,8 +8,8 @@ import (
 
 // 版本号比较。
 //
-// 只认 `major.minor.patch[-pre]` 这一种形态（GitHub tag 去掉 `v` 前缀之后的样子），
-// 认不出来就返回 false —— 由调用方决定怎么办，**不要瞎猜**。
+// 只接受 `major.minor.patch[-pre]` 这一种形态（GitHub tag 去掉 `v` 前缀之后的样子），
+// 无法识别时返回 false，由调用方决定如何处理，不做猜测。
 //
 // 预发行的排序遵循 semver：`0.2.0-alpha.1 < 0.2.0-alpha.2 < 0.2.0`。
 
@@ -22,9 +22,9 @@ type Version struct {
 	Pre string
 }
 
-// ParseVersion 解析一个版本号；认不出来返回 false。
+// ParseVersion 解析一个版本号；无法识别时返回 false。
 //
-// 两种写法都认，而且**等价**：
+// 两种写法都接受，且彼此等价：
 //
 //   - semver：`0.1.0-alpha.2`
 //   - 紧凑：`0.1.0a2` / `0.1.0b1` / `0.1.0rc1`（对外的写法、git tag 用的就是它）
@@ -77,7 +77,7 @@ func ParseVersion(raw string) (Version, bool) {
 	digits, tail := splitNumericPrefix(patchRaw)
 	patch, _ := strconv.ParseUint(digits, 10, 64)
 
-	// 两种来源的预发行**归一成同一种写法**，否则 `a2` 与 `alpha.2` 会被当成两个版本。
+	// 两种来源的预发行归一成同一种写法，否则 `a2` 与 `alpha.2` 会被当成两个版本。
 	pre := ""
 	switch {
 	case hasHyphenPre:
@@ -105,7 +105,7 @@ func splitNumericPrefix(raw string) (digits, tail string) {
 
 // normalizeCompactPre 把 `a2` 归一成 `alpha.2`、`b1` 成 `beta.1`、`rc1` 成 `rc.1`。
 //
-// 字母后面**必须**跟数字，否则不认（避免把 `alpha` 这种整词拆坏）。
+// 字母后面必须跟数字，否则不予识别（避免把 `alpha` 这种整词拆坏）。
 func normalizeCompactPre(tail string) (string, bool) {
 	lower := strings.ToLower(tail)
 	for _, shape := range []struct{ prefix, label string }{
@@ -118,7 +118,7 @@ func normalizeCompactPre(tail string) (string, bool) {
 			return shape.label + "." + rest, true
 		}
 	}
-	// 认不出来但确实有尾巴时，原样当作预发行段
+	// 无法识别但确实存在尾巴时，按原样当作预发行段
 	if lower == "" {
 		return "", false
 	}
@@ -142,7 +142,7 @@ func normalizePre(pre string) string {
 	return label + "." + rest
 }
 
-// allDigits 判断一个字符串是不是纯 ASCII 数字（空串算 true）。
+// allDigits 判断字符串是否为纯 ASCII 数字（空串视为 true）。
 func allDigits(raw string) bool {
 	for i := 0; i < len(raw); i++ {
 		if raw[i] < '0' || raw[i] > '9' {
@@ -152,7 +152,7 @@ func allDigits(raw string) bool {
 	return true
 }
 
-// CompareVersions 比较两个版本字符串，返回 -1 / 0 / 1；任一边认不出来返回 false。
+// CompareVersions 比较两个版本字符串，返回 -1 / 0 / 1；任一边无法识别时返回 false。
 func CompareVersions(left, right string) (int, bool) {
 	parsedLeft, ok := ParseVersion(left)
 	if !ok {
@@ -179,7 +179,7 @@ func compareParsedVersions(left, right Version) int {
 	return comparePre(left.Pre, right.Pre)
 }
 
-// comparePre 比较预发行段：**没有预发行段的更大**（正式版优先）。
+// comparePre 比较预发行段：没有预发行段的更大（正式版优先）。
 func comparePre(left, right string) int {
 	switch {
 	case left == "" && right == "":
@@ -231,17 +231,17 @@ func comparePreIdentifiers(left, right string) int {
 	}
 }
 
-// IsNewer 判断 candidate 是不是比 current 新。认不出来一律返回 false。
+// IsNewer 判断 candidate 是否比 current 新。无法识别时一律返回 false。
 //
-// **认不出来就当没有更新** —— 宁可让用户手动去看，也不要提示一个错误的"有新版本"。
+// 无法识别时视为没有更新：宁可让用户手动确认，也不提示错误的「有新版本」。
 func IsNewer(candidate, current string) bool {
 	order, ok := CompareVersions(candidate, current)
 	return ok && order > 0
 }
 
-// Compact 把 semver 形式压成对外用的紧凑写法：`0.1.0-alpha.2` -> `0.1.0a2`。
+// Compact 把 semver 形式压成对外的紧凑写法：`0.1.0-alpha.2` -> `0.1.0a2`。
 //
-// 正式版（没有 `-`）原样返回。
+// 正式版（不含 `-`）原样返回。
 func Compact(raw string) string {
 	stripped := strings.TrimPrefix(raw, "v")
 	core, pre, ok := strings.Cut(stripped, "-")

@@ -1,9 +1,9 @@
 /**
  * 游戏启动会话的展示口径（对齐 HMCL `LogWindow` / `GameCrashWindow`）。
  *
- * 后端 `launch:log` 一次只推一行、`launch:done` 只在结束时推一条，而界面要画的是
- * 「日志窗口的状态 + 日志缓冲 + 崩溃弹窗要不要弹」。判定都放这里（纯函数），
- * 状态本身在 AppState 里（切页 / 关窗都还在）。
+ * 后端 `launch:log` 一次只推一行、`launch:done` 只在结束时推一条，而界面需要
+ * 日志窗口的状态、日志缓冲与崩溃弹窗的触发判定。判定逻辑集中在此（纯函数），
+ * 状态本身保存在 AppState 中（切换页面或关闭窗口后仍然保留）。
  */
 
 import type { LaunchDone } from "./types";
@@ -41,7 +41,7 @@ export function appendLaunchLine(
 /**
  * 合并「本地收到的日志」与「后端缓冲的日志」。
  *
- * 启动之后会再拉一次 `GetLaunchLog` 补齐早期日志：谁长听谁的 —— 后端缓冲是整段会话的
+ * 启动之后会再拉一次 `GetLaunchLog` 补齐早期日志，取较长的一份：后端缓冲是整段会话的
  * 权威副本，本地事件流是同一段内容的增量。
  */
 export function mergeLaunchLog(local: string[], remote: string[]): string[] {
@@ -74,7 +74,7 @@ export function launchStatusLabel(state: LaunchState | null | undefined): string
 
 /**
  * 是否弹崩溃窗口（对齐 HMCL `GameCrashWindow` 的触发条件）：
- * 只有「崩了」且「不是用户自己结束进程」才算崩溃。
+ * 仅当进程崩溃且非用户主动结束进程时才算崩溃。
  */
 export function shouldOpenCrash(done: LaunchDone): boolean {
   return done.crashed && !done.user_stopped;

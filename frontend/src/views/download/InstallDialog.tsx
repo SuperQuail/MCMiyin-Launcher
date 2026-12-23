@@ -39,7 +39,7 @@ export function InstallDialog() {
         className="install-sheet"
         title={"正在安装 " + version}
         onClose={app.closeInstallDialog}
-        // 安装中点遮罩不关窗（免得误触关掉看不见进度），「取消」才是取消安装
+        // 安装中点击遮罩不关闭弹窗（避免误触后看不到进度），仅「取消」按钮执行取消
         dismissOnBackdrop={false}
         actions={
           <Button

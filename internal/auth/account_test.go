@@ -45,7 +45,7 @@ func referenceJavaOfflineUUID(name string) string {
 	sum := md5.Sum([]byte("OfflinePlayer:" + name))
 	h := hex.EncodeToString(sum[:])
 
-	// 版本位：第 7 个字节（h[12:14]）的高半字节改成 3，低半字节原样保留；
+	// 版本位：第 7 个字节（h[12:14]）的高半字节置为 3，低半字节原样保留；
 	// 第三组一共 4 个十六进制字符 = 改写后的字节 6 加原样的字节 7。
 	version := "3" + h[13:16]
 
@@ -123,7 +123,7 @@ func TestListMissingFileReturnsEmptySlice(t *testing.T) {
 	if len(got) != 0 {
 		t.Errorf("期望空列表，得到 %d 项", len(got))
 	}
-	// List 是只读的，不该顺手建目录。
+	// List 为只读操作，不应顺带创建目录。
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Errorf("List 不应创建目录，stat 结果: %v", err)
 	}

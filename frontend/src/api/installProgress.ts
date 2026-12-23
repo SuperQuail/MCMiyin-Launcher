@@ -2,9 +2,9 @@
  * 原版安装的进度状态与展示口径（对齐 HMCL `TaskListPane` 的 `StageNode`）。
  *
  * 后端 `install:progress` 一次只推**当前阶段**的量（`stage / message / done / total`
- * 加上累计的 `bytes_done / bytes_total / speed`），而界面要画的是 7 个阶段各自的状态
- * —— 前面走完的算成功、当前阶段进行中、后面的还等着。推导都放在这里（纯函数），
- * 视图只管照着画，状态本身放在 AppState 里（切页 / 重开弹窗都还在）。
+ * 加上累计的 `bytes_done / bytes_total / speed`），而界面要画的是 7 个阶段各自的状态：
+ * 已经走完的阶段视为成功，当前阶段进行中，后续阶段等待中。推导逻辑集中在此（纯函数），
+ * 视图只负责渲染；状态本身保存在 AppState 中（切换页面或重新打开弹窗后仍然保留）。
  */
 
 import { formatBytes, formatSpeed } from "./art";
@@ -20,12 +20,12 @@ export const INSTALL_STAGES: { stage: string; title: string }[] = [
   { stage: "done", title: "安装完成" },
 ];
 
-/** 阶段在列表里的下标；认不出来的阶段返回 `-1`。 */
+/** 阶段在列表里的下标；无法识别的阶段返回 `-1`。 */
 function stageIndex(stage: string): number {
   return INSTALL_STAGES.findIndex((item) => item.stage === stage);
 }
 
-/** 阶段标题；认不出来的返回空串。 */
+/** 阶段标题；无法识别时返回空串。 */
 export function installStageTitle(stage: string): string {
   return INSTALL_STAGES.find((item) => item.stage === stage)?.title ?? "";
 }
@@ -69,7 +69,7 @@ export interface InstallStageRow {
   detail: string;
 }
 
-/** 字节数 → 文本；0 写成 `0 B`（`formatBytes` 对 0 返回 `—`，进度里不好看）。 */
+/** 字节数 → 文本；0 写成 `0 B`（`formatBytes` 对 0 返回 `—`，在进度里不适用）。 */
 function bytesText(bytes: number): string {
   return bytes > 0 ? formatBytes(bytes) : "0 B";
 }
@@ -84,7 +84,7 @@ export function installBytesText(done: number, total: number): string {
  * 某个阶段的量 → 文本。
  *
  * `client` 阶段的量本身就是字节（客户端 jar 的体积），格式化成 `12.3 MB / 25.0 MB`；
- * 其余阶段是文件数，直接写 `123/345`。`done` 阶段不显示数字。
+ * 其余阶段是文件数，写作 `123/345`。`done` 阶段不显示数字。
  */
 export function stageDetail(stage: string, count: StageCount | undefined): string {
   if (!count || count.total <= 0 || stage === "done") return "";
@@ -103,7 +103,7 @@ export function deriveInstallStages(task: InstallState | null): InstallStageRow[
       if (status === "completed") {
         state = "success";
       } else if (current >= 0) {
-        // 取消后当前阶段不再算进行中：它和后面几行一样是「等待（未完成）」
+        // 取消后当前阶段不再计为进行中，与后续阶段同为「等待（未完成）」
         if (index < current) state = "success";
         else if (index === current) {
           if (status === "failed") state = "failed";
@@ -121,7 +121,7 @@ export function deriveInstallStages(task: InstallState | null): InstallStageRow[
   });
 }
 
-/** 安装进度弹窗里要画的东西。 */
+/** 安装进度弹窗需要显示的字段。 */
 export interface InstallProgressView {
   /** 顶部那一句当前状态（「正在下载依赖库」/「安装完成」）。 */
   headline: string;
@@ -136,7 +136,7 @@ export interface InstallProgressView {
   bytes: string;
 }
 
-/** 把安装任务摊成弹窗要显示的各个字段。 */
+/** 把安装任务转换为弹窗需要显示的字段。 */
 export function installProgressView(task: InstallState): InstallProgressView {
   const title = installStageTitle(task.stage);
   const done = task.status === "completed" || task.stage === "done";

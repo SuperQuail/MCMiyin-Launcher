@@ -429,8 +429,8 @@ func TestInstallVersionNativesErrors(t *testing.T) {
 }
 
 // TestInstallPureNativesLibrary 1.7.10 那类「只有 classifiers + natives 映射、没有
-// artifact」的库（org.lwjgl.lwjgl:lwjgl-platform:2.9.1）不该在 libraries 阶段按 Maven
-// 坐标猜一个并不存在的 jar（真实环境里镜像与官方都是 404），而是交给 natives 阶段
+// artifact」的库（org.lwjgl.lwjgl:lwjgl-platform:2.9.1）不应在 libraries 阶段按 Maven
+// 坐标猜测并不存在的 jar（真实环境里镜像与官方都是 404），而是交给 natives 阶段
 // 按当前平台的分类器下载并解压。
 func TestInstallPureNativesLibrary(t *testing.T) {
 	f := newFixture(t)
@@ -471,7 +471,7 @@ func TestInstallPureNativesLibrary(t *testing.T) {
 	}
 }
 
-// TestLibraryPlanPureNatives 直接盯住 libraryPlan 的判定：
+// TestLibraryPlanPureNatives 直接检验 libraryPlan 的判定：
 // artifact 有就下 artifact；纯 natives 库跳过；只有 name 的 legacy 库按 Maven 回退。
 func TestLibraryPlanPureNatives(t *testing.T) {
 	gameDir := filepath.Join(t.TempDir(), ".minecraft")

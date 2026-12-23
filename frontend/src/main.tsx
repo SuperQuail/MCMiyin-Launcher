@@ -11,15 +11,15 @@ import "./app/shell.css";
 // 液态玻璃层放最后：它要盖过 base.css / toast.css 里的实色表面
 import "./styles/glass.css";
 
-// 界面固定夜间调色：在 render 之前把 data-theme="dark" 贴上去，首帧就是对的
+// 界面固定夜间调色：在 render 之前写入 data-theme="dark"，保证首帧即为深色
 applyInitialTheme();
-// 自定义鼠标指针：默认开启，在首帧之前把样式表里的 cursor 规则换掉，避免闪一下系统指针
+// 自定义鼠标指针：默认开启，在首帧之前替换样式表中的 cursor 规则，避免短暂显示系统指针
 applyInitialCursor();
 
 const container = document.getElementById("app");
 if (!container) throw new Error("找不到挂载点 #app");
 
-// index.html 里那段静态占位（「正在启动…」）该让位了 —— 留着会被 React 顶到下面
+// 清除 index.html 中的静态占位（「正在启动…」），否则会被 React 内容推到下方
 container.textContent = "";
 
 createRoot(container).render(<App />);

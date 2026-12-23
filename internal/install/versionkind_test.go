@@ -23,7 +23,7 @@ func TestIsAprilFools(t *testing.T) {
 		{id: "24w14potato", want: true},          // 非标准写法
 		{id: "25w14craftmine", want: true},       // 非标准写法
 		{id: "3D Shareware v1.34", want: true},   // 非标准写法
-		{id: "26w14a", want: true},               // 年份 >= 26 不再算传统快照（2026 愚人节）
+		{id: "26w14a", want: true},               // 年份 >= 26 不算传统快照（2026 愚人节）
 
 		// —— 不是愚人节 ——
 		{id: "13w12~", want: false},               // 非标准写法里的例外
@@ -63,7 +63,7 @@ func TestVersionIDForm(t *testing.T) {
 		{id: "24w46a", want: formLegacySnapshot},
 		{id: "15w14a", want: formLegacySnapshot},
 		{id: "24w46a_unobfuscated", want: formLegacySnapshot},
-		{id: "26w14a", want: formSpecial},      // 年份 >= 26 不再算传统快照
+		{id: "26w14a", want: formSpecial},      // 年份 >= 26 不算传统快照
 		{id: "13w12~", want: formSpecial},      // 结尾不是字母
 		{id: "23w13a_or_b", want: formSpecial}, // 长度不是 6
 		{id: "b1.7.3", want: formOld},

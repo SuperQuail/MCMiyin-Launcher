@@ -1,13 +1,13 @@
 /**
- * 与 Go 后端说话的那一层。
+ * 与 Go 后端通信的适配层。
  *
  * Wails v2 会把绑定的方法挂到 `window.go.main.App`，事件挂在 `window.runtime`。
- * 页面不直接碰这两个全局对象 —— 只认 {@link LauncherApi}：
+ * 页面不直接访问这两个全局对象，只依赖 {@link LauncherApi}：
  *
- * - 跑在 Wails 窗口里（`window.go.main.App` 存在）→ 走真实后端；
+ * - 运行在 Wails 窗口内（`window.go.main.App` 存在）→ 使用真实后端；
  * - 纯浏览器 `pnpm dev` → 退回 {@link createDemoApi} 的演示数据。
  *
- * 这样 Go 侧还没实现完（比如 `app.go` 现在是空的）也能把界面跑起来看。
+ * 这样即使 Go 侧尚未实现，界面也能运行。
  */
 
 import { createDemoApi } from "./demo";
@@ -49,7 +49,7 @@ function globals(): WailsGlobals | null {
   return window as unknown as WailsGlobals;
 }
 
-/** 是否跑在 Wails 窗口里（绑定对象在不在）。 */
+/** 是否运行在 Wails 窗口内（绑定对象是否存在）。 */
 export function detectWails(): boolean {
   const app = globals()?.go?.main?.App;
   return typeof app?.GetVersion === "function";
@@ -126,7 +126,7 @@ function createDesktopApi(): LauncherApi {
 
     saveSettings: (settings) => call<void>("SaveSettings", settings),
 
-    // 自定义背景：后端弹文件选择框 + 复制图片 + 落盘，然后把 data URL 交回来
+    // 自定义背景：后端弹文件选择框、复制图片并落盘，然后返回 data URL
     async pickCustomBackground(): Promise<string> {
       const value = await call<string>("PickCustomBackground");
       return typeof value === "string" ? value : "";
@@ -273,14 +273,14 @@ function createDesktopApi(): LauncherApi {
   };
 }
 
-/** 当前是否跑在桌面壳里（false = 浏览器演示模式）。 */
+/** 当前是否运行在桌面壳内（false = 浏览器演示模式）。 */
 export const isDesktop = detectWails();
 
 /**
  * 用系统浏览器打开外链。
  *
- * WebView 里直接 `<a href>` 会把启动器自己导航走（界面上就再也回不来了），
- * 所以一律走系统的浏览器 —— Wails 有 `BrowserOpenURL`，浏览器模式下退回 `window.open`。
+ * 在 WebView 中直接使用 `<a href>` 会使启动器窗口导航到目标页面而无法返回，
+ * 因此一律交由系统浏览器打开：Wails 提供 `BrowserOpenURL`，浏览器模式下退回 `window.open`。
  */
 export function openExternal(url: string): void {
   if (!/^https?:\/\//i.test(url)) return;

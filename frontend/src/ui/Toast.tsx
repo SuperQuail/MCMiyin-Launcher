@@ -54,20 +54,19 @@ const ICONS: Record<ToastKind, ReactNode> = {
 };
 
 /**
- * 右下角那一叠提示（**正式版**）。样子取自开发者房间的候选 C，
- * 位置按用户的意见从 C 的左下角改到了右下角。
+ * 右下角的提示队列。
  *
- * 三件事都在这里：**语气**（收在图标颜色上，不整块染色）、**堆叠**
- * （最新那条贴在右下角、完整可读；旧的往左上压暗缩小、只露一行）、
- * **进场/退场动画**（`prefers-reduced-motion` 下自动关掉）。
+ * 三部分：**语气**（体现在图标颜色上，不整块染色）、**堆叠**
+ * （最新一条贴在右下角、完整可读；较早的向左上压暗缩小、只显示一行）、
+ * **进场/退场动画**（`prefers-reduced-motion` 下自动关闭）。
  *
- * **只有最前那条有 ✕ 和动作按钮** —— 后面那几条只是"还有别的提示"的提示，摸不到。
- * 这里**没有倒计时条**：用户嫌原来那条奇怪，C 也没有。还剩多久靠"悬停暂停 + 到点自己走"，
- * 计时在 `state/useNotify`。
+ * **只有最前一条带 ✕ 与动作按钮**：后面的几条表示「还有其他提示」，不可交互。
+ * 这里**不显示倒计时条**，剩余时间由「悬停暂停 + 到期自动关闭」控制，
+ * 计时逻辑在 `state/useNotify`。
  *
- * 挂在 `AppShell` 上、**不在 `.view` 里** —— `.view` 带着 `animation: view-in ... both`，
- * 计算值是个非 none 的 transform，会成为 `position: fixed` 的包含块，提示会掉到屏幕外
- * （踩过一次）；切页时也该留住没读完的提示。
+ * 挂在 `AppShell` 上、**不在 `.view` 内**：`.view` 带 `animation: view-in ... both`，
+ * 计算值是非 none 的 transform，会成为 `position: fixed` 的包含块，使提示偏移到屏幕外；
+ * 切换页面时也需要保留尚未读完的提示。
  */
 export function Toast({ toasts, onClose, onPause, onResume }: ToastProps) {
   if (toasts.length === 0) return null;

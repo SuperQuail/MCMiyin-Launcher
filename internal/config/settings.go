@@ -152,7 +152,7 @@ func DataDir() (string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", fmt.Errorf("config: 创建设置目录 %q 失败: %w", dir, err)
 	}
-	// 隐藏属性只是锦上添花：设不上不影响使用。
+	// 隐藏属性仅为附加效果，设置失败不影响使用。
 	_ = hidePath(dir)
 	return dir, nil
 }
@@ -199,14 +199,14 @@ func Default(dataDir string) Settings {
 
 // Normalize 补全字段、纠正非法值。
 //
-// 之所以要它，是因为 Go 的零值无法区分「用户显式写了 0 / false」和「文件里根本没这个字段」：
-// Load 的做法是先构造 Default，再让 JSON 覆盖上去，因此能保住 bool 默认值 true；
-// 但 int/string 的零值（如 max_memory_mb: 0、theme: ""）仍然可能来自手工编辑过的文件，
-// 这里把它们拉回合法范围。
+// 之所以需要它，是因为 Go 的零值无法区分「用户显式写了 0 / false」和「文件里根本没有该字段」：
+// Load 的做法是先构造 Default，再用 JSON 覆盖，因此能保住 bool 默认值 true；
+// 但 int/string 的零值（如 max_memory_mb: 0、theme: ""）仍可能来自手工编辑过的文件，
+// 这里将其拉回合法范围。
 //
 // 说明：UseMirrors / CustomCursor / ReceivePrereleaseUpdates 一律不做「纠正」——
-// false 是合法且常见的选择，不能凭默认值猜。
-// ProxyURL 在非 manual 模式下也保留原值，避免用户临时切一次 auto 就把地址弄丢。
+// false 是合法且常见的选择，不能依默认值推断。
+// ProxyURL 在非 manual 模式下也保留原值，避免用户临时切换到 auto 后丢失地址。
 func (s *Settings) Normalize(dataDir string) {
 	if s == nil {
 		return
@@ -264,7 +264,7 @@ func (s *Settings) Normalize(dataDir string) {
 }
 
 // normalizeBackground 校验背景标识：内置固定值、带前缀的壁纸 / 旋律背景、
-// 以及 random / custom。认不出来就回退到默认（随机背景池）。
+// 以及 random / custom。无法识别时回退到默认（随机背景池）。
 func normalizeBackground(value string) string {
 	v := strings.ToLower(strings.TrimSpace(value))
 	switch v {
@@ -282,7 +282,7 @@ func normalizeBackground(value string) string {
 	return defaultBackground
 }
 
-// normalizeEnum 去掉首尾空白并转小写；不在 allowed 里就退回 def。
+// normalizeEnum 去掉首尾空白并转小写；不在 allowed 中则退回 def。
 func normalizeEnum(value, def string, allowed ...string) string {
 	v := strings.ToLower(strings.TrimSpace(value))
 	for _, a := range allowed {
@@ -372,8 +372,8 @@ func writeFileAtomic(path string, data []byte) error {
 		os.Remove(tmpName)
 		return fmt.Errorf("config: 关闭临时文件失败: %w", err)
 	}
-	// Windows 上 rename 不能覆盖已存在的文件？Go 的 os.Rename 在 Windows 下走
-	// MoveFileEx(MOVEFILE_REPLACE_EXISTING)，可以覆盖，这里直接用即可。
+	// Go 的 os.Rename 在 Windows 下使用 MoveFileEx(MOVEFILE_REPLACE_EXISTING)，
+	// 可以覆盖已存在的文件，因此直接调用即可。
 	if err := os.Rename(tmpName, path); err != nil {
 		os.Remove(tmpName)
 		return fmt.Errorf("config: 替换配置文件 %q 失败: %w", path, err)

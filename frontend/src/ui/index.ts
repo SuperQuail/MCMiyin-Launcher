@@ -1,4 +1,4 @@
-/** React 控件层。页面只准用这里的东西，不许再手写 <button>/<input>/遮罩。 */
+/** React 控件层。页面仅使用这里的组件，不手写 <button>/<input>/遮罩。 */
 export { Button, type ButtonVariant } from "./Button";
 export { Checkbox } from "./Checkbox";
 export { Disclosure } from "./Disclosure";

@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-// TestExportedAPIMatchesContract 把导出 API 的形状钉死：签名一改，这里就编译不过。
+// TestExportedAPIMatchesContract 固定导出 API 的形态：签名变更会在此处编译失败。
 func TestExportedAPIMatchesContract(t *testing.T) {
 	var (
 		_ func() Settings                                                                   = DefaultSettings
@@ -553,7 +553,7 @@ func TestManagerConcurrentControl(t *testing.T) {
 	}
 	wg.Wait()
 
-	// 最后把所有任务恢复并等它们跑完。
+	// 最后恢复所有任务并等待它们完成。
 	for _, id := range ids {
 		finalID := id
 		waitFor(t, 60*time.Second, "任务最终完成", func() bool {
@@ -587,7 +587,7 @@ func TestManagerConcurrentControl(t *testing.T) {
 
 	// 收尾：状态在锁内先改、再落盘（writeFileAtomic 先写 .tmp 再改名），所以测试
 	// 看到 completed 时后台可能还在写 downloads.json。等最后一次落盘结束再返回，
-	// 否则 t.TempDir() 的清理会和后台写盘撞上（Windows 上报「目录不为空」）。
+	// 否则 t.TempDir() 的清理会与后台写盘冲突（Windows 报「目录不为空」）。
 	waitFor(t, 10*time.Second, "任务列表持久化收尾", func() bool {
 		entries, err := os.ReadDir(dir)
 		if err != nil {

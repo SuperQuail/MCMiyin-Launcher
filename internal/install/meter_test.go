@@ -110,7 +110,7 @@ func TestInstallVersionByteAccounting(t *testing.T) {
 
 	// 计划内的下载：客户端 jar + 4 个依赖库 artifact（通用库、老式 natives 库、
 	// classifiers 键原生库、现代原生库）+ 3 个要下的 natives 包（现代原生库的 jar
-	// 在 libraries 阶段已经下过，natives 阶段不再下、也不重复计入）+ 2 个资源对象。
+	// 在 libraries 阶段已下载，natives 阶段不下载也不重复计入）+ 2 个资源对象。
 	assetBytes := int64(0)
 	for _, body := range f.assetContents {
 		assetBytes += int64(len(body))

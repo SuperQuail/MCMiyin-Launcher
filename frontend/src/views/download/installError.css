@@ -1,8 +1,8 @@
 /* 安装失败弹窗：一行摘要 + 可折叠的等宽细节块（对齐 HMCL MessageDialogPane）。 */
 
-/* 错误原文比一般提示长，卡片放宽一点，少折几行。
- * 带上 .sheet__card 一起写：base.css 的 `.sheet__card { width: … }` 与这里优先级
- * 相同，而打包后的样式顺序不由这个文件决定。 */
+/* 错误原文比一般提示长，卡片适当放宽以减少折行。
+ * 选择器带上 .sheet__card：base.css 的 `.sheet__card { width: … }` 与这里优先级相同，
+ * 而打包后的样式顺序不由本文件决定。 */
 .sheet__card.err-sheet {
   width: min(520px, 92vw);
 }
@@ -17,7 +17,7 @@
   margin-top: 14px;
 }
 
-/* ---------- 摘要（给人看的那一句） ---------- */
+/* ---------- 摘要（面向用户的一行） ---------- */
 
 .err__summary {
   display: flex;
@@ -38,7 +38,7 @@
   color: var(--danger);
 }
 
-/* ---------- 细节（原文，等宽 + 自己滚） ---------- */
+/* ---------- 细节（保留原文，等宽字体 + 内部滚动） ---------- */
 
 .err__detail {
   margin: 14px 0 0;
@@ -92,7 +92,7 @@
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
   font-size: 11.5px;
   line-height: 1.7;
-  /* 长 URL / hash 没有空格，靠 anywhere 强制断行，绝不让它横向溢出 */
+  /* 长 URL / hash 没有空格，依靠 anywhere 强制断行，避免横向溢出 */
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   word-break: break-word;

@@ -2,8 +2,8 @@
  * 启动器内的自定义鼠标指针（弥音 · 绯红星晶刃 v0.1.0，上游仓库见 {@link CUSTOM_CURSOR_REPO}）。
  *
  * 设置页的「启动器内使用自定义鼠标指针」默认开启：开启后把界面里所有
- * `cursor: <关键字>` 换成 `ui/public/cursors/miyin/pointer/` 下对应的 32 px PNG，
- * 关闭后原样还原。不依赖 React —— 用户侧与开发者页两个入口都能直接引。
+ * `cursor: <关键字>` 换成 `public/cursors/miyin/pointer/` 下对应的 32 px PNG，
+ * 关闭后原样还原。不依赖 React，可在任意入口直接引用。
  *
  * 为什么用 PNG 而不是上游的 `.ani`：CSS `cursor` 只认普通图片格式，
  * WebView2 不会解码 RIFF/ANIM 动画光标，`url(...ani)` 会整条失效并退回系统指针。
@@ -11,7 +11,7 @@
  *
  * 为什么改写样式表而不是叠一层 `* { cursor: … !important }`：
  * 界面里有 pointer / text / not-allowed / progress / grab / col-resize 等多种语义，
- * 一刀切会把它们全压成默认箭头。逐条把「关键字」换成「指针图 + 原关键字作回退」，
+ * 统一覆盖会使这些语义全部退化为默认箭头。逐条把「关键字」换成「指针图 + 原关键字作回退」，
  * 既保留原来的交互提示，又不动 CSS 的选择器与优先级。
  */
 
@@ -21,7 +21,7 @@ export const CUSTOM_CURSOR_KEY = "miyin.customCursor";
 /** 上游指针项目（弥音鼠标指针）的 GitHub 仓库。 */
 export const CUSTOM_CURSOR_REPO = "https://github.com/HXHndj/miyin-cursor";
 
-/** 指针图片在前端的存放目录（对应 `ui/public/cursors/miyin/pointer/`）。 */
+/** 指针图片在前端的存放目录（`public/cursors/miyin/pointer/`）。 */
 export const CUSTOM_CURSOR_ROOT = "/cursors/miyin/pointer/";
 
 interface CursorImage {
@@ -67,7 +67,7 @@ export function cursorUrl(file: string): string {
   return CUSTOM_CURSOR_ROOT + file;
 }
 
-/** 把一个 CSS cursor 关键字换成弥音指针；不认识的返回 `null`。 */
+/** 把一个 CSS cursor 关键字换成弥音指针；无法识别的关键字返回 `null`。 */
 export function withMiyinCursor(keyword: string): string | null {
   const image = KEYWORD_IMAGES[keyword.trim().toLowerCase()];
   if (!image) return null;
@@ -82,7 +82,7 @@ interface Rewritten {
 /** 被改过的规则 → 原值，关闭时按它还原。 */
 const rewritten = new Map<CSSStyleRule, Rewritten>();
 
-// 初值直接读本机开关（缺省开启）：即使入口还没调 applyInitialCursor，界面状态也是对的。
+// 初值从本机偏好读取（默认开启）：即使入口尚未调用 applyInitialCursor，界面状态也正确。
 let enabled = readCustomCursorEnabled();
 let hooksInstalled = false;
 let scheduled = false;
@@ -121,7 +121,7 @@ function walkRules(rules: CSSRuleList): void {
       try {
         walkRules((rule as CSSGroupingRule).cssRules);
       } catch {
-        // 取不到的规则集直接跳过。
+        // 无法读取的规则集跳过。
       }
     }
   }
@@ -206,8 +206,7 @@ function installHooks(): void {
 /**
  * 首帧调用：按本机开关决定是否启用自定义指针，并挂上样式表监听。
  *
- * 两个前端入口（`main.tsx` / `ide/main.tsx`）都要在 render 之前调它，
- * 否则界面会先闪一下系统指针。
+ * 必须在 render 之前调用，否则界面会先短暂显示系统指针。
  */
 export function applyInitialCursor(): boolean {
   installHooks();

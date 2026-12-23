@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 开发约定静态检查（约定见 AGENTS.md）。
-// 这些规则都是机器可判定的硬约定，本地可用 `pnpm -C frontend run check:conventions` 跑，
-// CI 里由 .github/workflows/ci.yml 的 conventions job 执行。
+// 这些规则都是机器可判定的硬约定，本地可用 `pnpm -C frontend run check:conventions` 执行，
+// CI 中由 .github/workflows/ci.yml 的 conventions job 执行。
 //
 // 只用 Node 标准库，不依赖安装任何包。
 

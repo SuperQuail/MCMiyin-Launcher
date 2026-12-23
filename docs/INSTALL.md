@@ -41,13 +41,13 @@ type Fetcher interface {
 ```
 
 `install` 只依赖这三个契约：写进 `dest`、`sha1Hex` 非空时校验、响应 `ctx` 取消。
-所以 `internal/install` **不 import `internal/download`**，两边可以并行开发、独立测试。
+所以 `internal/install` **不 import `internal/download`**，两边可独立测试。
 
 ---
 
 ## 2. `.minecraft` 目录布局
 
-`GameDir` 即 `.minecraft`，布局对齐官方启动器与 HMCL（两者目录互通，可以互相识别已装版本）：
+`GameDir` 即 `.minecraft`，布局对齐官方启动器与 HMCL（两者目录互通，可互相识别已装版本）：
 
 ```text
 .minecraft/
@@ -72,18 +72,18 @@ type Fetcher interface {
 要点：
 
 - 版本目录名 = 版本 id，文件名为 `<id>.json` / `<id>.jar`（HMCL 与官方都按这个规则扫描）。
-- `libraries/` 与 `assets/` 是所有版本共享的，装第二个版本时已存在的文件会被覆盖重下（引擎层可优化成跳过，见 §6）。
+- `libraries/` 与 `assets/` 是所有版本共享的；已存在且 sha1 一致的文件由下载引擎跳过，不再发起请求（见 §5.1）。
 - `versions/.manifest.json` 不在版本目录里，不会被版本扫描器误认成实例。
 
 ---
 
 ## 3. 各阶段职责与进度事件
 
-`InstallVersion(ctx, versionID, onProgress)` 依次跑 7 个阶段，每步都发 `StageProgress`：
+`InstallVersion(ctx, versionID, onProgress)` 依次执行 7 个阶段，每步都发 `StageProgress`：
 
 | # | `Stage` | 做什么 | 产物 | Done/Total 单位 |
 | --- | --- | --- | --- | --- |
-| 1 | `manifest` | 拉 `version_manifest_v2.json`，定位目标版本（顺便拿到版本 JSON 的 sha1） | `versions/.manifest.json` | 0/1 → 1/1 |
+| 1 | `manifest` | 拉 `version_manifest_v2.json`，定位目标版本（同时取得版本 JSON 的 sha1） | `versions/.manifest.json` | 0/1 → 1/1 |
 | 2 | `version` | 下载版本描述文件并解析 | `versions/<id>/<id>.json` | 0/1 → 1/1 |
 | 3 | `client` | 下载客户端 jar（sha1 取自版本 JSON） | `versions/<id>/<id>.jar` | **字节** |
 | 4 | `libraries` | 按 `rules` 过滤后**并发**下载 `downloads.artifact`（纯 natives 库跳过，见 §3.6） | `libraries/<path>` | **库个数** |
@@ -106,13 +106,13 @@ type StageProgress struct {
 
 - `Message` 里的序号是**已完成数**（从 1 递增到 `Total`），与 `Done` 同步；前端进度条用
   `Done/Total`，文字用 `Message`。多文件阶段的序号在锁内自增，所以并发下载时也不会乱序或回退。
-- 单文件阶段（`manifest` / `version`）用 0/1 → 1/1；客户端 jar 用字节，直接把引擎的
-  字节进度透传出来；多文件阶段按个数，进度稳定可预期。
+- 单文件阶段（`manifest` / `version`）用 0/1 → 1/1；客户端 jar 用字节，透传引擎的
+  字节进度；多文件阶段按个数，进度稳定可预期。
 - `BytesDone` / `BytesTotal` / `Speed` 是**整次安装**的聚合量（不随阶段归零），对应 HMCL
   任务列表底部的「已下载 / 总量 + 聚合速度」，见 §3.7。
 - 该版本没有资源索引 / 没有 natives 库时也会发一条 `Total=0` 的提示事件，前端不会「卡在上一阶段」。
 - 任意阶段 `ctx` 取消都返回 `ctx.Err()`；其它错误都带中文上下文（「install: 下载依赖库 xxx 失败: …」），
-  已经下载完的文件保留，重跑即可续装。
+  已经下载的文件保留，重新执行即可续装。
 
 ### 3.1 rules 判定
 
@@ -123,7 +123,7 @@ type StageProgress struct {
 - 只有 `disallow` 规则 → 从「允许」起算，命中即排除（兼容「默认 allow」的简写）。
 - `os.name`：`windows` / `osx` / `linux`，由 `runtime.GOOS` 映射（windows→windows、darwin→osx、其余→linux）。
 - `os.arch`：`x86` / `x86_64`，由 `runtime.GOARCH` 映射（386→x86、amd64→x86_64）。
-- `os.version`、`features` 等**未知条件一律忽略（视为满足）**，宁可多装一个库也不要错删。
+- `os.version`、`features` 等**未知条件一律忽略（视为满足）**，避免误删依赖。
 
 ### 3.2 natives（三种写法）
 
@@ -133,7 +133,7 @@ type StageProgress struct {
 1. **老式 `natives` 映射**：`natives[当前平台]` 给出分类器名，包在 `downloads.classifiers[分类器]` 里。
    Windows 是 `natives-windows`，`${arch}` 按进程位数展开成 `64` / `32`（`strconv.IntSize`）；
    macOS 同时认 `osx` 与 `macos` 两个键。
-2. **老式 `classifiers` 键**：`downloads.classifiers` 直接以当前平台的 natives 描述符为键。
+2. **老式 `classifiers` 键**：`downloads.classifiers` 以当前平台的 natives 描述符为键。
    描述符集合照搬 HMCL 的 `POSSIBLE_NATIVE_DESCRIPTORS`：变体 `{"" / native / natives}` ×
    键 `{"" / 架构 / 位数}`，即 `natives-windows`、`native-windows`、`natives-windows-64`、
    `natives-windows-x86_64` 等；只认以 `native` 开头的键（`windows` / `windows-64` 不算原生库）。
@@ -146,8 +146,8 @@ type StageProgress struct {
 下载与解压：
 
 - 缺 `path` / `url` 时按 Maven 坐标推导（`mavenPathWithClassifier` / `DefaultLibraryBase`）。
-- **不重复下载**：现代原生库的 jar 在 `libraries` 阶段已经下过，`natives` 阶段先看文件在不在
-  （有 sha1 时校验内容），对得上就直接解压，不再请求一次网络。
+- **不重复下载**：现代原生库的 jar 在 `libraries` 阶段已经下过，`natives` 阶段先检查文件是否存在
+  （有 sha1 时校验内容），校验一致则就地解压，不再发起网络请求。
 - 解压到 `versions/<id>/natives/`，跳过：目录条目、`extract.exclude` 前缀、`META-INF/`；
   现代原生 jar 没有 `extract` 时 `excludes` 为空。
 - **不覆盖已有文件**：目标位置已经是同样大小的普通文件就跳过（对齐 HMCL 的
@@ -155,8 +155,8 @@ type StageProgress struct {
   `natives-windows-x86` 三个变体都列进来，先解出来的那份留在原地；大小对不上（上次写了一半）
   则重新解压。
 - **zip-slip 防护**：条目路径先统一成 `/` 分隔，拒绝绝对路径（含 `/x`、`C:/x`）与任何 `..` 段，
-  命中即报错中止，而不是静默跳过。
-- 依赖库路径、资源索引路径、资源对象路径同样走 `resolveUnder` 校验，不允许越出目标目录。
+  命中即报错中止，不静默跳过。
+- 依赖库路径、资源索引路径、资源对象路径同样经 `resolveUnder` 校验，不允许越出目标目录。
 
 ### 3.3 版本分类 `kind`（`VersionSummary.Kind`）
 
@@ -178,13 +178,13 @@ type StageProgress struct {
 | 正式版本号 | `1.20.1`、`1.21.4-rc1`、`26.4.1` | 都不是 |
 | 远古版本 | `a1.2.6`、`b1.7.3`、`c0.30_01c`、`rd-…`/`in-…`/`inf-…` | 都不是 |
 
-细节：`1.RV-Pre1` 虽然以 `1.` 开头，但确实是愚人节版本，单独放行；传统快照的年份必须 < 26
-（26 起是按年份编号的正式版本号），所以 `26w14a` 落到非标准写法分支 —— 它正是 2026 年的
-愚人节快照。按真实清单核对，命中愚人节的正好是历年愚人节版本的全集（9 个）。
+细节：`1.RV-Pre1` 虽然以 `1.` 开头，但属于愚人节版本，单独放行；传统快照的年份必须 < 26
+（26 起是按年份编号的正式版本号），因此 `26w14a` 落入非标准写法分支 —— 它是 2026 年的
+愚人节快照。按真实清单核对，命中愚人节的条目与历年愚人节版本全集一致（9 个）。
 
 ### 3.4 虚拟资源重建（1.6 及更早）
 
-老版本资源索引带 `virtual` / `map_to_resources` 标记，资源要按**原文件名**摊开而不是只按 hash 存
+老版本资源索引带 `virtual` / `map_to_resources` 标记，资源要按**原文件名**展开而不是只按 hash 存
 （参考 HMCL `DefaultGameInstance.reconstructAssets`）：
 
 - 两个标记任一为真就重建（HMCL 的 `AssetIndex.isVirtual()` 把两者都当「需要虚拟资源」）。
@@ -193,7 +193,7 @@ type StageProgress struct {
   `<GameDir>/resources/<资源名>`。`<资源名>` 就是索引里的 name，原样当相对路径（如
   `minecraft/sounds/a.ogg`）。
 - 目标已经是普通文件就跳过（对齐 HMCL），重复安装不会反复覆盖。
-- 资源名同样走 `resolveUnder`，索引里带 `..` 或绝对路径的条目会被拒绝而不是写到目录外。
+- 资源名同样经 `resolveUnder` 校验，索引里带 `..` 或绝对路径的条目会被拒绝而不是写到目录外。
 - 非 virtual 索引不会创建 `assets/virtual/` 与 `resources/`。
 - 这一步发生在资源对象下载完之后，进度沿用 `assets` 阶段（Done/Total 都是资源名个数，
   文案换成「重建虚拟资源」），不会把进度条往回拨。
@@ -226,12 +226,12 @@ type StageProgress struct {
 | --- | --- |
 | 有 `downloads.artifact` | 在 `libraries` 阶段下载 artifact（现代 1.19+ 的原生库也走这条：它的 artifact 分类器本身就是 `natives-<平台>`） |
 | 没有 `artifact`，但有 `natives` 映射或 `downloads.classifiers` | **纯 natives 库**：跳过，交给 `natives` 阶段按当前平台的分类器下载 |
-| `downloads` 完全为空（legacy 只写了 `name`） | 按 Maven 坐标推导路径，走 `libraries.minecraft.net` |
+| `downloads` 完全为空（legacy 只写了 `name`） | 按 Maven 坐标推导路径，从 `libraries.minecraft.net` 下载 |
 
 为什么第二档必须跳过：1.7.10 的 `org.lwjgl.lwjgl:lwjgl-platform:2.9.1` 在版本 JSON 里只有
 `downloads.classifiers`（`natives-linux` / `natives-osx` / `natives-windows`）与 `natives` 映射，
-**没有 `artifact`**。按 Maven 坐标猜出来的 `lwjgl-platform-2.9.1.jar` 在镜像与官方都不存在，
-请求它只会拿到 404 把整次安装打断。
+**没有 `artifact`**。按 Maven 坐标推导出的 `lwjgl-platform-2.9.1.jar` 在镜像与官方都不存在，
+请求它只会得到 404 并中断整次安装。
 
 ### 3.7 聚合字节与速度采样（`meter.go`）
 
@@ -262,15 +262,15 @@ HMCL 任务列表底部的「已下载 / 总量 + 聚合速度」。
   `done`，`delta = done - last` 累加进全局累计与当前 1 秒窗口；`delta < 0`（换源重下、
   单线程重试清零）视为**重置**，只把基准挪到新值、不累加负值。
 - 下载器**跳过已存在文件**时会回调一次 `(size, size)`，按字节照常计入：首次安装完全准确，
-  重装时它表现为一次突发（文件本来就在，其实没走网络）。
-- 镜像回退（§4）时镜像那一轮已经下到的字节仍然计入 `bytes_done`（确实走了网络），
+  重装时表现为一次突发（文件已存在，实际未走网络）。
+- 镜像回退（§4）时镜像那一轮已经下载到的字节仍然计入 `bytes_done`（该轮请求确实经过网络），
   所以这条路径下 `bytes_done` 可能略大于 `bytes_total`；官方源成功的正常路径不会。
 
 **1 秒采样窗口（对齐 HMCL `FetchTask.SPEED_EVENT`）**：
 
 - HMCL 的 `FetchTask` 用一个静态 `Timer` 每 1000ms fire 一次 `SpeedEvent`，把这一秒内所有
   下载流累加的字节数当作「字节 / 秒」发出去并清零（`downloadSpeed.getAndSet(0)`）。
-  我们的 `meter.sample()` 语义相同：取走窗口字节 → 作为 `speed`，然后清零窗口。
+  本项目的 `meter.sample()` 语义相同：取走窗口字节 → 作为 `speed`，然后清零窗口。
 - `InstallVersion` 在开始时起一个每 1 秒触发一次的采样 goroutine（`progressEmitter.startTicker`）：
   每次先 `sample()`，再**主动补发一条「当前阶段」的事件**——`stage` / `message` / `done` / `total`
   与上一条一致，只刷新 `bytes_done` / `bytes_total` / `speed`。所以即使没有新文件完成，
@@ -304,7 +304,7 @@ HMCL 任务列表底部的「已下载 / 总量 + 聚合速度」。
 - 候选源顺序对齐 HMCL 的 `DownloadCandidates`：先镜像（primary candidate）、再官方；每个候选源
   内部的「重试 + 退避 + 超时 + 校验」由下载引擎（对应 HMCL `FetchTask`）负责，这里只管换源。
 - 镜像失败 → **先删掉目标文件**（镜像写入的半成品字节和官方源不一定一致，不能留作续传起点）→ 再请求官方地址。
-- `ctx` 已取消时不回退，直接返回 `ctx.Err()`。
+- `ctx` 已取消时不回退，立即返回 `ctx.Err()`。
 - 两个源都失败时的文案只留根因，不重复长 URL：
   `镜像与官方源均下载失败（镜像：HTTP 404 Not Found；官方：HTTP 404 Not Found）`；
   错误对象仍然 `Unwrap` 出两边的原始错误，`errors.Is/As` 照旧可追溯（`fallbackError`）。
@@ -318,36 +318,32 @@ HMCL 任务列表底部的「已下载 / 总量 + 聚合速度」。
 
 - **续传属于 `internal/download`**：分片大小、线程数、重试次数都来自 `config.Download`；
   `Fetch` 收到同一个 `dest` 时会复用 `.part` 半成品文件继续下，下完再校验 sha1。
-  `install` 不感知这些细节，也**不自己写 HTTP 代码**。只有大文件（≥ 2×ChunkSize，见 §5.1）
+  `install` 不感知这些细节，也**不实现 HTTP 逻辑**。只有大文件（≥ 2×ChunkSize，见 §5.1）
   才有分片与 sidecar，因此也只有它们能断点续传；小文件重下比维护 sidecar 更划算。
-- **流水线保证幂等**：重复调用 `InstallVersion` 是安全的——已存在的文件会被重新下载覆盖，
-  目录结构不会变；中断后重跑会从头走一遍阶段，但每个文件都只是被覆盖，不会产生重复数据。
-- **唯一的例外**是镜像回退前主动删 `dest`（见 §4）：这是为了让引擎不要拿镜像的半成品当续传起点。
+- **流水线保证幂等**：重复调用 `InstallVersion` 是安全的——已存在且 sha1 一致的文件被下载引擎
+  跳过，摘要不符或缺失的文件重新下载覆盖，目录结构不变；中断后重新执行会从头走一遍阶段，
+  不会产生重复数据。
+- **唯一的例外**是镜像回退前主动删 `dest`（见 §4）：避免引擎把镜像的半成品当作续传起点。
 - 清单缓存用「临时文件 + rename」，失败不会破坏上一次可用的缓存。
 - 版本 JSON 的 sha1 来自清单、客户端/库的 sha1 来自版本 JSON、资源对象的 sha1 就是文件名 hash，
   三者都把期望值交给引擎校验，引擎只要按契约校验即可。
 
-> 后续可加一层「按 sha1 跳过已存在文件」的优化：`installed(path, sha1)` 命中就不调 `Fetch`。
-> 这对首次安装没影响，但能显著加速「第二个版本共用库/资源」的场景。目前为保证正确性（文件可能被
-> 用户手动改坏）先一律重下。
+> `natives` 阶段的跳过范围更大：现代原生库的 jar 在 `libraries` 阶段已经下过，解压前会先判断
+> 文件是否已就位（有 sha1 时校验内容），命中则就地解压、不再发起第二次请求（见 §3.2）。
 >
-> 例外是 `natives` 阶段：现代原生库的 jar 在 `libraries` 阶段已经下过，所以解压前会先判断
-> 文件是否已就位（有 sha1 时校验内容），命中就直接解压、不再发起第二次请求（见 §3.2）。
->
-> 另外下载引擎自己也会做这层跳过：`Fetch` 拿到 sha1 且 `dest` 已存在、摘要一致时直接成功，
-> 一个请求都不发（对齐 HMCL `FileDownloadTask.findCachedFile` / `GameAssetDownloadTask` 的
-> 「已有有效文件就不下载」）。
+> 下载引擎本身也做这层跳过：`Fetch` 拿到 sha1 且 `dest` 已存在、摘要一致时立即成功，一个请求
+> 都不发（对齐 HMCL `FileDownloadTask.findCachedFile` / `GameAssetDownloadTask` 的「已有有效文件
+> 就不下载」）。
 
-### 5.1 下载引擎的取径（对齐 HMCL + 我们自己的多线程分片）
+### 5.1 下载引擎的取径（对齐 HMCL + 本项目自研的多线程分片）
 
 `internal/download` 的 `engine.fetch` 流程：
 
-1. `dest` 已存在且 sha1 对得上 → 直接成功（不发请求）。
+1. `dest` 已存在且 sha1 一致 → 立即成功（不发起请求）。
 2. **首请求不带 Range**（对齐 HMCL `FileDownloadTask` / `FetchTask` 的单连接流式下载）：
    - 小文件（`< 2 × ChunkSize`）、`Settings.Enabled == false`、服务器没声明
-     `Accept-Ranges: bytes`、或长度未知 → 直接把这**一份 200 响应**流式写进 `<dest>.part`，
-     一个请求下完（绝大多数资源对象都是这种，之前每个文件要先 `Range: bytes=0-0` 探测再分片，
-     小文件白多一轮请求）；
+     `Accept-Ranges: bytes`、或长度未知 → 把这一**份 200 响应**流式写入 `<dest>.part`，
+     一个请求完成（绝大多数资源对象属于此类，无需额外的探测请求）；
    - 大文件（`≥ 2 × ChunkSize`，默认 2MiB 分片 → 4MiB 以上）且开着多线程 → 关掉这份响应，
      按 `ChunkSize` 切片并发 Range 请求（多线程下载器对自定义链接 / 大文件的能力保留）。
 3. `finalize`：校验长度与 sha1，通过才 rename 成 `dest` 并清理 sidecar。
@@ -357,22 +353,22 @@ sidecar 落盘都不划算。
 
 其它对齐 HMCL 的数值与语义（`FetchTask` / `NetworkUtils`）：
 
-| 项 | 我们的取值 | HMCL 出处 |
+| 项 | 本项目取值 | HMCL 出处 |
 | --- | --- | --- |
 | 连接超时 | 10s（`dialTimeout`） | `NetworkUtils.TIMEOUT = 10s`（`setConnectTimeout`） |
 | 响应头超时 | 10s（`responseHeaderTimeout`） | 同上（`setReadTimeout` 覆盖取响应头） |
 | 响应体读取空闲超时 | 10s（`readIdleTimeout`，`idleTimeoutBody`） | 同上（`setReadTimeout`） |
 | 重试间隔 | 固定 200ms（`retryDelay`） | `FetchTask` 的 `Thread.sleep(200)`（固定值，不是指数退避） |
-| 每个源的重试次数 | `Settings.Retries`（默认 3）→ 尝试 `Retries+1` 次 | `DEFAULT_RETRY = 5`（`attemptsLimit = retry + 1`）；我们按 AGENTS 把它做成可配置项 |
+| 每个源的重试次数 | `Settings.Retries`（默认 3）→ 尝试 `Retries+1` 次 | `DEFAULT_RETRY = 5`（`attemptsLimit = retry + 1`）；本项目按 AGENTS 把它做成可配置项 |
 | 多文件并发度 | `min(NumCPU*4, 64)`（`install.downloadWorkers`） | `FetchTask.DEFAULT_CONCURRENCY` |
 | 4xx | 不重试（永久错误） | `FileNotFoundException`，「we will not try this URL again」 |
 | 5xx / 429 | 重试 | `ResponseCodeException` 走重试分支 |
 | 重定向上限 | 20 次 | `FetchTask` 的 20 次（「Too much redirects」） |
 | 长度校验 | 收到的字节数 != `Content-Length` 就重试 | `download()` 里的 `Unexpected file size` |
 | 状态码文案 | `HTTP 404 Not Found`（带状态文本） | `ResponseCodeException` 带状态码语义 |
-| 已存在的有效文件 | 直接跳过、不发请求 | `FileDownloadTask.findCachedFile` / `GameAssetDownloadTask` |
+| 已存在的有效文件 | 跳过、不发起请求 | `FileDownloadTask.findCachedFile` / `GameAssetDownloadTask` |
 
-我们额外保留（HMCL 没有或做法不同）的部分：多线程分片、`.part` + `.part.json` 断点续传、
+本项目额外保留（HMCL 没有或做法不同）的部分：多线程分片、`.part` + `.part.json` 断点续传、
 BMCLAPI 资源变化重启（分片请求收到 416 或 `Content-Range` 总长度不符时清空暂存重新请求，
 `errResourceChanged`）、服务器忽略 Range 时降级单流（`errRangeIgnored`）。
 
@@ -401,16 +397,16 @@ BMCLAPI 资源变化重启（分片请求收到 416 或 `Content-Range` 总长�
 
 - 先把整合包声明的 `minecraft.version` 交给 `InstallVersion` 装原版，再叠加加载器；
 - 然后按 manifest 把 `mods/`、`resourcepacks/`、`config/` 等文件下载到 `GameDir` 或实例目录；
-- `install` 现有能力（`Fetcher`、`fetchWithFallback`、`resolveUnder`、`StageProgress`）可以直接复用，
-  只需要新增一个 `InstallModpack` 入口与对应阶段。
+- 可复用 `install` 现有能力（`Fetcher`、`fetchWithFallback`、`resolveUnder`、`StageProgress`），
+  只需新增一个 `InstallModpack` 入口与对应阶段。
 
 ### 6.3 其它可扩展点
 
 | 需求 | 改哪里 |
 | --- | --- |
-| 更多镜像源 / 自建镜像 | `mirror.go` 的 `mirrorRules`（现在是「官方前缀 → BMCLAPI 前缀」的静态表） |
+| 更多镜像源 / 自建镜像 | `mirror.go` 的 `mirrorRules`（官方前缀 → BMCLAPI 前缀的静态表） |
 | 按需下载资源（只下当前用到的） | `downloadAssets` 增加 filter 参数（`assets` 全量与按需两条路径） |
-| 调整并发度 | `parallel.go` 的 `downloadWorkers()`（现在是 HMCL 的 `min(NumCPU*4, 64)`） |
+| 调整并发度 | `parallel.go` 的 `downloadWorkers()`（对齐 HMCL 的 `min(NumCPU*4, 64)`） |
 | 安装进度重试 / 失败重试单个文件 | `fetchWithFallback` 里再包一层重试（重试策略仍归下载引擎更合适） |
 
 ---
@@ -419,9 +415,9 @@ BMCLAPI 资源变化重启（分片请求收到 416 或 `Content-Range` 总长�
 
 `internal/install/*_test.go` 全部用假 Fetcher（`fake_test.go`），不访问外网：
 
-- 假 Fetcher 按 URL 返回预设内容，**同时校验传下来的 sha1**，因此能顺带测出「sha1 传错」这类 bug；
-  失败时可模拟「留下半成品文件」，用于验证镜像回退前的清理；它还用原子计数记录同时在跑的
-  `Fetch` 数量（`maxConcurrent`），并支持可配置的耗时（`setDelay`），用来验证并发与失败即停。
+- 假 Fetcher 按 URL 返回预设内容，**同时校验传下来的 sha1**，因此可测出「sha1 传错」这类缺陷；
+  失败时可模拟「留下半成品文件」，用于验证镜像回退前的清理；它还用原子计数记录同时进行的
+  `Fetch` 数量（`maxConcurrent`），并支持可配置的耗时（`setDelay`），用于验证并发与失败即停。
 - 固定数据（`fixture_test.go`）：一个通用库（`artifact.url` 故意留空，验证 Maven 路径推导）、
   一个带 `natives` 映射的老式原生库（含 `extract.exclude`）、一个 `classifiers` 键的老式原生库、
   一个**纯 natives 库**（没有 artifact，只有 `classifiers` + `natives` 映射，对应 1.7.10 的
@@ -441,7 +437,7 @@ BMCLAPI 资源变化重启（分片请求收到 416 或 `Content-Range` 总长�
 - 镜像与官方都失败时，`TestInstallMirrorAndOfficialBothFailMessage` 断言文案里只有两边的根因
   （不重复长 URL），且 `errors.Is` 仍能追到原始错误。
 - 聚合字节与速度采样（`meter_test.go`，全部离线）：
-  - `TestMeterWrapAccumulates` / `TestMeterSpeedWindow` 直接盯住计量器：按文件算增量、`done`
+  - `TestMeterWrapAccumulates` / `TestMeterSpeedWindow` 针对计量器本身断言：按文件算增量、`done`
     回退视为重置、`(size, size)` 跳过回调按字节计入、`addTotal` 按路径去重、1 秒窗口采样后清零。
   - `TestInstallVersionByteAccounting` 走完整条流水线：`bytes_done` / `bytes_total` 单调递增、
     每条事件都带当时的累计值、`bytes_total` 等于 client + 依赖库 artifact + natives 包 +
@@ -470,7 +466,7 @@ BMCLAPI 资源变化重启（分片请求收到 416 或 `Content-Range` 总长�
 | `old` | 只看旧版（`old_beta` / `old_alpha`） |
 
 - 取值与 `internal/install.VersionSummary.Kind` 的四档一一对应（`all` 是额外的一档），
-  前端拿 `kind` 与 `game_filter` 比对即可，不需要自己猜 `type`。
+  前端用 `kind` 与 `game_filter` 比对即可，无需自行推断 `type`。
 - `Default()` 填 `release`；`Normalize()` 把空串、非法值（含大小写与首尾空白）统一归一成
   `release`，所以手工改坏的 `settings.json` 不会把非法值带进界面。
 - 常量 `GameFilterAll` / `GameFilterRelease` / `GameFilterSnapshot` / `GameFilterAprilFools` /

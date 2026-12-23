@@ -111,7 +111,7 @@ func (e *MissingFilesError) Error() string {
 	return fmt.Sprintf("缺少 %d 个必要文件，请重新安装该版本：%s%s", len(e.Items), strings.Join(shown, "、"), extra)
 }
 
-// ValidInstanceID 判断实例 id 是否合法：它会被直接当作目录名，不能含路径分隔符、
+// ValidInstanceID 判断实例 id 是否合法：它会被直接当作目录名，因此不能含路径分隔符、
 // 「..」、盘符与控制字符。
 func ValidInstanceID(id string) bool {
 	if id == "" || id == "." || id == ".." {
@@ -131,11 +131,11 @@ func ValidInstanceID(id string) bool {
 	return true
 }
 
-// Prepare 解析版本、挑 Java、算 classpath、解压 natives 并装配参数。
+// Prepare 解析版本、选择 Java、计算 classpath、解压 natives 并装配参数。
 //
 // 任何一步失败都返回带中文说明的错误：Java 找不到 / 版本不匹配、版本 JSON 链
 // 损坏、必要文件缺失（*MissingFilesError）。Prepare 不启动进程，因此单测里
-// 可以完全不碰真实 Java。
+// 可以完全不依赖真实 Java 环境。
 func Prepare(opts *Options) (*Plan, error) {
 	if opts == nil {
 		return nil, errors.New("launch: 缺少启动参数")
@@ -316,8 +316,8 @@ func bitsOf(arch string) string {
 	}
 }
 
-// javaVerify / javaFindFor 是包级变量：单测里可以替换掉，避免依赖本机装了什么 Java。
-// 生产环境就是 internal/java 的实现。
+// javaVerify / javaFindFor 是包级变量：单测里可以替换，避免依赖本机安装的 Java。
+// 生产环境使用 internal/java 的实现。
 var (
 	javaVerify  = java.Verify
 	javaFindFor = java.FindFor
@@ -325,9 +325,9 @@ var (
 
 // chooseJava 选出这次启动要用的 Java。
 //
-// 用户在设置里显式指定了 Java 路径时**只用它**（对齐 FileSettings 语义：指定了就按
-// 指定的来，不静默替换成别的版本）：路径不可用或主版本与游戏要求不符都直接报错，
-// 让用户自己去改设置。没指定时按版本要求自动探测。
+// 用户在设置里显式指定了 Java 路径时只使用该路径（对齐 FileSettings 语义：指定后即按
+// 指定值使用，不会静默替换为其它版本）：路径不可用或主版本与要求不符时均报错返回，
+// 由用户修改设置。未指定时按版本要求自动探测。
 func chooseJava(opts *Options, required int) (java.Java, error) {
 	custom := strings.TrimSpace(opts.JavaPath)
 	if custom != "" {
@@ -350,14 +350,14 @@ func chooseJava(opts *Options, required int) (java.Java, error) {
 
 // requiredJavaMajor 取版本要求的 Java 主版本。
 //
-// 优先版本 JSON 的 javaVersion.majorVersion（官方清单从 1.13 起都有这个字段，
-// 加载器补丁 JSON 通常不写、由继承链合并时从父版本带过来）。缺失时按游戏版本号
+// 优先取版本 JSON 的 javaVersion.majorVersion（官方清单从 1.13 起都有该字段，
+// 加载器补丁 JSON 通常不写，由继承链合并时自父版本继承）。缺失时按游戏版本号
 // 启发式判断（对齐 Mojang 的 Java 版本要求）：
 //
 //	1.20.5 及以上 → 21（Mojang 从 1.20.5 起要求 Java 21）
 //	1.17 – 1.20.4 → 17（1.17 官方要求 Java 16、1.18 起要求 Java 17；这里统一按 17，
-//	                  免得用户为了一个 1.17 被迫再装一份 Java 16）
-//	其余（1.16 及更早、快照、解析不出）→ 8
+//	                  避免用户为 1.17 额外安装一份 Java 16）
+//	其余（1.16 及更早、快照、无法解析）→ 8
 func requiredJavaMajor(v versionJSON, id string) int {
 	if v.JavaVersion != nil && v.JavaVersion.MajorVersion > 0 {
 		return v.JavaVersion.MajorVersion
@@ -378,8 +378,8 @@ func requiredJavaMajor(v versionJSON, id string) int {
 
 // gameVersionAtLeast 判断 "1.x[.y]" 形式的游戏版本号是否 >= target。
 //
-// 只认以数字开头的正式版写法（1.7.10、1.20.4、1.20.5…）；快照（21w13a）、
-// 加载器自定义版本号等解析不出的写法返回 false，走「其余 → 8」的分支。
+// 仅接受以数字开头的正式版写法（1.7.10、1.20.4、1.20.5…）；快照（21w13a）、
+// 加载器自定义版本号等无法解析的写法返回 false，进入「其余 → 8」分支。
 func gameVersionAtLeast(v, target string) bool {
 	a, ok := parseReleaseVersion(v)
 	if !ok {
@@ -410,8 +410,8 @@ func gameVersionAtLeast(v, target string) bool {
 
 // parseReleaseVersion 取版本号开头连续的数字段（"1.20.4-forge" → [1 20 4]）。
 //
-// 只认 "1.x" 这种正式版写法：快照（23w14a）与加载器自定义的版本号返回 false，
-// 让调用方走「其余 → 8」的分支。
+// 仅接受 "1.x" 这种正式版写法：快照（23w14a）与加载器自定义的版本号返回 false，
+// 由调用方进入「其余 → 8」分支。
 func parseReleaseVersion(v string) ([]int, bool) {
 	v = strings.TrimSpace(v)
 	if !strings.HasPrefix(v, "1.") {
@@ -432,7 +432,7 @@ scan:
 			cur = 0
 			hasDigit = false
 		default:
-			// 遇到非数字非点号（如 "-forge"、"w13a"）就停下。
+			// 遇到非数字且非点号的字符（如 "-forge"、"w13a"）时结束扫描。
 			break scan
 		}
 	}
@@ -449,7 +449,7 @@ scan:
 //
 // 优先版本 JSON 的 jar 字段（加载器补丁版本用它指向父版本的 jar），其次实例自己的
 // <instanceID>.jar，最后继承链根版本的 <rootID>.jar。都不存在时返回第一个候选路径
-// 作为「缺失文件」，让启动前校验报出来。
+// 作为「缺失文件」，由启动前校验报告。
 func resolveClientJar(gameDir, instanceID string, merged versionJSON, rootID string) (path, missing string) {
 	candidates := make([]string, 0, 3)
 	if jar := strings.TrimSpace(merged.Jar); jar != "" && ValidInstanceID(jar) {
@@ -469,8 +469,8 @@ func resolveClientJar(gameDir, instanceID string, merged versionJSON, rootID str
 	return "", filepath.Join(gameDir, "versions", first, first+".jar")
 }
 
-// assetsIndexID 取资源索引 id：优先 assetIndex.id，其次 assets 字段，都没有时为空
-// （极老的版本没有资源索引，跳过检查）。
+// assetsIndexID 取资源索引 id：优先 assetIndex.id，其次 assets 字段，都不存在时为空
+// （极早期版本没有资源索引，跳过检查）。
 func assetsIndexID(v versionJSON) string {
 	if v.AssetIndex != nil && strings.TrimSpace(v.AssetIndex.ID) != "" {
 		return strings.TrimSpace(v.AssetIndex.ID)

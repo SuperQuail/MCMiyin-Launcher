@@ -47,8 +47,8 @@ func candidatePaths() []string {
 
 // registryCandidates 并发查询注册表里的 Java 安装位置。
 //
-// 只用标准库：直接调 `reg query`（不引第三方注册表库），每条查询带超时，
-// 键不存在时 reg 会以非零状态退出，这里忽略即可。
+// 只使用标准库：调用 `reg query`（不引入第三方注册表库），每条查询带超时，
+// 键不存在时 reg 以非零状态退出，此处忽略。
 func registryCandidates() []string {
 	results := make([][]string, len(registryRoots))
 	var wg sync.WaitGroup
@@ -70,7 +70,7 @@ func registryCandidates() []string {
 	return out
 }
 
-// registryJavaPaths 从 `reg query <key> /s` 的输出里挑出 Java 安装路径，
+// registryJavaPaths 从 `reg query <key> /s` 的输出中提取 Java 安装路径，
 // 展开成 `java.exe` 的候选路径。
 func registryJavaPaths(output string) []string {
 	paths := parseRegQueryPaths(output)
@@ -85,7 +85,7 @@ func registryJavaPaths(output string) []string {
 	return out
 }
 
-// parseRegQueryPaths 从 reg query 的输出里抽出所有看起来像本地路径的 REG_SZ 值。
+// parseRegQueryPaths 从 reg query 的输出中提取所有形似本地路径的 REG_SZ 值。
 //
 // 输出形如：
 //

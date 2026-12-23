@@ -50,7 +50,7 @@ func waitFor(t *testing.T, timeout time.Duration, what string, cond func() bool)
 	}
 }
 
-// mustReadFile 读取文件，失败直接让测试失败。
+// mustReadFile 读取文件，失败时使测试失败。
 func mustReadFile(t *testing.T, path string) []byte {
 	t.Helper()
 	data, err := os.ReadFile(path)
@@ -360,7 +360,7 @@ func TestFetchNotFound(t *testing.T) {
 	if !strings.Contains(err.Error(), "404") {
 		t.Fatalf("错误信息应包含 404: %v", err)
 	}
-	// 带上 HTTP 状态文本，方便直接看懂（对齐 HMCL 的 ResponseCodeException 语义）。
+	// 附上 HTTP 状态文本，便于直接识别（对齐 HMCL 的 ResponseCodeException 语义）。
 	if !strings.Contains(err.Error(), "HTTP 404 Not Found") {
 		t.Fatalf("错误信息应带状态文本 HTTP 404 Not Found: %v", err)
 	}
@@ -445,8 +445,8 @@ func TestFetchResumeAfterInterrupt(t *testing.T) {
 
 // TestFetchSingleStreamInvalidatesStaleSidecar 验证「分片下到一半 → 切成单流 → 再切回
 // 分片」不会复用过期 sidecar：单流会把 .part 清空重写，旧的分片进度必须一并作废，
-// 否则后面的分片续传会按过期进度跳过其实还没写的区间（用户中途切换「多线程」开关时
-// 就会碰到这种组合）。
+// 否则后续分片续传会按过期进度跳过尚未写入的区间（用户中途切换「多线程」开关时
+// 会出现这种组合）。
 func TestFetchSingleStreamInvalidatesStaleSidecar(t *testing.T) {
 	data := randomBytes(1 << 20)
 	srv := newTestServer(t, data, true)
@@ -505,7 +505,7 @@ func TestFetchRetriesTransientFailure(t *testing.T) {
 	var mu sync.Mutex
 	failures := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// 前两次请求（首请求不带 Range）直接 503，逼出重试逻辑：5xx 可重试，
+		// 前两次请求（首请求不带 Range）直接返回 503，触发重试逻辑：5xx 可重试，
 		// 对齐 HMCL FetchTask 把非 2xx 当 ResponseCodeException 重试的语义。
 		mu.Lock()
 		if r.Header.Get("Range") == "" && failures < 2 {
@@ -608,7 +608,7 @@ func TestFetchEmptyResource(t *testing.T) {
 // serveHTTP 让测试服务器能被包在别的 handler 外面（用于注入故障）。
 func (s *testServer) serveHTTP(w http.ResponseWriter, r *http.Request) { s.handle(w, r) }
 
-// TestFetchServerCapsRange 验证服务器把区间截短时（很多 CDN 单次只给几 MB）
+// TestFetchServerCapsRange 验证服务器将区间截短时（许多 CDN 单次只返回几 MB）
 // 仍能靠后续往返把分片补齐。
 func TestFetchServerCapsRange(t *testing.T) {
 	data := randomBytes(1 << 20)

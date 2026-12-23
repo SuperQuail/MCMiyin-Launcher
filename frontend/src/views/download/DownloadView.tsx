@@ -48,7 +48,7 @@ function GamePanel({ category }: { category: Category }) {
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(false);
 
-  /** 版本类型筛选存在设置里（默认正式版）；设置没拉到 / 值非法都按 `release`。 */
+  /** 版本类型筛选保存在设置中（默认正式版）；设置未加载或取值非法时按 `release` 处理。 */
   const filter = normalizeGameFilter(settings.download.game_filter);
 
   const load = useCallback(async () => {
@@ -72,7 +72,7 @@ function GamePanel({ category }: { category: Category }) {
     [versions, filter, query],
   );
 
-  // 同一时间只允许一个安装任务在跑：别的版本按钮禁用
+  // 同一时间只允许一个安装任务运行：其他版本的按钮禁用
   const installingId = install?.status === "running" ? install.version : null;
 
   function changeFilter(next: string): void {
@@ -170,8 +170,8 @@ function GamePanel({ category }: { category: Category }) {
 /**
  * 下载页（对齐 HMCL `DownloadPage`）：**左侧分类 tab + 右侧列表**。
  *
- * 左侧 tab 用控件层的 `Choice`（原生 radio）横竖重排成导航栏。
- * 「游戏」这一栏接了原版版本清单与安装，其余分类还没有远端下载源。
+ * 左侧 tab 复用控件层的 `Choice`（原生 radio），通过布局样式排列为纵向导航栏。
+ * 「游戏」栏接入原版版本清单与安装，其余分类暂无远端下载源。
  */
 export function DownloadView() {
   const app = useAppState();
@@ -190,7 +190,7 @@ export function DownloadView() {
       </header>
 
       <div className="download__body">
-        {/* 左侧分类 tab（横排的 Choice 竖过来摆，带图标） */}
+        {/* 左侧分类 tab（Choice 纵向排列，带图标） */}
         <div className="dtabs">
           <Choice
             name="download-category"

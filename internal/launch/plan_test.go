@@ -123,7 +123,7 @@ func TestPrepareLegacy1710(t *testing.T) {
 		}
 	}
 
-	// -cp <classpath> 之后紧接主类（legacy 版本没有 arguments 段，由我们补 -cp）。
+	// -cp <classpath> 之后紧接主类（legacy 版本没有 arguments 段，由启动器补充 -cp）。
 	cpIdx := indexOfArg(args, "-cp")
 	if cpIdx < 0 || cpIdx+2 >= len(args) {
 		t.Fatalf("找不到 -cp 参数: %v", args)

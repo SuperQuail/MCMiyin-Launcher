@@ -16,7 +16,7 @@ import (
 //	GLFW / OpenGL 初始化失败                      → 显卡驱动问题
 //	其它                                          → 游戏异常退出（退出码 N）
 //
-// 优先从 crash-report 文本里找线索（它写得最全），找不到再看日志尾部。
+// 优先从 crash-report 文本里找线索（其记录最完整），找不到再看日志尾部。
 func AnalyzeCrash(report, logTail string, exitCode int) string {
 	for _, text := range []string{report, logTail} {
 		if reason := analyzeCrashText(text); reason != "" {
@@ -62,7 +62,7 @@ func analyzeCrashText(text string) string {
 	return ""
 }
 
-// missingClassName 从 NoClassDefFoundError / ClassNotFoundException 里抽出类名。
+// missingClassName 从 NoClassDefFoundError / ClassNotFoundException 中提取类名。
 //
 // 形如：
 //

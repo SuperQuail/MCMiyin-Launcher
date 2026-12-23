@@ -19,7 +19,7 @@ func sha256Hex(payload []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// clearProxyEnvironment 把六个代理环境变量都清掉，免得机器上的设置影响断言。
+// clearProxyEnvironment 清空六个代理环境变量，避免机器上的设置影响断言。
 func clearProxyEnvironment(t *testing.T) {
 	t.Helper()
 	for _, key := range proxyEnvKeys {
@@ -99,7 +99,7 @@ func TestAutoModeReadsLowercaseEnvironmentProxy(t *testing.T) {
 	}
 }
 
-// 没有环境变量时自动模式不会凭空说"环境变量"（可能读到 Windows 系统代理，也可能是直连）。
+// 没有环境变量时自动模式不会无端报告「环境变量」（可能读到 Windows 系统代理，也可能直连）。
 func TestAutoModeWithoutEnvironmentNeverClaimsEnvProxy(t *testing.T) {
 	clearProxyEnvironment(t)
 	found := detectProxy(DefaultNetworkSettings())
@@ -108,7 +108,7 @@ func TestAutoModeWithoutEnvironmentNeverClaimsEnvProxy(t *testing.T) {
 	}
 }
 
-// 零值设置（mode 为空）按 auto 处理，不会拿 ProxyURL 当手动代理。
+// 零值设置（mode 为空）按 auto 处理，不会将 ProxyURL 当作手动代理。
 func TestEmptyModeIsTreatedAsAuto(t *testing.T) {
 	clearProxyEnvironment(t)
 	settings := NetworkSettings{ProxyURL: "http://127.0.0.1:7897"}
@@ -138,7 +138,7 @@ func TestDirectRetryRespectsNetworkMode(t *testing.T) {
 	}
 }
 
-// 直连时 Transport.Proxy 必须返回 nil,nil —— 不能被 HTTPS_PROXY 悄悄拉回代理。
+// 直连时 Transport.Proxy 必须返回 nil,nil，不能被 HTTPS_PROXY 隐式拉回代理。
 func TestBuildClientDirectIgnoresEnvironmentProxy(t *testing.T) {
 	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:9")
 	t.Setenv("HTTP_PROXY", "http://127.0.0.1:9")
@@ -464,11 +464,11 @@ func TestDefaultNetworkSettingsAreStableOnly(t *testing.T) {
 		t.Error("镜像默认要开")
 	}
 	if settings.ReceivePrereleaseUpdates {
-		t.Error("**默认只收正式版**")
+		t.Error("默认只接收正式版")
 	}
 }
 
-// JSON 反序列化到默认值上：显式写的 false 保留，缺字段用默认，旧键不许悄悄开启预发行。
+// JSON 反序列化到默认值上：显式写的 false 保留，缺字段用默认，旧键不应隐式开启预发行。
 func TestNetworkSettingsJSONKeepsDefaultsAndExplicitChoices(t *testing.T) {
 	settings := DefaultNetworkSettings()
 	if err := json.Unmarshal([]byte(`{"proxy_mode":"off","use_mirrors":false}`), &settings); err != nil {

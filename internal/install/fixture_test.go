@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-// 测试固定数据（全部用真实域名，这样镜像改写也能被覆盖到）。
+// 测试固定数据（全部使用真实域名，以便覆盖镜像改写）。
 const (
 	testVersionID    = "1.20.1"
 	testAssetIndexID = "5"
@@ -107,8 +107,8 @@ type fixture struct {
 	urlClassifierNativeZip      string
 
 	// 纯 natives 库（没有 artifact，只有 downloads.classifiers + natives 映射）：
-	// 1.7.10 的 org.lwjgl.lwjgl:lwjgl-platform:2.9.1 就是这个形状。按 Maven 坐标猜出来
-	// 的 artifact 地址根本不存在（官方与镜像都是 404），所以不能去请求它。
+	// 1.7.10 的 org.lwjgl.lwjgl:lwjgl-platform:2.9.1 就是这个形状。按 Maven 坐标推断出的
+	// artifact 地址并不存在（官方与镜像都是 404），因此不能请求它。
 	pureNativesZip        []byte
 	libPathPureNatives    string
 	urlPureNatives        string
@@ -207,7 +207,7 @@ func newFixture(t *testing.T) *fixture {
 	})
 	f.libPathPureNatives = "org/lwjgl/lwjgl/lwjgl-platform/2.9.1/lwjgl-platform-2.9.1-" + f.classifier + ".jar"
 	f.urlPureNatives = DefaultLibraryBase + f.libPathPureNatives
-	// 假 artifact 地址：如果安装器按 Maven 坐标硬猜就会请求它（真实世界里是 404）。
+	// 假 artifact 地址：若安装器按 Maven 坐标推断就会请求它（真实环境中是 404）。
 	f.urlPureNativesFakeJar = DefaultLibraryBase + "org/lwjgl/lwjgl/lwjgl-platform/2.9.1/lwjgl-platform-2.9.1.jar"
 	f.fetcher.set(f.urlPureNatives, f.pureNativesZip)
 
@@ -313,7 +313,7 @@ func newFixture(t *testing.T) *fixture {
 		},
 		{
 			// 纯 natives 库：没有 downloads.artifact，只有 natives 映射与 classifiers。
-			// libraries 阶段必须跳过它（按 Maven 坐标猜出来的 jar 并不存在，会 404），
+			// libraries 阶段必须跳过它（按 Maven 坐标推断出的 jar 并不存在，会 404），
 			// 由 natives 阶段按当前平台的分类器下载并解压。
 			Name:    "org.lwjgl.lwjgl:lwjgl-platform:2.9.1",
 			Natives: map[string]string{f.hostOS: f.classifier},
@@ -473,7 +473,7 @@ func (f *fixture) path(rel string) string {
 	return filepath.Join(f.gameDir, filepath.FromSlash(rel))
 }
 
-// mustMarshal 把值序列化成缩进 JSON，失败直接终止测试。
+// mustMarshal 把值序列化成缩进 JSON，失败时终止测试。
 func mustMarshal(t *testing.T, v any) []byte {
 	t.Helper()
 	data, err := json.MarshalIndent(v, "", "  ")
@@ -483,7 +483,7 @@ func mustMarshal(t *testing.T, v any) []byte {
 	return data
 }
 
-// readFile 读取文件内容，失败直接终止测试。
+// readFile 读取文件内容，失败时终止测试。
 func readFile(t *testing.T, path string) []byte {
 	t.Helper()
 	data, err := os.ReadFile(path)

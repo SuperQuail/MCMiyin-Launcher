@@ -16,9 +16,9 @@ import {
   type BackgroundPoolId,
 } from "./types";
 
-/** 弥音立绘（本项目的看板娘）。 */
+/** 弥音立绘。 */
 export const MIYIN = {
-  /** 眨眼比心 —— 首页看板娘。 */
+  /** 眨眼比心。 */
   wink: "/miyin/wink.png",
   /** 特写 —— 关于页立绘。 */
   portrait: "/miyin/portrait.png",
@@ -31,7 +31,7 @@ export const MIYIN = {
 /** 标题栏 / 侧栏底部的小图标（弥音 Q 版）。 */
 export const TITLE_ICON = MIYIN.avatar;
 
-/** 开屏动画（这一轮还没用上，留在包里）。 */
+/** 开屏动画（随包发布，界面暂未使用）。 */
 export const SPLASH_VIDEO = "/splash.mp4";
 
 /** 背景池里的一张图片。 */
@@ -46,7 +46,7 @@ export interface BackgroundOption {
  * 背景池：**3 张弥音插画 + 3 张 HMCL 壁纸 + 4 张「忘却的旋律」背景 = 10 张**。
  *
  * 除了这 10 张，界面还有两个非图片选项：`miyin`（纯 CSS 渐变 + 立绘）与
- * `custom`（用户自选图片），以及默认的 `random`（每次启动从本池随机挑一张）。
+ * `custom`（用户自选图片），以及默认的 `random`（每次启动从本池随机选取一张）。
  */
 export const BACKGROUND_POOL: BackgroundOption[] = [
   { id: "miyin-snow", label: "弥音 · 雪", url: "/backgrounds/miyin-snow.jpg" },
@@ -61,7 +61,7 @@ export const BACKGROUND_POOL: BackgroundOption[] = [
   { id: "melody-4", label: "忘却的旋律 · 4", url: "/backgrounds/melody-4.jpg" },
 ];
 
-/** 池里的图片张数（`random` 就是在这 10 张里挑）。 */
+/** 背景池内的图片数量（`random` 从这些条目中选取）。 */
 export const BACKGROUND_POOL_SIZE = BACKGROUND_POOL.length;
 
 /** 背景池 id → 条目；不在池里返回 `null`。 */
@@ -72,14 +72,14 @@ export function poolBackground(id: string): BackgroundOption | null {
 /**
  * 背景标识 → 图片地址。
  *
- * `miyin`（CSS 渐变）、`custom`（data URL 由运行时提供）、`random` 与认不出来的
- * 值都返回 `null`，由调用方决定怎么画。
+ * `miyin`（CSS 渐变）、`custom`（data URL 由运行时提供）、`random` 与无法识别的取值
+ * 都返回 `null`，由调用方决定渲染方式。
  */
 export function backgroundUrl(id: string): string | null {
   return poolBackground(id)?.url ?? null;
 }
 
-/** 背景标识 → 中文名（认不出来的按「随机」显示）。 */
+/** 背景标识 → 中文名（无法识别时按「随机」显示）。 */
 export function backgroundLabel(id: string): string {
   if (id === BACKGROUND_RANDOM) return "随机";
   if (id === BACKGROUND_MIYIN) return "弥音 · 星海（渐变）";
@@ -88,10 +88,10 @@ export function backgroundLabel(id: string): string {
 }
 
 /**
- * 从背景池里随机挑一张。
+ * 从背景池中随机选取一张。
  *
- * `exclude` 用来避开当前这一张 —— 「换一张」按下去总该换个样子，
- * 只有池里仅剩一张时才会撞上。
+ * `exclude` 用于避开当前显示的那一张，使「换一张」总能切换到不同图片；
+ * 池内仅剩一项时返回该项。
  */
 export function pickRandomBackgroundId(
   exclude?: string,
@@ -129,7 +129,7 @@ const LOADER_LABELS: Record<string, string> = {
   liteloader: "LiteLoader",
 };
 
-/** 加载器图标；`vanilla` 或认不出来的返回 `null`（界面上不画徽标）。 */
+/** 加载器图标；`vanilla` 或无法识别的取值返回 `null`（界面不绘制徽标）。 */
 export function loaderIcon(loader: string): string | null {
   return LOADER_ICONS[loader.trim().toLowerCase()] ?? null;
 }
@@ -168,7 +168,7 @@ export function formatBytes(bytes: number | null | undefined): string {
  * 下载速度（字节 / 秒）→ 文本，单位与文案对齐 HMCL `download.speed.*`：
  * `<1024` → `N B/s`、`<1024 KiB` → `x.x KiB/s`、再往上 → `x.x MiB/s`。
  *
- * 负数 / 非数一律当 0（`0 B/s`），免得界面上出现 `NaN`。
+ * 负数或非数按 0 处理（`0 B/s`），避免界面出现 `NaN`。
  */
 export function formatSpeed(bytesPerSec: number): string {
   const value = Number.isFinite(bytesPerSec) ? Math.max(0, bytesPerSec) : 0;
@@ -189,8 +189,8 @@ export function formatDate(iso: string | null | undefined): string {
 /**
  * Release 正文的纯文本预览。
  *
- * 这一批还没引 Markdown 渲染器（不想为它多一个依赖），所以只把 `##` 这类
- * 标题记号去掉 —— 剩下的用 `white-space: pre-wrap` 原样显示，比满屏 `##` 好看。
+ * 未引入 Markdown 渲染器（不额外增加依赖），因此只去掉 `##` 这类标题记号，
+ * 其余内容由 `white-space: pre-wrap` 原样显示。
  */
 export function plainNotes(notes: string | null | undefined): string {
   if (!notes) return "";

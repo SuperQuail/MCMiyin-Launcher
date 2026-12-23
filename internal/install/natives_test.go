@@ -150,11 +150,11 @@ func TestMatchesAnyPrefix(t *testing.T) {
 	}
 }
 
-// TestExtractNativesKeepsExistingFile 目标已经是同样大小的普通文件时不再重写。
+// TestExtractNativesKeepsExistingFile 目标已是同样大小的普通文件时跳过重写。
 //
 // 现代版本 JSON 会把 natives-windows / natives-windows-x86 等变体都列进来，
 // 先解出来的那份要留在原地（对齐 HMCL 的 setReplaceExistentFile(false)）；
-// 大小对不上则说明上次没写完，应当重新解压。
+// 大小不匹配则说明上次未写完，应当重新解压。
 func TestExtractNativesKeepsExistingFile(t *testing.T) {
 	zipPath := filepath.Join(t.TempDir(), "natives.jar")
 	body := buildZip(t, []zipEntry{
@@ -373,7 +373,7 @@ func TestNativesPlanModern(t *testing.T) {
 }
 
 // TestInstallModernNatives 现代格式的原生库要解压到 versions/<id>/natives/，
-// 异平台的那条既不下载也不解压，且 libraries 阶段下过的包在 natives 阶段不再重下。
+// 异平台的那条既不下载也不解压，且 libraries 阶段已下载的包在 natives 阶段不重复下载。
 func TestInstallModernNatives(t *testing.T) {
 	f := newFixture(t)
 	if err := f.newInstaller(Options{}).InstallVersion(context.Background(), testVersionID, nil); err != nil {
@@ -395,7 +395,7 @@ func TestInstallModernNatives(t *testing.T) {
 	}
 	assertNoFile(t, f.path("libraries/"+f.libPathModernOther))
 
-	// 现代原生库的 jar 在 libraries 阶段下过一次，natives 阶段不再重复请求。
+	// 现代原生库的 jar 在 libraries 阶段已下载一次，natives 阶段不重复请求。
 	modernCalls := f.fetcher.callsFor(f.urlModernNatives)
 	if len(modernCalls) != 1 {
 		t.Fatalf("现代原生库应当只下载 1 次（libraries 阶段），实际 %d 次", len(modernCalls))

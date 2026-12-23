@@ -54,7 +54,7 @@ export interface UpdateState {
   downloading: boolean;
 }
 
-/** 一次原版安装任务的状态（同一时间只允许一个在跑）；字段见 `api/installProgress.ts`。 */
+/** 一次原版安装任务的状态（同一时间只允许一个运行）；字段见 `api/installProgress.ts`。 */
 export type InstallTask = InstallState;
 
 /** 崩溃弹窗的数据（一次崩溃快照）。 */
@@ -75,18 +75,18 @@ export interface LaunchErrorData {
 export interface BackgroundState {
   /** 设置里选的值：`random` / 具体项 id / `miyin` / `custom`。 */
   setting: string;
-  /** 实际显示的那一张：`random` 时是随机挑出来的池内 id。 */
+  /** 实际显示的那一张：`random` 时是随机选出的池内 id。 */
   shown: string;
   /** 显示用的图片地址；`null` 表示画「弥音渐变 + 立绘」。 */
   url: string | null;
-  /** 自定义背景的 data URL（挑过图才有）—— 设置页的「自定义」缩略图要用。 */
+  /** 自定义背景的 data URL（选择过自定义图片后才有），设置页的「自定义」缩略图使用。 */
   custom: string | null;
 }
 
 export interface AppStateValue {
   /** 后端数据是否已就绪（首屏拉取完成）。 */
   ready: boolean;
-  /** 跑在 Wails 窗口里（false = 浏览器演示模式）。 */
+  /** 运行在 Wails 窗口内（false = 浏览器演示模式）。 */
   desktop: boolean;
   /** 启动器版本号。 */
   version: string;
@@ -100,7 +100,7 @@ export interface AppStateValue {
   background: BackgroundState;
   /** 「换一张」：从背景池里随机换一张，**只当次生效**，不写配置。 */
   rerollBackground: () => void;
-  /** 挑一张自定义背景（弹后端文件选择框）；用户取消时什么都不做。 */
+  /** 选择一张自定义背景（调用后端文件选择框）；用户取消时不做任何修改。 */
   pickCustomBackground: () => Promise<void>;
 
   instances: Instance[];
@@ -117,7 +117,7 @@ export interface AppStateValue {
   downloads: DownloadTask[];
   /** 各任务当前速度（字节 / 秒），按 `download:update` 的增量 / 时间差估算。 */
   downloadSpeeds: Record<string, number>;
-  /** 打开保存对话框挑一个保存路径；取消返回空串。 */
+  /** 打开保存对话框选择保存路径；取消返回空串。 */
   pickDownloadFile: (defaultName: string) => Promise<string>;
   addCustomDownload: (url: string, dest: string) => Promise<void>;
   pauseDownload: (id: string) => Promise<void>;
@@ -129,7 +129,7 @@ export interface AppStateValue {
   /** 原版安装任务；没有装过时是 `null`。 */
   install: InstallTask | null;
   /**
-   * 开始安装某个版本（已有任务在跑时什么都不做）。
+   * 开始安装某个版本（已有任务运行时不做任何操作）。
    *
    * `options.select` 为真时，装完自动选中新实例（启动区「开始游戏」的自动安装用）。
    */
@@ -194,7 +194,7 @@ export function errorText(error: unknown): string {
   return String(error);
 }
 
-/** 更新日志最多留多少行（免得演示模式挂久了吃内存）。 */
+/** 更新日志保留的最大行数，避免长时间运行时内存增长。 */
 const LOG_LIMIT = 300;
 
 /** 上一次的安装记录属于同一个版本时沿用（累计字节、各阶段计数用）；否则当新任务。 */
@@ -244,7 +244,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const [downloadSpeeds, setDownloadSpeeds] = useState<Record<string, number>>({});
   /** 速度估算的采样点（按任务 id 记，不参与渲染）。 */
   const speedRef = useRef<Map<string, SpeedState>>(new Map());
-  /** 原版安装任务；同一时间只允许一个在跑。 */
+  /** 原版安装任务；同一时间只允许一个运行。 */
   const [install, setInstall] = useState<InstallTask | null>(null);
   const installRef = useRef<InstallTask | null>(null);
   const applyInstall = useCallback((next: InstallTask | null) => {
@@ -271,7 +271,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const [crashDialog, setCrashDialog] = useState<CrashDialogData | null>(null);
   const [launchError, setLaunchError] = useState<LaunchErrorData | null>(null);
 
-  /** 设置的最新值：连续两次 patch 之间不能靠旧的闭包值。 */
+  /** 设置的最新值：连续两次 patch 之间不能依赖过期的闭包值。 */
   const settingsRef = useRef(settings);
   const applySettings = useCallback((next: Settings) => {
     settingsRef.current = next;
@@ -312,14 +312,14 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     setRandomBackground((current) => pickRandomBackgroundId(current));
   }, []);
 
-  /** 挑自定义背景：后端弹框 + 复制图片 + 落盘，我们拿回 data URL 直接显示。 */
+  /** 选择自定义背景：后端弹框、复制图片并落盘，返回 data URL 供显示。 */
   const pickCustomBackground = useCallback(async () => {
     try {
       const url = await api.pickCustomBackground();
-      // 空串 = 用户在文件选择框里点了取消，什么都不改
+      // 空串表示用户在文件选择框里取消，不做任何修改
       if (!url) return;
       setCustomImage(url);
-      // 后端已经把 background / custom_background 写进配置了，读回来对齐（也保住路径）
+      // 后端已经把 background / custom_background 写进配置，读回来对齐（同时保留路径）
       applySettings(await api.getSettings());
       notify("success", "已设置自定义背景");
     } catch (error) {
@@ -346,7 +346,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     }
   }, [notify]);
 
-  /** 装完之后选中刚装好的那个实例（刷新一次实例列表再挑）；返回它的 id。 */
+  /** 装完之后选中刚装好的那个实例（刷新一次实例列表后选取）；返回它的 id。 */
   const selectInstalled = useCallback(
     async (versionId: string): Promise<string> => {
       try {
@@ -388,7 +388,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
           exitCode: null,
           error: message,
         });
-        // 没起来就没有日志可看：关掉日志窗口，直接弹启动失败
+        // 未成功启动时没有日志：关闭日志窗口并弹出启动失败
         setLogDialog((current) => (current === instanceId ? null : current));
         setLaunchError({ instanceId, error: message });
         return;
@@ -430,7 +430,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     async (instanceId: string) => {
       try {
         const path = await api.generateLaunchScript(instanceId);
-        // 空串 = 用户在保存对话框里点了取消，不提示
+        // 空串表示用户在保存对话框里取消，不提示
         if (!path) return;
         notify("success", launchScriptToast(path));
       } catch (error) {
@@ -444,7 +444,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const dismissLaunchError = useCallback(() => setLaunchError(null), []);
   const dismissCrash = useCallback(() => setCrashDialog(null), []);
 
-  // 启动事件：日志 / 结束 / 错误都由后端推过来（哪怕日志窗口已经关掉也在听）
+  // 启动事件：日志 / 结束 / 错误都由后端推送，日志窗口关闭后仍持续监听
   useEffect(() => {
     const offLog = api.onLaunchLog((event) => {
       if (!event.instance_id) return;
@@ -458,7 +458,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       setLaunch(event.instance_id, {
         ...base,
         lines: appendLaunchLine(base.lines, event.line),
-        // 收到第一条日志就算跑起来了
+        // 收到第一条日志即视为进入运行状态
         status: base.status === "starting" ? "running" : base.status,
       });
     });
@@ -503,7 +503,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   /**
    * 把当前安装记录落到「已取消」。
    *
-   * 取消动作与 `install:canceled` 事件都会走到这里，所以按状态判重：只处理还在跑的那一条。
+   * 取消动作与 `install:canceled` 事件都会走到这里，因此按状态判重：只处理仍处于运行状态的那一条。
    */
   const markInstallCanceled = useCallback(
     (version: string) => {
@@ -601,7 +601,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     async (id: string) => {
       try {
         await api.removeDownload(id);
-        // 后端没有「已移除」事件，本地直接从列表里去掉
+        // 后端不提供「已移除」事件，本地从列表中移除
         setDownloads((current) => current.filter((item) => item.id !== id));
         speedRef.current.delete(id);
         setDownloadSpeeds((current) => {
@@ -617,7 +617,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     [notify],
   );
 
-  // 安装事件：进度 / 完成 / 失败 / 取消都由后端推过来（哪怕弹窗被关掉也在听）
+  // 安装事件：进度 / 完成 / 失败 / 取消都由后端推送，弹窗关闭后仍持续监听
   useEffect(() => {
     const offProgress = api.onInstallProgress((progress) => {
       const prev = installRef.current;
@@ -656,7 +656,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       const autoSelect = autoSelectRef.current === event.version;
       autoSelectRef.current = "";
       notify("success", autoSelect ? "已安装 " + event.version : "安装完成");
-      // 装完就能在实例页看到：刷一遍实例与账号
+      // 安装完成后刷新实例与账号列表
       void refresh();
       if (autoSelect) {
         void (async () => {
@@ -695,7 +695,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
 
   const startInstall = useCallback(
     async (versionId: string, options?: { select?: boolean }) => {
-      // 同一时间只允许一个安装任务在跑
+      // 同一时间只允许一个安装任务运行
       if (installRef.current?.status === "running") return;
       autoSelectRef.current = options?.select ? versionId : "";
       applyInstall({
@@ -750,7 +750,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const openInstallDialog = useCallback(
     (versionId: string) => {
       const current = installRef.current;
-      // 上一次已经结束的记录清掉，免得一打开就是旧状态
+      // 清除上一次已结束的记录，避免打开时显示旧状态
       if (current && current.status !== "running") applyInstall(null);
       setInstallDialog(versionId);
     },
@@ -759,7 +759,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
 
   const closeInstallDialog = useCallback(() => setInstallDialog(null), []);
 
-  // 首屏：版本、设置、实例、账号一起拉；设置决定指针，所以最后贴。
+  // 首屏：并行读取版本、设置、实例与账号；指针开关由设置决定，最后应用
   useEffect(() => {
     let alive = true;
     void (async () => {
@@ -780,7 +780,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     return () => {
       alive = false;
     };
-    // 只在挂载时跑一次
+    // 仅在挂载时执行一次
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -960,7 +960,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
    * - `random`：用本次启动随机到的 `randomBackground`（不随重渲染变）；
    * - `custom`：用后端的自定义图片 data URL，读不到就退回弥音渐变；
    * - `miyin`：`url` 为 `null`，交给外壳画 CSS 渐变 + 立绘；
-   * - 其余（池内具体项）：直接取那一张的地址，认不出来的也退回随机那一张。
+   * - 其余（池内具体项）：取对应图片地址，无法识别的取值退回随机结果。
    */
   const background = useMemo<BackgroundState>(() => {
     const setting = settings.background;

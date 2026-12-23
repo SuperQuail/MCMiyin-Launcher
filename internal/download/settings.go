@@ -44,7 +44,7 @@ func DefaultSettings() Settings {
 //   - Threads <= 0 视为「没填」→ 默认 8，大于 32 截到 32；
 //   - ChunkSize <= 0 视为「没填」→ 默认 2 MiB，其余截到 [256 KiB, 32 MiB]；
 //   - Retries < 0 视为「没填」→ 默认 3，大于 10 截到 10（0 是合法值：不重试）；
-//   - Enabled 不做「纠正」：false 是合法且常见的选择（单线程），不能凭默认值猜。
+//   - Enabled 不做「纠正」：false 是合法且常见的选择（单线程），不能依默认值推断。
 func (s Settings) Normalized() Settings {
 	out := s
 

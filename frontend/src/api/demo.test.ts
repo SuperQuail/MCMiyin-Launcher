@@ -31,7 +31,7 @@ import {
 import { filterGameVersions, matchesGameFilter } from "./versions";
 
 describe("版本比较", () => {
-  it("按数字比较，不按字符串比", () => {
+  it("按数值比较，不按字符串比较", () => {
     expect(compareVersions("0.10.0", "0.2.0")).toBe(1);
     expect(compareVersions("0.2.0", "0.2.0")).toBe(0);
     expect(compareVersions("v0.2.0", "0.2.0")).toBe(0);
@@ -48,13 +48,13 @@ describe("版本比较", () => {
 });
 
 describe("更新通道过滤", () => {
-  it("默认只挑正式版 —— 预发行直接筛掉", () => {
+  it("默认只选正式版：过滤掉预发行版本", () => {
     const latest = selectLatestRelease(DEMO_RELEASES, false);
     expect(latest?.version).toBe("0.2.0");
     expect(latest?.prerelease).toBe(false);
   });
 
-  it("打开预发行后才会挑到 beta", () => {
+  it("开启预发行后才会选到 beta", () => {
     const latest = selectLatestRelease(DEMO_RELEASES, true);
     expect(latest?.version).toBe("0.3.0-beta.1");
     expect(latest?.prerelease).toBe(true);
@@ -135,9 +135,9 @@ describe("演示后端", () => {
     expect(new Set(instances.map((item) => item.id)).size).toBe(instances.length);
   });
 
-  it("自定义背景：没挑过时读出来是空串，挑过之后变成内置图并且背景切到 custom", async () => {
+  it("自定义背景：未选择时读出空串，选择后返回内置图片且背景切换为 custom", async () => {
     const api = createDemoApi();
-    // 没挑过：读不到东西，也不该报错
+    // 未选择时读不到内容，也不应报错
     expect(await api.loadCustomBackground()).toBe("");
 
     const url = await api.pickCustomBackground();
@@ -169,9 +169,9 @@ describe("背景池", () => {
     }
   });
 
-  it("随机挑背景总在池里，并且会避开「当前这一张」", () => {
+  it("随机选出的背景始终在池内，并避开「当前这一张」", () => {
     const current = BACKGROUND_POOL[0].id;
-    // 一直返回 0 的「随机数」：避开当前这张后应该落到池里的下一张
+    // 始终返回 0 的「随机数」：避开当前这一张后应落到池中的下一张
     expect(pickRandomBackgroundId(current, () => 0)).toBe(BACKGROUND_POOL[1].id);
     expect(pickRandomBackgroundId(current, () => 0.999)).toBe(BACKGROUND_POOL[9].id);
     expect(BACKGROUND_POOL_IDS).toContain(pickRandomBackgroundId());
@@ -179,7 +179,7 @@ describe("背景池", () => {
     expect(pickRandomBackgroundId(undefined, () => 0.5)).toBe(BACKGROUND_POOL[5].id);
   });
 
-  it("归一化：认识 background 池里的值，旧值与乱填的回退到 random", () => {
+  it("归一化：识别 background 池内的值，旧值与非法值回退到 random", () => {
     expect(normalizeBackground("miyin-snow")).toBe("miyin-snow");
     expect(normalizeBackground("MELODY-3")).toBe("melody-3");
     expect(normalizeBackground("custom")).toBe("custom");
@@ -226,7 +226,7 @@ describe("下载设置归一化", () => {
     });
   });
 
-  it("越界钳制，认不出来的值回退缺省值", () => {
+  it("越界钳制，无法识别的值回退到缺省值", () => {
     expect(normalizeDownload({ threads: 999 }).threads).toBe(32);
     expect(normalizeDownload({ threads: 0 }).threads).toBe(1);
     expect(normalizeDownload({ chunk_size: 1 }).chunk_size).toBe(256 * 1024);
@@ -346,7 +346,7 @@ describe("下载链接助手", () => {
     expect(isHttpUrl("")).toBe(false);
   });
 
-  it("从链接推断文件名，拿不到就用兜底名", () => {
+  it("从链接推断文件名，无法推断时使用兜底名", () => {
     expect(fileNameFromUrl("https://example.com/path/file.zip")).toBe("file.zip");
     expect(fileNameFromUrl("https://example.com/a/b%20c.jar?token=1")).toBe("b c.jar");
     expect(fileNameFromUrl("https://example.com/dir/")).toBe("download.bin");
@@ -459,7 +459,7 @@ describe("演示后端：版本清单与安装", () => {
     }
   });
 
-  it("取消安装：推 install:canceled、停掉定时器，之后可以再装一次", async () => {
+  it("取消安装：推送 install:canceled、停止定时器，之后可以再次安装", async () => {
     vi.useFakeTimers();
     try {
       const api = createDemoApi();
@@ -581,7 +581,7 @@ describe("演示后端：下载任务", () => {
       await vi.advanceTimersByTimeAsync(140 * 5);
       expect((await taskOf(api, created.id)).done).toBe(canceled.done);
 
-      // 取消之后还能重新下载跑到完成
+      // 取消之后仍可重新下载并运行至完成
       await api.redownloadDownload(created.id);
       await vi.advanceTimersByTimeAsync(140 * 40);
       const completed = await taskOf(api, created.id);
@@ -611,7 +611,7 @@ describe("演示后端：启动游戏", () => {
       api.onLaunchDone((event) => dones.push(event));
 
       await api.launchInstance("1.20.1-fabric");
-      // 第一行立刻推出去，日志窗口一打开就有东西看
+      // 首行立即推送，日志窗口打开即有内容
       expect(lines).toHaveLength(1);
       expect(dones).toHaveLength(0);
 
@@ -653,7 +653,7 @@ describe("演示后端：启动游戏", () => {
     }
   });
 
-  it("结束进程：推 user_stopped 的结束事件，之后不再推日志，也不算崩溃", async () => {
+  it("结束进程：推送 user_stopped 的结束事件，之后不再推送日志，也不判定为崩溃", async () => {
     vi.useFakeTimers();
     try {
       const api = createDemoApi();
@@ -709,7 +709,7 @@ describe("演示后端：启动游戏", () => {
     }
   });
 
-  it("重复启动同一个实例会报错；没在跑时结束进程也会报错", async () => {
+  it("重复启动同一实例会报错；没有运行中的进程时结束也会报错", async () => {
     vi.useFakeTimers();
     try {
       const api = createDemoApi();

@@ -223,7 +223,7 @@ func TestStartCrashReasonFromLogTail(t *testing.T) {
 func TestStopMarksUserStopped(t *testing.T) {
 	session, collector, done := startHelper(t, "sleep")
 
-	// 等进程真的跑起来（打印 ready）。
+	// 等待进程真正启动（打印 ready）。
 	deadline := time.Now().Add(20 * time.Second)
 	for {
 		ready := false

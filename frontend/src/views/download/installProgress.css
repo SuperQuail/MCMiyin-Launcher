@@ -1,7 +1,7 @@
 /* 安装进度弹窗（对齐 HMCL TaskDialogPane / TaskListPane）：阶段列表 + 进度 + 底部速度行。
  *
- * 注意：类名一律带 `install-` 前缀。全局 CSS 没有作用域，之前用裸的 `.inst`
- * 与「实例管理」卡片的 `.inst` 撞名，安装进度面板被套上实例卡片底色、悬停还会变白发亮。
+ * 注意：类名一律带 `install-` 前缀。全局 CSS 没有作用域，需要模块前缀避免
+ * 与「实例管理」等面板的样式冲突。
  */
 
 /* 固定长方形弹窗（对齐 HMCL TaskDialogPane 的固定尺寸）：内容过多时只滚中间，不撑大卡片 */
@@ -90,7 +90,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* 进行中：高亮 + 箭头（图标轻轻呼吸，HMCL 那边是推进中的箭头） */
+/* 进行中：高亮 + 箭头，图标做呼吸动画（对齐 HMCL 的推进中箭头） */
 .install-stage--running {
   color: var(--on-surface);
   font-weight: 600;

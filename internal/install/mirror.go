@@ -57,7 +57,7 @@ func MirrorURL(original string) string {
 // noProgress 是传给 Fetcher 的空进度回调。
 //
 // 本包对多文件阶段按「文件个数」汇报进度，单文件内部的字节进度只在客户端
-// jar 阶段透传；这里统一传空实现而不是 nil，免得下载器侧还要判空。
+// jar 阶段透传；这里统一传空实现而非 nil，避免下载器侧判空。
 func noProgress(int64, int64) {}
 
 // fetchWithFallback 下载一个文件：UseMirrors 打开时先试镜像，失败再回退官方。
@@ -80,7 +80,7 @@ func (i *Installer) fetchWithFallback(ctx context.Context, url, dest, sha1Hex st
 	}
 	mirror := MirrorURL(url)
 	if mirror == url {
-		// 不是 Mojang 的地址（加载器、整合包等），没什么可镜像的。
+		// 不是 Mojang 的地址（加载器、整合包等），没有可镜像的地址。
 		return i.Fetcher.Fetch(ctx, url, dest, sha1Hex, onProgress)
 	}
 	errMirror := i.Fetcher.Fetch(ctx, mirror, dest, sha1Hex, onProgress)
@@ -102,9 +102,9 @@ func (i *Installer) fetchWithFallback(ctx context.Context, url, dest, sha1Hex st
 
 // fallbackError 是「镜像与官方源都失败」的错误。
 //
-// 文案只保留两边的根因（如「HTTP 404 Not Found」），不再把两个完整长 URL 各重复
-// 一遍（下载器返回的错误里已经带了 URL，前端提示框里那样会读不下去）；Unwrap
-// 仍然暴露两边的原始错误，errors.Is / errors.As 照旧可以追溯。
+// 文案只保留两边的根因（如「HTTP 404 Not Found」），不重复两个完整的长 URL
+// （下载器返回的错误已带 URL，在前端提示框中难以阅读）；Unwrap
+// 仍然暴露两边的原始错误，errors.Is / errors.As 依旧可以追溯。
 type fallbackError struct {
 	mirror   error
 	official error
@@ -121,10 +121,10 @@ func (e *fallbackError) Unwrap() []error {
 	return []error{e.mirror, e.official}
 }
 
-// briefError 取错误链最内层的根因文本，用来把「镜像与官方都失败」的文案压短。
+// briefError 取错误链最内层的根因文本，用于缩短「镜像与官方均失败」的文案。
 //
 // 下载器（internal/download 的 Manager.Fetch）把「下载 <脱敏后的 URL> 失败: 」
-// 包在最外层，根因才是真正有用的那一句（HTTP 404 Not Found / sha1 校验失败 …）。
+// 包在最外层，根因才是有效信息（HTTP 404 Not Found / sha1 校验失败 …）。
 func briefError(err error) string {
 	if err == nil {
 		return ""
