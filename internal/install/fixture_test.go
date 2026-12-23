@@ -468,6 +468,17 @@ func (f *fixture) setAssetIndex(t *testing.T, raw []byte) {
 	f.setVersionJSON(t, mustMarshal(t, v))
 }
 
+// setLogging 给当前版本描述文件加上 logging.client 段，其余字段保持不变。
+func (f *fixture) setLogging(t *testing.T, info loggingInfo) {
+	t.Helper()
+	var v versionJSON
+	if err := json.Unmarshal(f.versionJSON, &v); err != nil {
+		t.Fatalf("解析版本描述文件失败: %v", err)
+	}
+	v.Logging = map[string]loggingInfo{"client": info}
+	f.setVersionJSON(t, mustMarshal(t, v))
+}
+
 // path 返回 .minecraft 下的绝对路径（参数用 '/' 分隔）。
 func (f *fixture) path(rel string) string {
 	return filepath.Join(f.gameDir, filepath.FromSlash(rel))

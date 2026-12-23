@@ -64,6 +64,9 @@ type Plan struct {
 	ClientJar string
 	// NativesDir natives 解压目录（java.library.path 指向它）。
 	NativesDir string
+	// LogConfig 日志配置文件（assets/log_configs/<id>）；版本描述文件没有 logging.client
+	// 或不需要日志配置时为空。
+	LogConfig string
 	// Classpath classpath 条目（库 jar + 客户端 jar，绝对路径，保序去重）。
 	Classpath []string
 	// Libraries 库 jar 的绝对路径（不含客户端 jar）。
@@ -193,7 +196,11 @@ func Prepare(opts *Options) (*Plan, error) {
 	clientJar, missingJar := resolveClientJar(absGameDir, id, merged, rootID)
 	assetsIndex := assetsIndexID(merged)
 	assetsDir := filepath.Join(absGameDir, "assets")
-	missing := make([]string, 0, 4)
+	logConfigArg, logConfigPath, err := resolveLogConfig(absGameDir, merged)
+	if err != nil {
+		return nil, err
+	}
+	missing := make([]string, 0, 5)
 	if missingJar != "" {
 		missing = append(missing, missingJar)
 	}
@@ -214,15 +221,23 @@ func Prepare(opts *Options) (*Plan, error) {
 		return nil, &MissingFilesError{Items: missing}
 	}
 
+	// 日志配置文件缺失不阻断启动：本次跳过日志配置参数（游戏以默认 log4j 配置运行），
+	// 补全流程会在能联网时把它下载回来。
+	if logConfigPath != "" && !isRegularFile(logConfigPath) {
+		logConfigArg = ""
+	}
+
 	// 6. 解压 natives（清空重建）。
 	if err := prepareNativesDir(nativesDir, nTasks); err != nil {
 		return nil, err
 	}
 
-	// 7. classpath：库 jar 在前，客户端 jar 在最后（对齐 HMCL）。
+	// 7. classpath：库 jar 在前，客户端 jar 在最后（对齐 HMCL 用 LinkedHashSet 拼
+	// classpath：保序去重，客户端 jar 排最后）。
 	classpath := make([]string, 0, len(libClasspath)+1)
 	classpath = append(classpath, libClasspath...)
 	classpath = append(classpath, clientJar)
+	classpath = uniquePaths(classpath)
 
 	// 8. 参数装配。
 	accountName := strings.TrimSpace(opts.Account.Name)
@@ -251,6 +266,9 @@ func Prepare(opts *Options) (*Plan, error) {
 		userGameArgs:       opts.GameArgs,
 		accountName:        accountName,
 		accountUUID:        accountUUID,
+		logConfigPath:      logConfigPath,
+		logConfigArg:       logConfigArg,
+		javaMajor:          selected.Major,
 		launcherName:       LauncherName,
 		launcherVersion:    launcherVersion,
 		testMode:           opts.TestMode,
@@ -259,7 +277,10 @@ func Prepare(opts *Options) (*Plan, error) {
 		return nil, fmt.Errorf("版本 %s 的版本描述文件里没有 mainClass，无法启动，请重新安装该版本", id)
 	}
 
-	warnings := make([]string, 0, 1)
+	warnings := make([]string, 0, 2)
+	if logConfigPath != "" && logConfigArg == "" {
+		warnings = append(warnings, fmt.Sprintf("日志配置文件 %s 不存在，本次启动不追加日志配置参数", logConfigPath))
+	}
 	if assetsIndex != "" {
 		if index, err := readAssetIndex(filepath.Join(assetsDir, "indexes", assetsIndex+".json")); err == nil && index.needsVirtualAssets() {
 			// 老版本（1.6 及更早）需要虚拟资源目录；缺失不阻断启动，只提示。
@@ -280,6 +301,7 @@ func Prepare(opts *Options) (*Plan, error) {
 		AssetsIndex:       assetsIndex,
 		ClientJar:         clientJar,
 		NativesDir:        nativesDir,
+		LogConfig:         logConfigPath,
 		Classpath:         classpath,
 		Libraries:         libClasspath,
 		Arguments:         buildArguments(ctx),
@@ -467,6 +489,24 @@ func resolveClientJar(gameDir, instanceID string, merged versionJSON, rootID str
 	}
 	first := candidates[0]
 	return "", filepath.Join(gameDir, "versions", first, first+".jar")
+}
+
+// resolveLogConfig 解析版本描述里的日志配置（logging.client）。
+//
+// 返回的 arg 是要追加进 JVM 参数的原始写法（含 ${path}），path 是日志配置文件的本地
+// 路径（<gameDir>/assets/log_configs/<file.id>，与安装阶段的布局一致）。没有 logging
+// 配置、没有文件名或没有启动参数时两者都为空。
+func resolveLogConfig(gameDir string, v versionJSON) (arg, path string, err error) {
+	info, ok := clientLogging(v)
+	if !ok || info.File.ID == "" || info.Argument == "" {
+		return "", "", nil
+	}
+	root := filepath.Join(gameDir, "assets", "log_configs")
+	resolved, err := resolveUnder(root, info.File.ID)
+	if err != nil {
+		return "", "", fmt.Errorf("版本描述文件里的日志配置 %q 非法：%v", info.File.ID, err)
+	}
+	return info.Argument, resolved, nil
 }
 
 // assetsIndexID 取资源索引 id：优先 assetIndex.id，其次 assets 字段，都不存在时为空

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { DECOR, loaderIcon, MIYIN } from "../../api/art";
 import { filterInstances, instanceSubtitle } from "../../api/instances";
@@ -13,7 +13,7 @@ import "./instances.css";
 /** 搜索防抖时长（对齐 HMCL `GameListPage` 的 100ms `PauseTransition`）。 */
 const SEARCH_DEBOUNCE_MS = 100;
 
-/** 更多菜单的宽度：用它把菜单右对齐到触发按钮上。 */
+/** 管理菜单的宽度：用它把菜单右对齐到触发按钮上。 */
 const MENU_WIDTH = 196;
 
 /** 实例图标：实例自带 → 加载器图标 → 装饰图兜底。 */
@@ -21,7 +21,7 @@ function instanceIcon(instance: Instance): string {
   return instance.icon ?? loaderIcon(instance.loader) ?? DECOR.craftTable;
 }
 
-/** 正在打开的更多菜单：对哪个实例、出现在视口的哪个位置。 */
+/** 正在打开的管理菜单：对哪个实例、出现在视口的哪个位置。 */
 interface MenuState {
   instance: Instance;
   x: number;
@@ -33,8 +33,9 @@ interface MenuState {
  *
  * 工具栏是「刷新 / 安装新游戏 / 安装整合包 / 搜索」，搜索时换成输入框（100ms 防抖，
  * Esc 退出）。列表一行一个实例：单选圆点 + 32px 图标 + 两行文本（实例名 / 版本与加载器）
- * + 尾部「实例管理」「更多」按钮。单击选中、右键或点「更多」展开管理菜单
+ * + 尾部「实例管理」「管理」按钮。单击选中、右键或点「管理」展开管理菜单
  * （浮层 portal 到 body，对齐 HMCL `GameListCell.createPopup` 的条目顺序）。
+ * 进入页面与切换选中项时把选中行滚动到可见（对齐 HMCL `scrollToSelected`）。
  */
 export function InstancesView({ onNavigate }: { onNavigate: (view: ViewId) => void }) {
   const app = useAppState();
@@ -42,8 +43,11 @@ export function InstancesView({ onNavigate }: { onNavigate: (view: ViewId) => vo
   const [query, setQuery] = useState("");
   const [debounced, setDebounced] = useState("");
   const [menu, setMenu] = useState<MenuState | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const selectedId = app.settings.selected_instance;
   const closeMenu = useCallback(() => setMenu(null), []);
+  /** 选中行的节点：切换选中项后滚动到它。 */
+  const selectedRow = useRef<HTMLLIElement | null>(null);
 
   // 停止输入 100ms 后再过滤，避免输入过程中列表跳动
   useEffect(() => {
@@ -57,6 +61,20 @@ export function InstancesView({ onNavigate }: { onNavigate: (view: ViewId) => vo
     [app.instances, searching, debounced],
   );
 
+  // 选中行滚动到可见（只在进入页面与切换选中项时滚动，避免输入时列表跳动）
+  useEffect(() => {
+    selectedRow.current?.scrollIntoView({ block: "nearest" });
+  }, [selectedId, app.instances.length]);
+
+  async function refreshList(): Promise<void> {
+    setRefreshing(true);
+    try {
+      await app.refresh();
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
   function exitSearch(): void {
     setSearching(false);
     setQuery("");
@@ -68,7 +86,7 @@ export function InstancesView({ onNavigate }: { onNavigate: (view: ViewId) => vo
     onNavigate("instance");
   }
 
-  /** 更多菜单的条目：顺序与中文文案取自 HMCL `GameListCell.createPopup`。 */
+  /** 管理菜单的条目：顺序与中文文案取自 HMCL `GameListCell.createPopup`。 */
   function menuItems(instance: Instance): MenuEntry[] {
     const placeholder = () => app.notify("info", "功能开发中");
     return [
@@ -79,9 +97,9 @@ export function InstancesView({ onNavigate }: { onNavigate: (view: ViewId) => vo
         onSelect: () => void app.generateLaunchScript(instance.id),
       },
       { id: "sep-1", separator: true },
-      { id: "rename", label: "重命名", onSelect: placeholder },
+      { id: "rename", label: "重命名该实例", onSelect: placeholder },
       { id: "duplicate", label: "复制游戏实例", onSelect: placeholder },
-      { id: "remove", label: "删除", onSelect: placeholder },
+      { id: "remove", label: "删除该实例", onSelect: placeholder },
       { id: "export", label: "导出整合包", onSelect: placeholder },
       { id: "sep-2", separator: true },
       { id: "folder", label: "实例运行文件夹", onSelect: placeholder },
@@ -113,7 +131,7 @@ export function InstancesView({ onNavigate }: { onNavigate: (view: ViewId) => vo
           </div>
         ) : (
           <>
-            <Button variant="tonal" onClick={() => void app.refresh()}>
+            <Button variant="tonal" loading={refreshing} onClick={() => void refreshList()}>
               <Icon name="refresh" />
               刷新
             </Button>
@@ -153,10 +171,17 @@ export function InstancesView({ onNavigate }: { onNavigate: (view: ViewId) => vo
               return (
                 <li
                   key={instance.id}
+                  ref={selected ? selectedRow : undefined}
                   className={"instances-row" + (selected ? " instances-row--on" : "")}
                   role="option"
+                  tabIndex={0}
                   aria-selected={selected}
                   onClick={() => void app.selectInstance(instance.id)}
+                  onKeyDown={(event) => {
+                    if (event.key !== "Enter" && event.key !== " ") return;
+                    event.preventDefault();
+                    void app.selectInstance(instance.id);
+                  }}
                   onContextMenu={(event) => {
                     event.preventDefault();
                     setMenu({ instance, x: event.clientX, y: event.clientY });
@@ -197,7 +222,7 @@ export function InstancesView({ onNavigate }: { onNavigate: (view: ViewId) => vo
                     </Button>
                     <Button
                       variant="text"
-                      title="更多"
+                      title="管理"
                       onClick={(event) => {
                         event.stopPropagation();
                         const rect = event.currentTarget.getBoundingClientRect();

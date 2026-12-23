@@ -451,6 +451,8 @@ export interface Instance {
   icon?: string;
   /** 上次游玩时间，ISO 8601；可选。 */
   last_played?: string;
+  /** 实例声明的 Java 主版本（`javaVersion.majorVersion`）；未知或缺省时为 `0`。 */
+  java_major?: number;
 }
 
 /** 一个账号。 */
@@ -507,7 +509,7 @@ export interface LauncherApi {
    * 启动实例。
    *
    * 同步 reject 只覆盖实例不存在 / 已在运行 / 未选账号这类快速校验；Java 缺失、
-   * 文件补全失败等改为异步的 `launch:error`，补全进度由 `onLaunchProgress` 推送。
+   * 文件补全失败等走异步的 `launch:error`，补全进度由 `onLaunchProgress` 推送。
    */
   launchInstance(instanceId: string): Promise<void>;
   /** 测试模式启动（游戏参数带 `--demo`）。 */
@@ -619,6 +621,43 @@ export function normalizeSettings(raw: unknown): Settings {
 
 function normalizeProxyMode(mode: unknown): ProxyMode {
   return mode === "off" || mode === "manual" || mode === "auto" ? mode : "auto";
+}
+
+/**
+ * 把「Java 虚拟机参数」输入框的文本拆成参数数组。
+ *
+ * 以空白分隔；双引号内的空白保留在同一个参数里（例如 `-Dname="My Game"`）。
+ * 引号本身不进入结果，空串与只有空白的输入返回空数组。
+ */
+export function splitJvmArgs(text: string): string[] {
+  const args: string[] = [];
+  let current = "";
+  let quoted = false;
+  let started = false;
+  for (const char of text) {
+    if (char === '"') {
+      quoted = !quoted;
+      started = true;
+      continue;
+    }
+    if (!quoted && /\s/.test(char)) {
+      if (started) args.push(current);
+      current = "";
+      started = false;
+      continue;
+    }
+    current += char;
+    started = true;
+  }
+  if (started) args.push(current);
+  return args;
+}
+
+/** 参数数组 → 输入框文本（`splitJvmArgs` 的逆操作，含空白的参数补上双引号）。 */
+export function joinJvmArgs(args: string[]): string {
+  return args
+    .map((arg) => (/\s/.test(arg) ? '"' + arg.replaceAll('"', "") + '"' : arg))
+    .join(" ");
 }
 
 /** 把一个可能缺失 / 非法的整数值收进 `[min, max]`；无法解析时使用缺省值。 */

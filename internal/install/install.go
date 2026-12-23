@@ -16,6 +16,7 @@
 //	libraries/<maven path>       依赖库（含 natives 分类器包）
 //	assets/indexes/<id>.json     资源索引
 //	assets/objects/<xx>/<hash>   资源对象
+//	assets/log_configs/<id>      日志配置（版本 JSON 的 logging.client.file）
 //	assets/virtual/<id>/<name>   虚拟资源（仅 virtual / map_to_resources 索引）
 //	resources/<name>             旧版资源目录（仅 map_to_resources 索引）
 package install
@@ -355,8 +356,14 @@ type assetDownload struct {
 	dest string
 }
 
-// downloadAssets 下载资源索引，再并发下载索引里的资源对象。
+// downloadAssets 下载日志配置与资源索引，再并发下载索引里的资源对象。
+//
+// 日志配置（版本 JSON 的 logging.client）与资源索引同属 assets/ 目录，因此合并在
+// assets 阶段内完成，不额外增加阶段。
 func (i *Installer) downloadAssets(ctx context.Context, p *progressEmitter, v versionJSON) error {
+	if err := i.downloadLogConfig(ctx, p, v); err != nil {
+		return err
+	}
 	idx := v.AssetIndex
 	if idx.ID == "" || idx.URL == "" {
 		// 极早期的版本或快照可能没有资源索引，此时跳过而非失败。
@@ -436,6 +443,30 @@ func (i *Installer) downloadAssets(ctx context.Context, p *progressEmitter, v ve
 			return err
 		}
 	}
+	return nil
+}
+
+// downloadLogConfig 下载版本 JSON 的 logging.client 指定的日志配置文件。
+//
+// 配置文件落到 assets/log_configs/<file.id>；没有 logging 段的版本（1.6 及更早）直接跳过。
+func (i *Installer) downloadLogConfig(ctx context.Context, p *progressEmitter, v versionJSON) error {
+	info, ok := clientLogConfig(v)
+	if !ok {
+		return nil
+	}
+	if info.File.URL == "" {
+		return fmt.Errorf("install: 版本描述文件里的日志配置 %q 缺少下载地址", info.File.ID)
+	}
+	dest, err := logConfigDest(i.GameDir, info)
+	if err != nil {
+		return err
+	}
+	p.addTotal(dest, info.File.Size)
+	p.emit(StageAssets, "下载日志配置", 0, 1)
+	if err := i.fetchWithFallback(ctx, info.File.URL, dest, info.File.SHA1, nil); err != nil {
+		return fmt.Errorf("install: 下载日志配置 %s 失败: %w", info.File.ID, err)
+	}
+	p.emit(StageAssets, "日志配置已就绪", 1, 1)
 	return nil
 }
 

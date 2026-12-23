@@ -5,13 +5,14 @@ import { useAppState, type ViewId } from "../../state/AppState";
 import { Button, Choice } from "../../ui";
 import "./instance.css";
 
-/** 实例设置页的页签（对齐 HMCL `GameInstancePage`）。 */
+/** 实例设置页的页签（顺序与中文文案取自 HMCL `GameInstancePage`）。 */
 const TABS = [
   { value: "settings", label: "游戏设置" },
-  { value: "installers", label: "安装器" },
-  { value: "mods", label: "模组" },
-  { value: "resourcepacks", label: "资源包" },
-  { value: "saves", label: "存档" },
+  { value: "installers", label: "自动安装" },
+  { value: "mods", label: "模组管理" },
+  { value: "resourcepacks", label: "资源包管理" },
+  { value: "saves", label: "世界管理" },
+  { value: "schematics", label: "原理图管理" },
   { value: "screenshots", label: "截图" },
   { value: "servers", label: "服务器" },
 ] as const;
@@ -25,6 +26,7 @@ const TAB_PLACEHOLDER: Record<TabId, { art: string; text: string }> = {
   mods: { art: DECOR.chest, text: "实例 mods 目录下的模组。" },
   resourcepacks: { art: DECOR.unknownPack, text: "实例资源包。" },
   saves: { art: DECOR.grass, text: "实例存档。" },
+  schematics: { art: DECOR.craftTable, text: "实例 schematics 目录下的原理图。" },
   screenshots: { art: DECOR.command, text: "实例 screenshots 目录的图片。" },
   servers: { art: DECOR.unknownServer, text: "servers.dat 中的服务器。" },
 };
@@ -107,6 +109,12 @@ export function InstanceView({ onNavigate }: { onNavigate: (view: ViewId) => voi
             <dd>{instance.version}</dd>
             <dt>加载器</dt>
             <dd>{loaderLabel(instance.loader)}</dd>
+            {instance.java_major ? (
+              <>
+                <dt>Java 版本</dt>
+                <dd>Java {instance.java_major}</dd>
+              </>
+            ) : null}
             <dt>游戏目录</dt>
             <dd className="kv__path">{app.settings.game_dir || "（未设置）"}</dd>
             <dt>实例路径</dt>

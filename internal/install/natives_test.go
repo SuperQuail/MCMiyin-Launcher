@@ -185,11 +185,15 @@ func TestExtractNativesKeepsExistingFile(t *testing.T) {
 }
 
 // TestNativeDescriptors 检查当前平台的 natives 描述符集合。
+//
+// 键依次是「无架构后缀」「架构及其别名」「位数」，变体是 "" / native / natives。
 func TestNativeDescriptors(t *testing.T) {
 	got := nativeDescriptors("windows", "x86_64", "64")
 	want := []string{
 		"windows", "native-windows", "natives-windows",
 		"windows-x86_64", "native-windows-x86_64", "natives-windows-x86_64",
+		"windows-amd64", "native-windows-amd64", "natives-windows-amd64",
+		"windows-x64", "native-windows-x64", "natives-windows-x64",
 		"windows-64", "native-windows-64", "natives-windows-64",
 	}
 	if len(got) != len(want) {
@@ -199,6 +203,25 @@ func TestNativeDescriptors(t *testing.T) {
 		if got[i] != want[i] {
 			t.Fatalf("第 %d 个描述符 = %q，期望 %q（全部: %v）", i, got[i], want[i], got)
 		}
+	}
+
+	// 其它架构的 natives 描述符不在集合里：x86_64 主机不会挑中 arm64 / x86 的包。
+	for _, unwanted := range []string{"natives-windows-x86", "natives-windows-arm64"} {
+		if acceptedNativeClassifier(unwanted, got) {
+			t.Errorf("x86_64 主机不该接受 %q", unwanted)
+		}
+	}
+	if !acceptedNativeClassifier("natives-windows-x86_64", got) {
+		t.Errorf("x86_64 主机应当接受 natives-windows-x86_64")
+	}
+
+	// macOS 的现代分类器写作 natives-macos，与 rules 里的 osx 不同。
+	mac := nativeDescriptors(osOSX, "arm64", "64")
+	if !acceptedNativeClassifier("natives-macos", mac) || !acceptedNativeClassifier("natives-macos-arm64", mac) {
+		t.Errorf("macOS 描述符集合里应包含 natives-macos 与 natives-macos-arm64: %v", mac)
+	}
+	if acceptedNativeClassifier("natives-macos-x86_64", mac) {
+		t.Errorf("arm64 主机不该接受 natives-macos-x86_64")
 	}
 }
 

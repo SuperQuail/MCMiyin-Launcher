@@ -1,6 +1,7 @@
 package install
 
 import (
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -56,53 +57,141 @@ func hostArchBits() string { return strconv.Itoa(strconv.IntSize) }
 
 // rulesAllow 按版本 JSON 的 rules 判定某个依赖库在当前平台是否适用。
 //
-// 语义与官方启动器一致，并兼顾「只写 disallow」这种简写：
-//   - 没有 rules：允许（默认 allow）；
-//   - 存在 allow 规则：从「不允许」起算，命中的规则决定结果（后命中的覆盖先命中的）；
-//   - 只有 disallow 规则：从「允许」起算，命中 disallow 即排除。
+// 语义对齐 HMCL CompatibilityRule.appliesToCurrentEnvironment，与 internal/launch 的
+// 规则求值保持一致：
+//   - 没有 rules：允许；
+//   - 有 rules：从「不允许」起算，逐条应用命中的规则（后命中的覆盖先命中的），
+//     只有最终结果是 allow 才允许。
 //
-// 未知的匹配条件（os.version、features 等）一律忽略，视为满足，
-// 避免错误排除本应可用的库。
+// 缺少 action 字段的规则按 allow 处理。
 func rulesAllow(rules []rule) bool {
 	if len(rules) == 0 {
 		return true
 	}
-	allowed := !hasAllowRule(rules)
+	allowed := false
 	for _, r := range rules {
-		if r.Action != actionAllow && r.Action != actionDisallow {
-			continue
-		}
 		if !ruleMatches(r) {
 			continue
 		}
-		allowed = r.Action == actionAllow
+		allowed = ruleActionAllows(r.Action)
 	}
 	return allowed
 }
 
-// hasAllowRule 判断规则表里是否存在 allow 规则。
-func hasAllowRule(rules []rule) bool {
-	for _, r := range rules {
-		if r.Action == actionAllow {
-			return true
+// ruleActionAllows 判断规则的 action 是否表示「允许」。
+func ruleActionAllows(action string) bool {
+	switch strings.ToLower(strings.TrimSpace(action)) {
+	case actionDisallow:
+		return false
+	default:
+		// allow 与缺省的 action 都表示允许。
+		return true
+	}
+}
+
+// ruleMatches 判断单条规则的平台条件是否命中当前环境。
+//
+// features 一律按 false 求值（安装阶段没有「自定义分辨率」「测试模式」这类特性开关），
+// os.version 在没有系统版本信息时忽略，避免误判。
+func ruleMatches(r rule) bool {
+	if r.OS != nil && !osRestrictionAllows(r.OS) {
+		return false
+	}
+	for _, want := range r.Features {
+		if want {
+			// 安装阶段没有任何特性为真。
+			return false
 		}
+	}
+	return true
+}
+
+// osRestrictionAllows 判断规则的 os 条件是否满足当前平台。
+//
+// 支持三种写法：
+//   - os.name：windows / linux / osx；也兼容模组包里把 os 与 arch 写在一起的
+//     "windows-x86_64" 这种合并写法；
+//   - os.arch：x86 / x86_64 / arm64 等，先归一化再比；带正则元字符时按正则全匹配；
+//   - os.version：系统版本正则；安装阶段取不到系统版本，此时忽略该条件。
+func osRestrictionAllows(osRule *ruleOS) bool {
+	if name := strings.TrimSpace(osRule.Name); name != "" {
+		if parts := strings.SplitN(name, "-", 2); len(parts) == 2 {
+			osName, archName := normalizeOSName(parts[0]), normalizeArchName(parts[1])
+			if knownOS(osName) && knownArch(archName) {
+				return osName == hostOS() && archName == hostArch()
+			}
+		}
+		if normalizeOSName(name) != hostOS() {
+			return false
+		}
+	}
+	if arch := strings.TrimSpace(osRule.Arch); arch != "" {
+		if !archAllows(arch) {
+			return false
+		}
+	}
+	return true
+}
+
+// normalizeOSName 把操作系统名归一到 windows / linux / osx。
+func normalizeOSName(name string) string {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "windows", "win":
+		return osWindows
+	case "osx", "macos", "darwin", "mac":
+		return osOSX
+	case "linux":
+		return osLinux
+	default:
+		return strings.ToLower(strings.TrimSpace(name))
+	}
+}
+
+// normalizeArchName 把架构名归一到 x86_64 / x86 / arm64。
+func normalizeArchName(name string) string {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "amd64", "x86_64", "x86-64", "x8664", "x64", "ia32e", "em64t", "intel64":
+		return "x86_64"
+	case "x86", "x86-32", "x86_32", "i386", "i486", "i586", "i686", "ia32", "x32":
+		return "x86"
+	case "arm64", "aarch64":
+		return "arm64"
+	default:
+		return strings.ToLower(strings.TrimSpace(name))
+	}
+}
+
+// knownOS 判断 name 是否为已知的操作系统名。
+func knownOS(name string) bool {
+	switch name {
+	case osWindows, osLinux, osOSX:
+		return true
 	}
 	return false
 }
 
-// ruleMatches 判断单条规则的平台条件是否命中当前环境。
-func ruleMatches(r rule) bool {
-	if r.OS == nil {
+// knownArch 判断 name 是否为已知的架构名。
+func knownArch(name string) bool {
+	switch name {
+	case "x86_64", "x86", "arm64", "arm32":
 		return true
 	}
-	if r.OS.Name != "" && !strings.EqualFold(r.OS.Name, hostOS()) {
-		return false
+	return false
+}
+
+// archAllows 判断规则的 os.arch 是否匹配当前架构。
+//
+// 官方清单里的写法（x86 / x86_64 / arm64）与各家别名（amd64 / aarch64 …）先归一化
+// 再比；带正则元字符的写法（如 "x86.*"）按正则全匹配，对齐 HMCL 用 Pattern.matches 的语义。
+func archAllows(pattern string) bool {
+	if strings.ContainsAny(pattern, `.*+?()[]{}|^$\`) {
+		re, err := regexp.Compile("^(?:" + pattern + ")$")
+		if err != nil {
+			return false
+		}
+		return re.MatchString(hostArch())
 	}
-	if r.OS.Arch != "" && !strings.EqualFold(r.OS.Arch, hostArch()) {
-		return false
-	}
-	// os.version（正则匹配系统版本）当前不做判定，按「忽略该条件」处理。
-	return true
+	return normalizeArchName(pattern) == normalizeArchName(hostArch())
 }
 
 // nativesClassifier 取某条库在指定平台上的 natives 分类器名，并把 ${arch}

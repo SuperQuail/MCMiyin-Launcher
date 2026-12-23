@@ -31,6 +31,12 @@ type testServer struct {
 	// 一律返回 200 整包（模拟「声明支持 Range 却忽略它」的不靠谱服务器）。
 	ignoreRangeAfterProbe bool
 
+	// transientStatus / transientLeft / transientRetryAfter 模拟瞬时失败：前
+	// transientLeft 个请求返回 transientStatus（并带上 transientRetryAfter 头）。
+	transientStatus     int
+	transientLeft       int
+	transientRetryAfter string
+
 	mu          sync.Mutex
 	records     []reqRecord
 	userAgents  []string
@@ -89,6 +95,16 @@ func (s *testServer) resetStats() {
 	s.mu.Unlock()
 }
 
+// setTransientFailure 让接下来的 count 个请求返回 status（并带上 Retry-After 头），
+// 之后的请求正常响应。
+func (s *testServer) setTransientFailure(status, count int, retryAfter string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.transientStatus = status
+	s.transientLeft = count
+	s.transientRetryAfter = retryAfter
+}
+
 // snapshot 返回当前统计的快照。
 func (s *testServer) snapshot() (records []reqRecord, served int64, maxInFlight int) {
 	s.mu.Lock()
@@ -125,6 +141,21 @@ func (s *testServer) handle(w http.ResponseWriter, r *http.Request) {
 		s.maxInFlight = s.inFlight
 	}
 	s.userAgents = append(s.userAgents, r.Header.Get("User-Agent"))
+	if s.transientLeft > 0 {
+		s.transientLeft--
+		status, retryAfter := s.transientStatus, s.transientRetryAfter
+		s.mu.Unlock()
+		defer func() {
+			s.mu.Lock()
+			s.inFlight--
+			s.mu.Unlock()
+		}()
+		if retryAfter != "" {
+			w.Header().Set("Retry-After", retryAfter)
+		}
+		w.WriteHeader(status)
+		return
+	}
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()

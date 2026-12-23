@@ -46,13 +46,32 @@ type libraryDownloads struct {
 type rule struct {
 	Action string  `json:"action"`
 	OS     *ruleOS `json:"os"`
+	// Features 是特性条件（如 has_custom_resolution）；安装阶段一律按 false 求值。
+	Features map[string]bool `json:"features"`
 }
 
 // ruleOS 是规则里的操作系统条件。
 type ruleOS struct {
 	Name    string `json:"name"`    // windows / osx / linux
-	Arch    string `json:"arch"`    // x86 / x86_64
-	Version string `json:"version"` // 正则，当前未实现判定（忽略）
+	Arch    string `json:"arch"`    // x86 / x86_64 / arm64
+	Version string `json:"version"` // 系统版本正则；安装阶段没有系统版本信息，忽略该条件
+}
+
+// logConfigFile 是版本 JSON 里 logging.<键>.file 的下载信息。
+type logConfigFile struct {
+	// ID 是日志配置文件名（官方清单为 client-1.12.xml），安装到 assets/log_configs/<ID>。
+	ID   string `json:"id"`
+	URL  string `json:"url"`
+	SHA1 string `json:"sha1"`
+	Size int64  `json:"size"`
+}
+
+// loggingInfo 是版本 JSON 里 logging 段的一项。官方清单只提供 client 一项。
+type loggingInfo struct {
+	// Argument 是启动时要追加的 JVM 参数，形如 -Dlog4j.configurationFile=${path}。
+	Argument string        `json:"argument"`
+	Type     string        `json:"type"`
+	File     logConfigFile `json:"file"`
 }
 
 // extractRules 是 natives 包的解压排除规则。
@@ -72,6 +91,9 @@ type versionJSON struct {
 		Client downloadInfo `json:"client"`
 	} `json:"downloads"`
 	Libraries []library `json:"libraries"`
+	// Logging 是日志配置（1.7 起的官方清单都带 client 一项）：日志配置文件要下载到
+	// assets/log_configs/<id>，启动时把 logging.client.argument 追加进 JVM 参数。
+	Logging map[string]loggingInfo `json:"logging"`
 	// Jar 指定客户端 jar 用哪个版本的（加载器补丁版本常常没有自己的 jar）。
 	Jar string `json:"jar"`
 }

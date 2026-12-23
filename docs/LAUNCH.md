@@ -114,7 +114,7 @@ internal/java（Java 探测与选择：customPath → JAVA_HOME → PATH → 注
 
 | 字段 | 合并方式 |
 | --- | --- |
-| `mainClass` / `minecraftArguments` / `assets` / `assetIndex` / `javaVersion` / `type` / `downloads` / `jar` | 子版本优先，子版本没写才用父版本 |
+| `mainClass` / `minecraftArguments` / `assets` / `assetIndex` / `javaVersion` / `type` / `downloads` / `jar` / `logging` | 子版本优先，子版本没写才用父版本 |
 | `libraries` | **子在前、父在后**，按 `group:artifact:classifier` 去重（子优先） |
 | `arguments.game` / `arguments.jvm` | **父在前、子在后**（HMCL 的 `Arguments.merge(parent, child)`） |
 
@@ -128,6 +128,7 @@ internal/java（Java 探测与选择：customPath → JAVA_HOME → PATH → 注
 - 没有 `rules` → 允许；
 - 有 `rules` → 从「不允许」起算，命中的规则把结果设为其 `action`（后命中覆盖先命中），
   最终为 `allow` 才允许。**只写 `disallow` 而没有匹配的 `allow` 时结果为不允许**；
+- 缺少 `action` 字段的规则按 `allow` 处理；
 - `os.name`：`windows` / `linux` / `osx`，也兼容模组包里 `windows-x86_64` 这种 os+arch 合并写法；
 - `os.arch`：`x86` / `x86_64` / `arm64` 与别名（`amd64`、`aarch64`…）先归一化再比；
   带正则元字符时按正则全匹配（对齐 HMCL 的 `Pattern.matches`）；
@@ -144,7 +145,7 @@ internal/java（Java 探测与选择：customPath → JAVA_HOME → PATH → 注
   **文件存在才进 classpath**，保序去重；
 - 1.19+ 的 natives 库是普通库条目（名字里带 `:natives-windows`），它们的 artifact 也进 classpath
   （与 HMCL 一致；LWJGL 3 也会从 classpath 里找），同时按 §3.3 解压；
-- classpath 顺序：**库在前，客户端 jar 在最后**（对齐 HMCL）。
+- classpath 顺序：**库在前，客户端 jar 在最后**，整体保序去重（对齐 HMCL 用 `LinkedHashSet` 拼 classpath）。
 
 客户端 jar 的确定顺序：版本 JSON 的 `jar` 字段（加载器补丁版本用它指向父版本）→ 实例自己的
 `<instanceID>.jar` → 继承链根版本的 `<rootID>.jar`。
@@ -165,6 +166,9 @@ internal/java（Java 探测与选择：customPath → JAVA_HOME → PATH → 注
 的思路——变体 `{"" / native / natives}` × 键 `{"" / 架构 / 架构别名 / 位数}`，但**键只列主机架构**。
 x86_64 的 Windows 主机得到 `natives-windows` / `natives-windows-x86_64` / `natives-windows-amd64` /
 `natives-windows-64` 等，**不接受** `natives-windows-x86` 与 `natives-windows-arm64`；arm64 主机反之。
+macOS 的现代原生库分类器写作 `natives-macos`（`rules` 里的系统名是 `osx`），因此 `osx` 平台额外
+列出 `macos` 变体。安装阶段（`internal/install` 的 `nativesPlan`）用同一套描述符挑包，两边的取包
+结果一致。
 解压时跳过目录条目、`META-INF/`、`extract.exclude` 前缀、`.sha1` / `.git`，并拒绝绝对路径与 `..`（zip-slip）。
 
 没有任何 natives 包也照样建出空的 natives 目录并继续启动（纯 jar 启动的版本）。
@@ -179,7 +183,9 @@ type MissingFilesError struct{ Items []string }
 // Error(): 缺少 3 个必要文件，请重新安装该版本：a.jar、b.jar、c.jar（等 3 个）
 ```
 
-虚拟资源目录（老版本 `assets/virtual/<index>`）缺失**不阻断**，只记进 `Plan.Warnings`。
+虚拟资源目录（老版本 `assets/virtual/<index>`）与日志配置文件
+（`assets/log_configs/<logging.client.file.id>`）缺失**不阻断**启动，只记进 `Plan.Warnings`：
+日志配置文件缺失时本次启动不追加日志配置参数，游戏以默认 log4j 配置运行。
 版本 JSON 本身缺失/损坏在链解析阶段就报错（错误信息里带实例 id 与「请重新安装该版本」）。
 
 `Prepare` 的校验是最后一道闸门：启动流程在它之前先执行 `install.RepairVersion`（见 §5.2），
@@ -198,7 +204,12 @@ java
 ├─ 用户附加 JVM 参数                        （settings.JVMArgs，原样追加）
 ├─ -Djava.library.path=<natives>           ┐
 ├─ -Dminecraft.launcher.brand=MCMiyin-Launcher │ 版本 JSON 的 arguments.jvm 里已经写了同名参数就不重复
-├─ -Dminecraft.launcher.version=<version>  ┘
+├─ -Dminecraft.launcher.version=<version>  │
+├─ -Dminecraft.client.jar=<clientJar>      │
+├─ <logging.client.argument>               │ 版本 JSON 的 logging.client（-Dlog4j.configurationFile=${path}）
+├─ -Dsun.stdout.encoding=UTF-8             │ 日志输出编码（Java 19 起改用 -Dstdout.encoding）
+├─ -Dsun.stderr.encoding=UTF-8             │
+├─ -XX:-OmitStackTraceInFastThrow          ┘ 崩溃日志保真（用户已指定同名选项时不加）
 ├─ 版本 JSON 的 arguments.jvm              （rules 过滤 + 占位符替换）
 ├─ -cp <classpath>                         （arguments.jvm 里已有 -cp / --class-path 就不补）
 ├─ <mainClass>
@@ -237,7 +248,30 @@ java
 | `${resolution_width}` / `${resolution_height}` | `854` / `480`（默认窗口尺寸，未启用自定义分辨率） |
 | `${file_separator}` | Windows `\`，其它 `/` |
 | `${language}` | `zh-CN` |
+| `${path}` | 日志配置文件路径（仅 `logging.client.argument` 里使用） |
 | `${clientid}` / `${auth_xuid}` / `${quickPlay*}` | 未提供（保持原样 / 留空） |
+
+### 4.2 默认 JVM 参数
+
+`-Djava.library.path` / `-Dminecraft.launcher.brand` / `-Dminecraft.launcher.version` /
+`-Dminecraft.client.jar` 这四项与 HMCL `CommandBuilder.addDefault` 同义：用户参数或版本 JSON 的
+`arguments.jvm` 里已经写了同前缀的参数时不重复追加。
+
+- **日志配置**：版本 JSON 的 `logging.client.argument`（官方清单从 1.7 起写作
+  `-Dlog4j.configurationFile=${path}`）追加进 JVM 参数，`${path}` 替换成
+  `<gameDir>/assets/log_configs/<file.id>` 的绝对路径。文件由安装/补全阶段下载（见
+  `docs/INSTALL.md` §3.4）；子版本用空的 `logging` 段可以关掉父版本的日志配置（LiteLoader 的做法）。
+- **日志输出编码**：本项目的日志窗口按 UTF-8 解码进程输出，因此把游戏标准输出的编码固定为
+  UTF-8：Java 19 起用 `-Dstdout.encoding` / `-Dstderr.encoding`，更早的版本用
+  `-Dsun.stdout.encoding` / `-Dsun.stderr.encoding`（对齐 HMCL 用 `-Dfile.encoding` /
+  `-Dsun.stdout.encoding` 统一输出编码的做法，但本项目不改 `file.encoding`，避免影响游戏读写文件）。
+- **崩溃日志保真**：默认加 `-XX:-OmitStackTraceInFastThrow`（HMCL 默认同样关闭该优化），
+  避免 HotSpot 把反复抛出的异常优化成没有堆栈的异常，日志与崩溃报告里因此仍能看到出错位置。
+
+与 HMCL 的差异（有意保留）：HMCL 还会按内存大小加一组 G1GC / JIT 调优参数
+（`-XX:+UseG1GC`、`-XX:G1HeapRegionSize`、`-XX:ReservedCodeCacheSize` 等）、
+`-Djava.rmi.server.useCodebaseOnly` 等 log4j 加固参数、代理参数与 `-Dfile.encoding`。
+本项目只保留影响运行与日志的项，其余交给用户自己配置。
 
 ---
 
@@ -277,6 +311,7 @@ stdout 与 stderr 写进同一个 `lineWriter` → 两路输出天然合并成�
 chcp 65001>nul
 cd /d "D:\path\to\.minecraft"
 "C:\Program Files\Java\jdk-17\bin\java.exe" -Xmx2048m "-Djava.library.path=D:\...\natives" -cp "..." Main ...
+pause
 ```
 
 - UTF-8 无 BOM + `chcp 65001`，中文路径不乱码；CRLF 换行；
@@ -284,6 +319,8 @@ cd /d "D:\path\to\.minecraft"
   （对齐 HMCL `toBatchStringLiteral` 的思路；**不**把 `\` 翻倍，因为 cmd 不认反斜杠转义，
   翻倍反而让 Windows 路径带上多余的反斜杠）；
 - 命令行超过 32767 字符（cmd 上限）时报错，对齐 HMCL 的 `CommandTooLongException`；
+- 结尾的 `pause` 对齐 HMCL 生成的批处理：双击运行时窗口不会一闪而过，能看清报错；
+- 脚本用的是 `java.exe`（与 HMCL 生成脚本时一致），不用 `javaw.exe`，这样控制台窗口会保留输出；
 - 非 Windows 平台生成 POSIX sh（主要给测试与跨平台调试用）。
 
 ### 5.2 启动前检查与自动补全（internal/install/repair.go）
@@ -298,7 +335,7 @@ cd /d "D:\path\to\.minecraft"
 | 2 | `client` | 客户端 jar | 存在、大小一致、`integrityCheck` 时 sha1 一致 | `downloads.client` |
 | 3 | `libraries` | rules 允许的依赖库 artifact（跳过纯 natives 库） | 同上 | `artifact.url` → 库条目 `url` 基址 → `libraries.minecraft.net` |
 | 4 | `natives` | 当前平台的 natives 包 | 同上 | 分类器 `url` → 库条目 `url` 基址 → `libraries.minecraft.net` |
-| 5 | `assets` | 资源索引、去重后的资源对象、老版本虚拟资源 | 同上 | `assetIndex.url`、`resources.download.minecraft.net` |
+| 5 | `assets` | 日志配置、资源索引、去重后的资源对象、老版本虚拟资源 | 同上 | `logging.client.file.url`、`assetIndex.url`、`resources.download.minecraft.net` |
 
 - `integrityCheck` 为 `false` 时只查存在性与已知大小；为 `true` 时额外做 sha1 校验。
 - 只处理**缺失或损坏**的文件：已就位的文件不重新下载，也不计入 `Done/Total` 与 `BytesTotal`。
@@ -334,12 +371,19 @@ cd /d "D:\path\to\.minecraft"
 | 线索 | 结论 |
 | --- | --- |
 | `UnsupportedClassVersionError` / `Unsupported major.minor version` | Java 版本与游戏不兼容 |
+| `Unsupported class file major version` / `because module java.base does not export` / `java.lang.NoSuchFieldException: ucp` 等 | Java 版本过高，该版本或模组不支持当前 Java |
 | `OutOfMemoryError` / `Java heap space` / `GC overhead limit exceeded` / 无法创建线程 | 内存不足，请调大最大内存或关闭其他程序 |
+| `Could not reserve enough space for` / `Invalid maximum heap size` / `The specified size exceeds the maximum representable size` | 内存设置超出 Java 可用范围（可能使用了 32 位 Java） |
 | `NoClassDefFoundError` / `ClassNotFoundException` | 缺少依赖类：`<类名>`（游戏文件不完整或加载器安装不完整） |
+| `UnsatisfiedLinkError: Failed to locate library` | 缺少本地库文件，请重新安装该版本 |
+| `SHA1 digest error for` / `signer information does not match …` | 游戏文件校验失败（客户端 jar 被修改或损坏） |
 | `MixinApplyError` / `MixinTransformerError` / `Mixin apply failed` | 模组或加载器问题：Mixin 应用失败（MixinApplyError）… |
 | `ModResolutionException` | 模组或加载器问题：模组依赖解析失败（ModResolutionException）… |
 | `ModuleResolutionException` | 模组或加载器问题：模块解析失败（ModuleResolutionException）… |
+| `Found a duplicate mod` / `Found duplicate mods:` | 模组或加载器问题：mods 目录里存在重复的模组文件 |
+| `Extracted mod jars found` / `The directories below appear to be extracted jar files` | mods 目录里存在被解压的模组 jar |
 | `GLFW error` / `Failed to create window` / `Pixel format not accelerated` / `does not appear to support OpenGL` 等 | 显卡驱动初始化失败，请更新显卡驱动或检查显卡是否支持 OpenGL |
+| `Manually triggered debug crash` | 这是手动触发的调试崩溃（游戏内按 F3+C） |
 | 其它 | 游戏异常退出（退出码 N） |
 
 类名抽取支持 `NoClassDefFoundError: a/b/C`、`ClassNotFoundException: a.b.C` 与

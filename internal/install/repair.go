@@ -15,8 +15,8 @@ import (
 const maxInheritDepth = 16
 
 // RepairVersion 检查已安装实例的本地文件并按需补全缺失或损坏的部分：
-// 版本描述文件（缺失时从版本清单补）、客户端 jar、依赖库、natives 包、资源索引、
-// 资源对象（含旧版虚拟资源）。
+// 版本描述文件（缺失时从版本清单补）、客户端 jar、依赖库、natives 包、日志配置、
+// 资源索引、资源对象（含旧版虚拟资源）。
 //
 // integrityCheck 为 false 时只检查文件存在与已知大小；为 true 时额外做 sha1 校验。
 // 进度事件的 Stage / Message / Done / Total / BytesDone / BytesTotal / Speed 与
@@ -63,7 +63,7 @@ func (i *Installer) RepairVersion(ctx context.Context, versionID string, integri
 	if err := s.repairNatives(ctx, libraries); err != nil {
 		return err
 	}
-	if err := s.repairAssets(ctx, root.version); err != nil {
+	if err := s.repairAssets(ctx, chain); err != nil {
 		return err
 	}
 
@@ -439,14 +439,18 @@ func (s *repairSession) repairNatives(ctx context.Context, libraries []library) 
 	return nil
 }
 
-// repairAssets 检查资源索引与资源对象并按需补全，老版本的虚拟资源一并重建。
+// repairAssets 检查日志配置、资源索引与资源对象并按需补全，老版本的虚拟资源一并重建。
 //
-// 资源索引 id 与下载信息取继承链根版本的 assetIndex（缺省用 assets 字段）。
-func (s *repairSession) repairAssets(ctx context.Context, root versionJSON) error {
-	idx := root.AssetIndex
+// 资源索引 id 与下载信息取继承链上生效的 assetIndex（子版本优先，缺省用 assets 字段）；
+// 日志配置取继承链上生效的 logging.client（子版本优先）。
+func (s *repairSession) repairAssets(ctx context.Context, chain []repairChainEntry) error {
+	if err := s.repairLogConfig(ctx, chain); err != nil {
+		return err
+	}
+	idx, assetsField := mergedAssetIndex(chain)
 	indexID := strings.TrimSpace(idx.ID)
 	if indexID == "" {
-		indexID = strings.TrimSpace(root.Assets)
+		indexID = strings.TrimSpace(assetsField)
 	}
 	if indexID == "" {
 		// 极早期版本或快照可能没有资源索引，此时跳过。
@@ -543,6 +547,68 @@ func (s *repairSession) repairAssetObjects(ctx context.Context, index assetIndex
 	}
 	s.p.emit(StageAssets, fmt.Sprintf("补全资源文件 %d/%d", total, total), total, total)
 	s.addRepaired(total)
+	return nil
+}
+
+// mergedAssetIndex 取继承链上生效的 assetIndex 与 assets 字段（子版本优先）。
+func mergedAssetIndex(chain []repairChainEntry) (assetIndexInfo, string) {
+	assets := ""
+	for _, entry := range chain {
+		if idx := entry.version.AssetIndex; strings.TrimSpace(idx.ID) != "" || strings.TrimSpace(idx.URL) != "" {
+			return idx, entry.version.Assets
+		}
+		if assets == "" {
+			assets = entry.version.Assets
+		}
+	}
+	return assetIndexInfo{}, assets
+}
+
+// mergedLogConfig 取继承链上生效的日志配置（子版本优先）。
+//
+// 某个版本显式写了 logging 段就以它为准：LiteLoader 等加载器补丁会用空的 logging
+// 段关闭官方日志配置（模组的日志格式会让 log4j 解析失败）。
+func mergedLogConfig(chain []repairChainEntry) (loggingInfo, bool) {
+	for _, entry := range chain {
+		if entry.version.Logging == nil {
+			continue
+		}
+		return clientLogConfig(entry.version)
+	}
+	return loggingInfo{}, false
+}
+
+// repairLogConfig 检查日志配置文件并按需补全。
+//
+// 与资源索引一样属于 assets/ 目录，进度归入 assets 阶段；没有 logging.client 的版本直接跳过。
+// 日志配置缺失不影响游戏启动（游戏以默认 log4j 配置运行），因此下载失败不算补全失败：
+// 离线时照常启动，等能联网时再补。
+func (s *repairSession) repairLogConfig(ctx context.Context, chain []repairChainEntry) error {
+	info, ok := mergedLogConfig(chain)
+	if !ok {
+		return nil
+	}
+	dest, err := logConfigDest(s.inst.GameDir, info)
+	if err != nil {
+		return err
+	}
+	if fileReady(dest, info.File.Size, info.File.SHA1, s.integrityCheck) {
+		return nil
+	}
+	if info.File.URL == "" {
+		return nil
+	}
+	s.p.addTotal(dest, info.File.Size)
+	s.p.emit(StageAssets, "补全日志配置", 0, 1)
+	if err := s.inst.fetchWithFallback(ctx, info.File.URL, dest, info.File.SHA1, nil); err != nil {
+		if cerr := ctx.Err(); cerr != nil {
+			return cerr
+		}
+		s.p.emit(StageAssets, "日志配置未能补全", 1, 1)
+		return nil
+	}
+	s.p.emit(StageAssets, "日志配置已就绪", 1, 1)
+	s.addRepaired(1)
 	return nil
 }
 

@@ -168,6 +168,10 @@ func nativeDownloadFor(lib library, platform, bits string, descriptors []string,
 		return downloadInfo{}, "", false
 	}
 	if cls := mavenClassifier(lib.Name); matchesNativeDescriptor(cls, nativePrefix) {
+		if !acceptedNativeClassifier(cls, descriptors) {
+			// 其它架构的 natives 包（如 x86_64 主机上的 natives-windows-arm64）：跳过。
+			return downloadInfo{}, "", false
+		}
 		return *art, cls, true
 	}
 	rel := art.Path
@@ -175,35 +179,84 @@ func nativeDownloadFor(lib library, platform, bits string, descriptors []string,
 		rel = mavenPath(lib.Name)
 	}
 	if cls, ok := nativeDescriptorInName(artifactBaseName(rel), nativePrefix); ok {
+		if !acceptedNativeClassifier(cls, descriptors) {
+			return downloadInfo{}, "", false
+		}
 		return *art, cls, true
 	}
 	return downloadInfo{}, "", false
 }
 
 // nativeDescriptors 返回当前平台可能的 natives 描述符（对齐 HMCL 的
-// POSSIBLE_NATIVE_DESCRIPTORS）：变体 {"" / "native" / "natives"} × 键 {"" / 架构 / 位数}，
-// 例如 windows 上会得到 windows、native-windows、natives-windows、natives-windows-x86_64、
-// natives-windows-64 等。
+// POSSIBLE_NATIVE_DESCRIPTORS）：变体 {"" / "native" / "natives"} × 键
+// {"" / 架构及其别名 / 位数}，例如 x86_64 的 Windows 上会得到 windows、native-windows、
+// natives-windows、natives-windows-x86_64、natives-windows-amd64、natives-windows-64 等。
+//
+// 只列出主机架构的键：x86_64 主机不会产生 natives-windows-x86 与 natives-windows-arm64，
+// 因此其它架构的 natives 包既不会被下载也不会被解压。
 func nativeDescriptors(platform, arch, bits string) []string {
-	keys := []string{"", arch, bits}
+	keys := []string{""}
+	keys = append(keys, archAliases(arch)...)
+	if bits != "" {
+		keys = append(keys, bits)
+	}
 	variants := []string{"", "native", "natives"}
-	out := make([]string, 0, len(keys)*len(variants))
-	for _, key := range keys {
-		for _, variant := range variants {
-			var b strings.Builder
-			if variant != "" {
-				b.WriteString(variant)
-				b.WriteByte('-')
+
+	// 现代清单里 macOS 的原生库分类器写作 natives-macos，而 rules 里的系统名是 osx。
+	platforms := []string{platform}
+	if platform == osOSX {
+		platforms = append(platforms, "macos")
+	}
+
+	out := make([]string, 0, len(platforms)*len(keys)*len(variants))
+	for _, plat := range platforms {
+		for _, key := range keys {
+			for _, variant := range variants {
+				var b strings.Builder
+				if variant != "" {
+					b.WriteString(variant)
+					b.WriteByte('-')
+				}
+				b.WriteString(plat)
+				if key != "" {
+					b.WriteByte('-')
+					b.WriteString(key)
+				}
+				out = append(out, b.String())
 			}
-			b.WriteString(platform)
-			if key != "" {
-				b.WriteByte('-')
-				b.WriteString(key)
-			}
-			out = append(out, b.String())
 		}
 	}
 	return out
+}
+
+// archAliases 返回某个架构在 natives 分类器里出现过的写法（第一个是规范名）。
+func archAliases(arch string) []string {
+	switch arch {
+	case "x86_64":
+		return []string{"x86_64", "amd64", "x64"}
+	case "x86":
+		return []string{"x86", "i386"}
+	case "arm64":
+		return []string{"arm64", "aarch64"}
+	case "":
+		return nil
+	default:
+		return []string{arch}
+	}
+}
+
+// acceptedNativeClassifier 判断现代原生库的分类器是否属于当前平台与架构。
+//
+// 分类器写在库名或 artifact 文件名里（natives-windows / natives-windows-x86_64 /
+// natives-windows-arm64 …），必须与主机平台和架构一致：x86_64 主机忽略 arm64 与 x86
+// 的 natives 包，避免把其它架构的 dll 解压进 natives 目录。
+func acceptedNativeClassifier(classifier string, descriptors []string) bool {
+	for _, d := range descriptors {
+		if d == classifier {
+			return true
+		}
+	}
+	return false
 }
 
 // nativeClassifierEntry 在 downloads.classifiers 里找当前平台的原生库描述符键。

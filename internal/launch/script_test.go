@@ -62,8 +62,9 @@ func TestGenerateScriptWindowsBatch(t *testing.T) {
 	if strings.Contains(script, "${") {
 		t.Errorf("脚本里不该残留占位符:\n%s", script)
 	}
-	if !strings.HasSuffix(script, "\r\n") {
-		t.Errorf("脚本应以 CRLF 换行结尾")
+	// 结尾是 pause：双击运行时窗口不会一闪而过（对齐 HMCL 生成的批处理）。
+	if !strings.HasSuffix(script, "pause\r\n") {
+		t.Errorf("脚本应以 pause 结尾:\n%s", script)
 	}
 }
 

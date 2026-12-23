@@ -1,0 +1,99 @@
+# 与 HMCL 的对齐检查（Go 后端）
+
+> 范围：`app.go`、`main.go`、`internal/**` 中已实现的功能（M1–M4：外壳配置、实例扫描、离线账号、
+> 多线程下载器、原版安装与补全、启动与崩溃分析、远程更新）。逐项对照 `reference/HMCL/` 的行为，
+> 记录**已补齐的缺漏**与**有意保留的差异**。本文只描述当前状态。
+>
+> 行为细节见 `docs/INSTALL.md`（安装与补全）、`docs/LAUNCH.md`（启动）、`docs/PLAN.md`（里程碑）。
+
+---
+
+## 1. 已补齐的缺漏
+
+| # | 位置 | 缺漏 | 现在的行为 | 对照依据 |
+| --- | --- | --- | --- | --- |
+| 1 | `internal/install` | 版本 JSON 的 `logging.client` 从不下载 | 安装与 `RepairVersion` 把 `logging.client.file.url` 下载到 `assets/log_configs/<file.id>`（与资源索引同属 `assets` 阶段） | HMCL `LoggingInfo`、`DefaultGameRepositoryLayout.getLoggingObject` |
+| 2 | `internal/launch` | 版本 JSON 的 `logging.client.argument` 从不追加，`${path}` 无取值 | 追加 `-Dlog4j.configurationFile=<绝对路径>` 形式的参数；`${path}` 取 `assets/log_configs/<file.id>`；同名参数已存在时不重复；子版本空的 `logging` 段可关闭父版本的日志配置 | HMCL `DefaultLauncher.generateCommandLine`（`-Dlog4j.configurationFile=`）、`GameInstanceManifest` 的 `logging` 合并 |
+| 3 | `internal/launch` | 日志配置文件缺失时无从感知，直接写出指向不存在文件的参数 | `Prepare` 发现日志配置文件缺失时不追加该参数，并记进 `Plan.Warnings`（不阻断启动） | 日志配置缺失只影响日志格式，不应阻止离线启动 |
+| 4 | `internal/launch` | 规则缺少 `action` 字段时被当作 `disallow` | 缺少 `action`（或未知取值）按 `allow` 处理 | HMCL `CompatibilityRule`（`Action` 默认 `ALLOW`） |
+| 5 | `internal/install` | 规则求值与 `launch` 不一致：只有 `disallow` 时从「允许」起算；`os.arch` 不做归一化、不支持正则；忽略 `features` | 与 `launch` 统一：有 `rules` 即从「不允许」起算；`os.arch` 归一化 + 正则全匹配；`os.name` 支持 `windows-x86_64` 合并写法；`features` 一律按 false 求值 | HMCL `CompatibilityRule.appliesToCurrentEnvironment`、`OSRestriction.allow` |
+| 6 | `internal/install` | 现代原生库（1.19+）只看平台前缀，x86_64 主机会把 `natives-windows-arm64` / `natives-windows-x86` 也下载下来 | 按主机架构过滤（与 `launch` 用同一套描述符），只下当前平台与架构的 natives 包 | HMCL `Library.classifier()` / `isNative()` |
+| 7 | `internal/launch`、`internal/install` | macOS 的现代原生库分类器写作 `natives-macos`（`rules` 里是 `osx`），描述符集合里没有该变体 | `osx` 平台额外列出 `macos` 变体 | 官方 LWJGL 原生库命名 |
+| 8 | `internal/launch` | classpath 没有整体去重 | 库 jar + 客户端 jar 保序去重（客户端 jar 仍在最后） | HMCL 用 `LinkedHashSet` 拼 classpath |
+| 9 | `internal/launch` | 缺少 `-Dminecraft.client.jar` | 追加 `-Dminecraft.client.jar=<clientJar>`（已有同名参数时不重复） | HMCL `DefaultLauncher` 的 `addDefault("-Dminecraft.client.jar=")` |
+| 10 | `internal/launch` | 缺少 `-XX:-OmitStackTraceInFastThrow`，反复抛出的异常会丢失堆栈 | 默认追加；用户或版本 JSON 已指定同名选项时不重复 | HMCL 默认 JVM 参数（`OmitStackTraceInFastThrow` 关闭） |
+| 11 | `internal/launch` | 游戏标准输出按平台默认编码写出，日志窗口按 UTF-8 解码会出现乱码 | 按 Java 主版本追加 `-Dsun.stdout.encoding=UTF-8` / `-Dsun.stderr.encoding=UTF-8`（Java 18 及更早）或 `-Dstdout.encoding=UTF-8` / `-Dstderr.encoding=UTF-8`（Java 19 起） | HMCL 用 `-Dfile.encoding` / `-Dsun.stdout.encoding` 统一输出编码 |
+| 12 | `internal/launch` | 崩溃原因只有 6 类 | 补充：Java 版本过高、堆设置被 JVM 拒绝（32 位 Java）、缺少本地库、客户端 jar 校验失败、重复模组、mods 目录里有被解压的模组、手动触发的调试崩溃 | HMCL `CrashReportAnalyzer` 的常见规则（按行为重写） |
+| 13 | `internal/launch` | 生成的 `.bat` 结尾没有 `pause`，双击运行时窗口一闪而过 | 结尾加 `pause` | HMCL `DefaultLauncher.makeLaunchScript` |
+| 14 | `internal/download` | 408（请求超时）不重试；忽略 `Retry-After` | 408 与 429 一样按可重试处理；`Retry-After`（秒数或 HTTP 日期）夹在 `[200ms, 30s]` 内生效 | HMCL `FetchTask` 的重试策略（408 与 `Retry-After` 为加强项） |
+| 15 | `internal/auth` | 离线账号玩家名只校验非空与长度，任意字符都能建 | 玩家名只能由字母、数字与下划线组成（`^[A-Za-z0-9_]+$`，最长 16 个字符） | HMCL `CreateAccountPane` 的离线账号名校验 |
+
+---
+
+## 2. 有意保留的差异
+
+### 2.1 启动参数
+
+| 项 | HMCL | 本项目 | 保留原因 |
+| --- | --- | --- | --- |
+| `${auth_uuid}` | 紧凑 UUID（无横线） | 带横线的 UUID（官方启动器写法） | 离线服务器按玩家名重算 UUID，两种写法都被接受；带横线是规范写法 |
+| `${auth_access_token}` / `${auth_session}` | 每次登录生成的随机紧凑 UUID | 固定 `"0"` | 离线账号不联网校验；固定值让启动脚本与日志可复现 |
+| `${user_type}` | `msa` | `legacy` | `legacy` 不触发客户端向 Mojang 用户 API 发请求，离线更干净 |
+| `${clientid}` / `${auth_xuid}` | 未提供（占位符原样保留） | 同左 | 微软登录（M5）尚未实现 |
+| G1GC / JIT 调优参数、log4j 加固参数、代理参数、`-Dfile.encoding`、`-Duser.home`、`-Dos.name=Windows 10 -Dos.version=10.0` | 默认追加 | 不追加 | 只保留影响运行与崩溃日志的项；`os.version` 类规则需要系统版本探测，本项目暂不采集 |
+| 内存上下限（`-Xms`、Metaspace、32 位 `-Xss`） | 可配置 | 只设置 `-Xmx`（`<=0` 用 2048） | 设置界面当前只提供最大内存 |
+| 版本隔离（`--gameDir` 指向 `versions/<id>`） | 默认隔离 | 不隔离，`--gameDir` 与 `${game_directory}` 都是 `.minecraft` | 见 `docs/PLAN.md` 的既定取舍 |
+| 自定义分辨率 / 快速进入（quick play） | 支持 | 未实现，`has_custom_resolution` 等特性恒为 false | 设置与实例操作入口尚未实现 |
+| 前置 / 后置命令、`INST_NAME` 等环境变量、进程优先级、`javaw` 开关、渲染后端 | 支持 | 未实现，游戏进程继承启动器环境 | 功能范围内暂无需求 |
+| macOS 非 ASCII natives 路径的临时符号链接、`-Xdock:*` | 支持 | 未实现 | 本项目当前只发布 Windows 版 |
+
+### 2.2 安装与下载
+
+| 项 | HMCL | 本项目 | 保留原因 |
+| --- | --- | --- | --- |
+| 传输编码 | 请求 `accept-encoding: gzip` 并自行解压 | `Accept-Encoding: identity` | 避免压缩后长度与 `Range` 偏移不一致 |
+| 重试次数 | 每个候选源固定 5 次 | 可配置（默认 3 次，0–10） | AGENTS 的多线程下载器设置 |
+| 退避策略 | 固定间隔 | 固定间隔 + `Retry-After` | `Retry-After` 是加强项，其余保持一致 |
+| 分片并发 | 单连接流式下载（`FileDownloadTask`） | 大文件（≥ 2×分片）多连接分片，默认开启 | AGENTS 的特定要求 |
+| ETag 缓存仓库（`DefaultCacheRepository`） | 有本地缓存仓库，支持 304 复用 | 无独立缓存仓库；已存在的目标文件按 sha1 直接跳过 | 缓存命中收益主要在重复安装，sha1 跳过已覆盖 |
+| BMCLAPI `x-bmclapi-hash` 缓存复用 | 支持 | 不支持 | 依赖 BMCLAPI 私有响应头 |
+| `logging` 配置来源 | 使用启动器自带的 `log4j2.xml`（`instanceRoot/log4j2.xml`） | 使用版本 JSON 的 `logging.client`，落到 `assets/log_configs/` | 官方启动器的布局，`assets/` 与官方互通 |
+| 1.6 及更早的 `resources/` 重建 | 支持 | 支持（`map_to_resources`） | — |
+
+### 2.3 配置、账号、实例
+
+| 项 | HMCL | 本项目 | 保留原因 |
+| --- | --- | --- | --- |
+| 最大内存 | 可空（自动建议），界面约束范围 | 配置层只做「`<=0` 回默认 2048」，范围由界面约束 | 配置是纯 JSON，避免读盘时静默改小用户设置 |
+| 离线账号 UUID | `UUID.nameUUIDFromBytes`（与官方离线 UUID 相同） | 同左（`MD5("OfflinePlayer:"+name)`，版本位 3、variant 10xx） | 与官方离线 UUID 规则一致，避免进服被当成新玩家 |
+| 实例 `lastPlayed` | 记录启动时间 | 用实例目录 mtime 近似 | 尚未在实例目录写入游玩记录 |
+| 实例图标 | 支持自定义图标集 | `icon.png` | 现有实例页只需一张图标 |
+| 实例继承链深度上限 | 递归解析 | 16 层（`game` / `install` / `launch` 一致） | 防止环形继承挂死 |
+
+### 2.4 远程更新（HSCL 对齐）
+
+远程更新按 `D:/Code/Rust/HSCL/` 的行为实现，不对齐 HMCL：数据源 GitHub Releases、默认只接受
+发行版、资产名 `MCMiyin-Launcher-<version>-win64.zip`、sha256 校验、zip 越界条目整体拒绝、
+`.cmd` 脚本自替换并退出当前进程。
+
+---
+
+## 3. 逐项检查记录
+
+| 检查项 | 结论 |
+| --- | --- |
+| `logging.client` 下载与 `${path}` 替换 | 缺漏，已补齐（第 1、2、3 项） |
+| `jar`（继承版本指定父 jar） | 安装、补全、启动三处取用顺序一致（`jar` → 实例自身 → 根版本） |
+| `mainClass` / `downloads` / `assets` / `assetIndex` / `type` / `javaVersion` | 已解析并在启动与补全中使用 |
+| `releaseTime` / `complianceLevel` | 已解析；实例页暂无展示字段 |
+| `arguments.jvm` 的 rules 与占位符全集 | 已对齐（`${launcher_name}` / `${launcher_version}` / `${classpath}` / `${classpath_separator}` / `${library_directory}` / `${natives_directory}` / `${version_name}` 等） |
+| 离线账号参数 | 与官方启动器一致，差异见 §2.1 |
+| 游戏目录 / 版本隔离 | 保持全局 `.minecraft`，`--gameDir` 与 `${game_directory}` 一致 |
+| rules 的 `os.name` / `os.arch` / `os.version` / `features` / 缺省 `action` | 已对齐（第 4、5 项）；`os.version` 在没有系统版本信息时忽略 |
+| natives 解压：`extract.exclude`、`META-INF/`、`.sha1`/`.git`、`${arch}`、架构过滤 | 已对齐（第 6、7 项） |
+| 进程：`cmd.Dir`、`CREATE_NO_WINDOW`、`javaw`、stdout/stderr 合并、`launch:done` 语义 | 已对齐；环境变量与优先级差异见 §2.1 |
+| 崩溃原因覆盖 | 已补齐常见项（第 12 项） |
+| 启动脚本引号、工作目录、`.bat` 编码 | 已对齐；引号规则与 HMCL 相同，反斜杠处理有注释说明（第 13 项） |
+| `Prepare` 校验（assets index、classpath、natives 包、版本 JSON、日志配置） | 日志配置改为「缺失时跳过参数并提示」（第 3 项），其余必要文件仍返回 `MissingFilesError` |
+| 下载引擎（`Accept-Encoding`、状态码、重定向、超时、Range 降级、416、sha1、`.part` 侧车、校验器、协议校验、任务持久化、镜像回退、并发上限） | 已对齐；差异见 §2.2（第 14 项补齐 408 与 `Retry-After`） |
+| `RepairVersion`（版本 JSON、客户端 jar、依赖库、natives 包、资源索引 sha1、资源对象、虚拟资源、继承链） | 已补齐日志配置（第 1 项），其余与安装一致 |

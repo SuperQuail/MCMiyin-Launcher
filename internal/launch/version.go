@@ -61,6 +61,23 @@ type libraryDownloads struct {
 	Classifiers map[string]downloadInfo `json:"classifiers"`
 }
 
+// logConfigFile 是版本 JSON 里 logging.<键>.file 的下载信息。
+type logConfigFile struct {
+	// ID 是日志配置文件名（官方清单为 client-1.12.xml），本地路径为 assets/log_configs/<ID>。
+	ID   string `json:"id"`
+	URL  string `json:"url"`
+	SHA1 string `json:"sha1"`
+	Size int64  `json:"size"`
+}
+
+// loggingInfo 是版本 JSON 里 logging 段的一项。官方清单只提供 client 一项。
+type loggingInfo struct {
+	// Argument 是启动时要追加的 JVM 参数，形如 -Dlog4j.configurationFile=${path}。
+	Argument string        `json:"argument"`
+	Type     string        `json:"type"`
+	File     logConfigFile `json:"file"`
+}
+
 // extractRules 是 natives 包的解压排除规则。
 type extractRules struct {
 	Exclude []string `json:"exclude"`
@@ -163,16 +180,17 @@ type arguments struct {
 
 // versionJSON 是版本描述文件里启动需要的字段子集。
 type versionJSON struct {
-	ID                 string          `json:"id"`
-	InheritsFrom       string          `json:"inheritsFrom"`
-	Type               string          `json:"type"`
-	MainClass          string          `json:"mainClass"`
-	MinecraftArguments string          `json:"minecraftArguments"`
-	Arguments          *arguments      `json:"arguments"`
-	Libraries          []library       `json:"libraries"`
-	AssetIndex         *assetIndexInfo `json:"assetIndex"`
-	Assets             string          `json:"assets"`
-	JavaVersion        *javaVersion    `json:"javaVersion"`
+	ID                 string                 `json:"id"`
+	InheritsFrom       string                 `json:"inheritsFrom"`
+	Type               string                 `json:"type"`
+	MainClass          string                 `json:"mainClass"`
+	MinecraftArguments string                 `json:"minecraftArguments"`
+	Arguments          *arguments             `json:"arguments"`
+	Libraries          []library              `json:"libraries"`
+	Logging            map[string]loggingInfo `json:"logging"`
+	AssetIndex         *assetIndexInfo        `json:"assetIndex"`
+	Assets             string                 `json:"assets"`
+	JavaVersion        *javaVersion           `json:"javaVersion"`
 	Downloads          *struct {
 		Client *downloadInfo `json:"client"`
 	} `json:"downloads"`
@@ -267,6 +285,7 @@ func normalizeArchName(name string) string {
 //     （后命中的覆盖先命中的），最终结果为 allow 才允许。
 //
 // 这与官方启动器一致：只写 disallow 规则而没有匹配的 allow 规则时，结果为不允许。
+// 缺少 action 字段的规则按 allow 处理。
 func ruleAllows(rules []rule, e environment) bool {
 	if len(rules) == 0 {
 		return true
@@ -276,7 +295,7 @@ func ruleAllows(rules []rule, e environment) bool {
 		if !ruleMatches(r, e) {
 			continue
 		}
-		allowed = strings.EqualFold(r.Action, actionAllow)
+		allowed = !strings.EqualFold(strings.TrimSpace(r.Action), actionDisallow)
 	}
 	return allowed
 }
@@ -498,6 +517,11 @@ func mergeChild(parent, child versionJSON) versionJSON {
 	if child.Downloads != nil && child.Downloads.Client != nil {
 		out.Downloads = child.Downloads
 	}
+	if child.Logging != nil {
+		// 子版本显式写了 logging 段就以它为准：LiteLoader 等加载器补丁会用空的
+		// logging 段关闭官方日志配置。
+		out.Logging = child.Logging
+	}
 	out.Arguments = mergeArguments(parent.Arguments, child.Arguments)
 	out.Libraries = mergeLibraries(child.Libraries, parent.Libraries)
 	// 合并完成后清空 inheritsFrom：后续逻辑都按「已合并完成的版本」处理。
@@ -572,4 +596,21 @@ func libraryKey(lib library) string {
 func isRegularFile(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.Mode().IsRegular()
+}
+
+// clientLogging 取出合并后版本描述里的 logging.client（没有配置时第二个返回值为 false）。
+//
+// 官方清单从 1.7 起带这一项：file 是日志配置文件（安装到 assets/log_configs/<id>），
+// argument 是启动时要追加的 JVM 参数（形如 -Dlog4j.configurationFile=${path}）。
+func clientLogging(v versionJSON) (loggingInfo, bool) {
+	if len(v.Logging) == 0 {
+		return loggingInfo{}, false
+	}
+	info, ok := v.Logging["client"]
+	if !ok {
+		return loggingInfo{}, false
+	}
+	info.File.ID = strings.TrimSpace(info.File.ID)
+	info.Argument = strings.TrimSpace(info.Argument)
+	return info, true
 }

@@ -23,6 +23,13 @@ export function AccountsView() {
   const duplicated = app.accounts.some(
     (account) => account.type === "offline" && account.name.toLowerCase() === trimmed.toLowerCase(),
   );
+  /** 名字里出现字母、数字、下划线以外的字符（对齐 HMCL 的用户名建议，不阻止创建）。 */
+  const specialChars = trimmed.length > 0 && !/^[A-Za-z0-9_]+$/.test(trimmed);
+  const nameHint = duplicated
+    ? "账号名已存在"
+    : specialChars
+      ? "建议仅使用英文字母、数字与下划线"
+      : "不超过 16 个字符";
 
   async function create(): Promise<void> {
     if (!trimmed || duplicated) return;
@@ -42,7 +49,7 @@ export function AccountsView() {
       <section className="card accounts__new">
         <Field
           label="新建离线账号"
-          hint={duplicated ? "账号名已存在" : "游戏内 ID，3–16 个字符"}
+          hint={nameHint}
           invalid={duplicated}
           wide
         >

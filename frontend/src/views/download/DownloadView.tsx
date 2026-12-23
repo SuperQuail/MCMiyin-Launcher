@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { DECOR, formatDate } from "../../api/art";
 import { api } from "../../api/bridge";
@@ -10,7 +10,7 @@ import {
   gameKindLabel,
 } from "../../api/versions";
 import { errorText, useAppState } from "../../state/AppState";
-import { Button, Choice, Field, Select } from "../../ui";
+import { Button, Choice, Field, Progress, Select } from "../../ui";
 import { Icon, type IconName } from "../../app/icons";
 import "./download.css";
 
@@ -22,15 +22,28 @@ interface Category {
   hint: string;
 }
 
-/** 左侧分类（对齐 HMCL `DownloadPage` 的「游戏 / 内容」两组）。 */
-const CATEGORIES: Category[] = [
-  { id: "game", label: "游戏", icon: "game", art: DECOR.grass, hint: "原版与加载器" },
-  { id: "pack", label: "整合包", icon: "pack", art: DECOR.chest, hint: "整合包文件" },
-  { id: "mod", label: "模组", icon: "mod", art: DECOR.furnace, hint: "模组文件" },
-  { id: "resourcepack", label: "资源包", icon: "pack", art: DECOR.unknownPack, hint: "资源包文件" },
-  { id: "shader", label: "光影", icon: "shader", art: DECOR.command, hint: "光影包文件" },
-  { id: "world", label: "世界", icon: "world", art: DECOR.unknownServer, hint: "地图存档" },
+/** 左侧分类的分组（对齐 HMCL `DownloadPage` 的「新游戏 / 游戏内容」两组）。 */
+const CATEGORY_GROUPS: { title: string; items: Category[] }[] = [
+  {
+    title: "新游戏",
+    items: [
+      { id: "game", label: "游戏", icon: "game", art: DECOR.grass, hint: "原版与加载器" },
+      { id: "pack", label: "整合包", icon: "pack", art: DECOR.chest, hint: "整合包文件" },
+    ],
+  },
+  {
+    title: "游戏内容",
+    items: [
+      { id: "mod", label: "模组", icon: "mod", art: DECOR.furnace, hint: "模组文件" },
+      { id: "resourcepack", label: "资源包", icon: "pack", art: DECOR.unknownPack, hint: "资源包文件" },
+      { id: "shader", label: "光影", icon: "shader", art: DECOR.command, hint: "光影包文件" },
+      { id: "world", label: "世界", icon: "world", art: DECOR.unknownServer, hint: "地图存档" },
+    ],
+  },
 ];
+
+/** 全部分类（分组展开后的顺序）。 */
+const CATEGORIES: Category[] = CATEGORY_GROUPS.flatMap((group) => group.items);
 
 /**
  * 游戏 tab：版本清单 + 安装（对齐 HMCL `VersionsPage`）。
@@ -47,17 +60,23 @@ function GamePanel({ category }: { category: Category }) {
   const [versions, setVersions] = useState<GameVersion[]>([]);
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(false);
+  /** 最近一次读取版本清单的失败原因；读取成功即清空。 */
+  const [loadError, setLoadError] = useState("");
+  const list = useRef<HTMLUListElement | null>(null);
 
   /** 版本类型筛选保存在设置中（默认正式版）；设置未加载或取值非法时按 `release` 处理。 */
   const filter = normalizeGameFilter(settings.download.game_filter);
 
   const load = useCallback(async () => {
     setLoading(true);
+    setLoadError("");
     try {
       const manifest = await api.listGameVersions();
       setVersions(manifest?.versions ?? []);
     } catch (error) {
-      notify("error", "读取版本清单失败：" + errorText(error));
+      const message = errorText(error);
+      setLoadError(message);
+      notify("error", "读取版本清单失败：" + message);
     } finally {
       setLoading(false);
     }
@@ -72,8 +91,14 @@ function GamePanel({ category }: { category: Category }) {
     [versions, filter, query],
   );
 
+  // 筛选或搜索词变化后回到列表顶部（对齐 HMCL `VersionsPageSkin.updateList` 的 scrollTo(0)）
+  useEffect(() => {
+    if (list.current) list.current.scrollTop = 0;
+  }, [filter, query]);
+
   // 同一时间只允许一个安装任务运行：其他版本的按钮禁用
   const installingId = install?.status === "running" ? install.version : null;
+  const searching = query.trim().length > 0;
 
   function changeFilter(next: string): void {
     const value = normalizeGameFilter(next);
@@ -116,15 +141,25 @@ function GamePanel({ category }: { category: Category }) {
         </Button>
       </div>
 
-      {visible.length === 0 ? (
-        !loading && (
-          <div className="dl-list__empty">
-            <img className="dl-list__art" src={category.art} alt="" aria-hidden="true" />
-            <p className="dl-list__empty-title">暂无内容</p>
-          </div>
-        )
+      {loading && versions.length === 0 ? (
+        <div className="dl-list__loading">
+          <Progress value={null} />
+        </div>
+      ) : loadError && versions.length === 0 ? (
+        <div className="dl-list__empty">
+          <img className="dl-list__art" src={category.art} alt="" aria-hidden="true" />
+          <p className="dl-list__empty-title">加载数据失败</p>
+          <Button variant="primary" onClick={() => void load()}>
+            重试
+          </Button>
+        </div>
+      ) : visible.length === 0 ? (
+        <div className="dl-list__empty">
+          <img className="dl-list__art" src={category.art} alt="" aria-hidden="true" />
+          <p className="dl-list__empty-title">{searching ? "搜索无结果" : "暂无内容"}</p>
+        </div>
       ) : (
-        <ul className="dl-vers">
+        <ul className="dl-vers" ref={list}>
           {visible.map((version) => {
             const busy = installingId === version.id;
             return (
@@ -170,8 +205,9 @@ function GamePanel({ category }: { category: Category }) {
 /**
  * 下载页（对齐 HMCL `DownloadPage`）：**左侧分类 tab + 右侧列表**。
  *
- * 左侧 tab 复用控件层的 `Choice`（原生 radio），通过布局样式排列为纵向导航栏。
- * 「游戏」栏接入原版版本清单与安装，其余分类暂无远端下载源。
+ * 左侧 tab 复用控件层的 `Choice`（原生 radio），通过布局样式排列为纵向导航栏，
+ * 两组（新游戏 / 游戏内容）共用同一个 radio 组名。右侧「游戏」栏接入原版版本清单
+ * 与安装，其余分类暂无远端下载源。
  */
 export function DownloadView() {
   const app = useAppState();
@@ -190,22 +226,26 @@ export function DownloadView() {
       </header>
 
       <div className="download__body">
-        {/* 左侧分类 tab（Choice 纵向排列，带图标） */}
+        {/* 左侧分类 tab（Choice 纵向排列，带图标；两组共用 radio 组名） */}
         <div className="dtabs">
-          <Choice
-            name="download-category"
-            value={active}
-            options={CATEGORIES.map((item) => ({
-              value: item.id,
-              label: (
-                <span className="dtabs__label">
-                  <Icon name={item.icon} />
-                  {item.label}
-                </span>
-              ),
-            }))}
-            onChange={setActive}
-          />
+          {CATEGORY_GROUPS.map((group) => (
+            <Choice
+              key={group.title}
+              name="download-category"
+              label={group.title}
+              value={active}
+              options={group.items.map((item) => ({
+                value: item.id,
+                label: (
+                  <span className="dtabs__label">
+                    <Icon name={item.icon} />
+                    {item.label}
+                  </span>
+                ),
+              }))}
+              onChange={setActive}
+            />
+          ))}
         </div>
 
         {/* 右侧列表 */}
@@ -218,12 +258,6 @@ export function DownloadView() {
                 <h3 className="dl-list__title">{category.label}</h3>
                 <span className="dl-list__hint">{category.hint}</span>
               </header>
-
-              <div className="dl-list__columns">
-                <span>名称</span>
-                <span>版本</span>
-                <span>说明</span>
-              </div>
 
               <div className="dl-list__empty">
                 <img className="dl-list__art" src={category.art} alt="" aria-hidden="true" />

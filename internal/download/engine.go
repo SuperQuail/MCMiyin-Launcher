@@ -351,12 +351,14 @@ func (e *engine) fetch(ctx context.Context, rawURL, dest, sha1Hex string, onProg
 func (e *engine) open(ctx context.Context, rawURL string) (*probeInfo, error) {
 	attempts := e.attempts()
 	var lastErr error
+	wait := retryDelay
 	for attempt := 0; attempt < attempts; attempt++ {
 		if attempt > 0 {
-			if err := sleepCtx(ctx, retryDelay); err != nil {
+			if err := sleepCtx(ctx, wait); err != nil {
 				return nil, err
 			}
 		}
+		wait = retryDelay
 
 		resp, err := e.do(ctx, rawURL, nil)
 		if err != nil {
@@ -401,6 +403,7 @@ func (e *engine) open(ctx context.Context, rawURL string) (*probeInfo, error) {
 
 		default:
 			code := resp.StatusCode
+			wait = retryDelayFor(resp)
 			_ = resp.Body.Close()
 			if isRetryableStatus(code) {
 				lastErr = httpStatusError(code)
@@ -654,12 +657,14 @@ func (e *engine) fetchChunk(ctx context.Context, rawURL string, c *chunk, f *os.
 	var lastErr error
 
 	attempt := 0
+	wait := retryDelay
 	for attempt < attempts {
 		if attempt > 0 {
-			if err := sleepCtx(ctx, retryDelay); err != nil {
+			if err := sleepCtx(ctx, wait); err != nil {
 				return err
 			}
 		}
+		wait = retryDelay
 		// 每次都从「已经落盘的偏移」继续，所以分片内也能续传。
 		before := c.done.Load()
 		off := c.start + before
@@ -697,6 +702,7 @@ func (e *engine) fetchChunk(ctx context.Context, rawURL string, c *chunk, f *os.
 			return errRangeIgnored
 		default:
 			code := resp.StatusCode
+			wait = retryDelayFor(resp)
 			_ = resp.Body.Close()
 			if code == http.StatusRequestedRangeNotSatisfiable {
 				// 请求区间越界：远程文件在下载过程中变小/变了（镜像节点缓存不一致）。
@@ -768,10 +774,11 @@ func (e *engine) downloadSingle(ctx context.Context, rawURL, dest string, pr *pr
 	attempts := e.attempts()
 	buf := make([]byte, copyBufferSize)
 	var lastErr error
+	wait := retryDelay
 
 	for attempt := 0; attempt < attempts; attempt++ {
 		if attempt > 0 {
-			if err := sleepCtx(ctx, retryDelay); err != nil {
+			if err := sleepCtx(ctx, wait); err != nil {
 				return err
 			}
 			// 单流下载没法在文件内续传，只能从头再来。
@@ -780,6 +787,7 @@ func (e *engine) downloadSingle(ctx context.Context, rawURL, dest string, pr *pr
 			}
 			p.setDone(0)
 		}
+		wait = retryDelay
 
 		resp := reuse
 		reuse = nil
@@ -797,6 +805,7 @@ func (e *engine) downloadSingle(ctx context.Context, rawURL, dest string, pr *pr
 
 		if resp.StatusCode != http.StatusOK {
 			code := resp.StatusCode
+			wait = retryDelayFor(resp)
 			_ = resp.Body.Close()
 			if isRetryableStatus(code) {
 				lastErr = httpStatusError(code)
@@ -938,12 +947,50 @@ func isPermanent(err error) bool {
 	return errors.As(err, &pe)
 }
 
-// isRetryableStatus 判断 HTTP 状态码是否值得重试（限流与 5xx）。
+// isRetryableStatus 判断 HTTP 状态码是否值得重试（限流、请求超时与 5xx）。
 //
 // 对齐 HMCL FetchTask：4xx 直接当 FileNotFoundException（「不会再试这个地址」），
-// 5xx 与其它非 2xx 当 ResponseCodeException（重试）；429 也按可重试处理。
+// 5xx 与其它非 2xx 当 ResponseCodeException（重试）。429（限流）与 408（请求超时）
+// 虽然也是 4xx，但都属于瞬时失败，按可重试处理。
 func isRetryableStatus(code int) bool {
-	return code == http.StatusTooManyRequests || (code >= 500 && code < 600)
+	switch code {
+	case http.StatusRequestTimeout, http.StatusTooManyRequests:
+		return true
+	}
+	return code >= 500 && code < 600
+}
+
+// maxRetryAfter 是 Retry-After 的等待上限：服务器要求等待过久时按该上限等待，
+// 避免任务长时间没有进展。
+const maxRetryAfter = 30 * time.Second
+
+// retryDelayFor 返回本次失败后应等待的时长。
+//
+// 429 / 503 常带 Retry-After（秒数或 HTTP 日期），有该头时按它等待，取值夹在
+// [retryDelay, maxRetryAfter] 之间；没有该头或无法解析时用默认的固定等待。
+func retryDelayFor(resp *http.Response) time.Duration {
+	if resp == nil {
+		return retryDelay
+	}
+	value := strings.TrimSpace(resp.Header.Get("Retry-After"))
+	if value == "" {
+		return retryDelay
+	}
+	var wait time.Duration
+	if seconds, err := strconv.Atoi(value); err == nil {
+		wait = time.Duration(seconds) * time.Second
+	} else if when, err := http.ParseTime(value); err == nil {
+		wait = time.Until(when)
+	} else {
+		return retryDelay
+	}
+	if wait < retryDelay {
+		return retryDelay
+	}
+	if wait > maxRetryAfter {
+		return maxRetryAfter
+	}
+	return wait
 }
 
 // httpStatusError 构造带状态文本的 HTTP 错误（如「HTTP 404 Not Found」）：

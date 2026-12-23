@@ -145,12 +145,22 @@ func TestAddOfflineValidation(t *testing.T) {
 	if _, err := AddOffline(dir, "1234567890123456"); err != nil {
 		t.Errorf("16 个字符应被接受，得到错误: %v", err)
 	}
-	// 长度按「字符」而不是字节数算：16 个汉字（48 字节）也要通过。
-	if _, err := AddOffline(dir, strings.Repeat("字", 16)); err != nil {
-		t.Errorf("16 个中文字符应被接受，得到错误: %v", err)
+	// 长度按「字符」而不是字节数算：16 个非 ASCII 字符先按字符集拦下，17 个按长度拦下。
+	if _, err := AddOffline(dir, strings.Repeat("字", 16)); !errors.Is(err, ErrNameCharset) {
+		t.Errorf("16 个中文字符的错误 = %v，期望 ErrNameCharset", err)
 	}
 	if _, err := AddOffline(dir, strings.Repeat("字", 17)); !errors.Is(err, ErrNameTooLong) {
 		t.Errorf("17 个中文字符的错误 = %v，期望 ErrNameTooLong", err)
+	}
+	// 字符集：只接受字母、数字与下划线。
+	for _, bad := range []string{"Steve Jobs", "steve@test.com", "史蒂夫", "a-b", "名字1"} {
+		if _, err := AddOffline(dir, bad); !errors.Is(err, ErrNameCharset) {
+			t.Errorf("%q 的错误 = %v，期望 ErrNameCharset", bad, err)
+		}
+	}
+	// 字母、数字与下划线混写应当通过。
+	if _, err := AddOffline(dir, "Steve_2024"); err != nil {
+		t.Errorf("合法玩家名应被接受，得到错误: %v", err)
 	}
 
 	// 失败的 Add 不能写坏文件：此时文件里应该只有成功的那两个账号。

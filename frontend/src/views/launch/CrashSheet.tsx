@@ -11,8 +11,9 @@ const LOG_TAIL_LINES = 200;
 /**
  * 崩溃窗口（对齐 HMCL `GameCrashWindow`）：仅在进程崩溃且非用户主动结束进程时弹出。
  *
- * 结构：哭脸 + 一句提示 + 崩溃原因（`game.crash.reason`）、游戏信息键值对
- * （`game.crash.info`），以及两块可折叠的等宽详块 —— 崩溃报告与游戏日志。
+ * 标题取 HMCL 的 `game.crash.title`（「游戏意外退出」）。结构：哭脸 + 崩溃原因
+ * （`game.crash.reason`）、游戏信息键值对（`game.crash.info`），以及两块可折叠的
+ * 等宽详块 —— 崩溃报告与游戏日志。
  */
 export function CrashSheet() {
   const app = useAppState();
@@ -25,6 +26,7 @@ export function CrashSheet() {
     name,
     instance ? instanceSubtitle(instance) : "",
     data.done.exit_code,
+    instance?.path,
   );
   const report = data.done.crash_report.trim();
   const logTail = data.lines.slice(-LOG_TAIL_LINES);
@@ -32,7 +34,7 @@ export function CrashSheet() {
   return (
     <Sheet
       className="launch-crash-sheet"
-      title="游戏崩溃"
+      title="游戏意外退出"
       onClose={app.dismissCrash}
       actions={
         <Button variant="primary" onClick={app.dismissCrash}>
@@ -43,7 +45,7 @@ export function CrashSheet() {
       <div className="launch-crash__head">
         <img className="launch-crash__art" src={MIYIN.cry} alt="" aria-hidden="true" />
         <div className="launch-crash__lead">
-          <p className="launch-crash__hint">请查看崩溃报告与日志以定位问题。</p>
+          <span className="launch-crash__label">崩溃原因</span>
           <p className="launch-crash__reason">{data.done.reason || "原因未知。"}</p>
         </div>
       </div>

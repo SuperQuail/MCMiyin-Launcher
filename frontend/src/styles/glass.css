@@ -319,7 +319,7 @@
 }
 
 /* 勾选的对勾：控件层使用 `--surface-1`（深色下为深灰，在蓝底上对比不足），
- * 这里改为 `--on-accent`（白色），保证深色主题下的可读性。 */
+ * 这里用 `--on-accent`（白色），保证深色主题下的可读性。 */
 .checkbox__input:checked + .checkbox__box::after {
   border-right-color: var(--on-accent);
   border-bottom-color: var(--on-accent);
@@ -418,7 +418,7 @@
     scroll-behavior: auto !important;
   }
 
-  /* 加载与进行中的指示器不能停止，改为放慢 */
+  /* 加载与进行中的指示器不能停止，只放慢速度 */
   .btn__spinner,
   .boot__spinner {
     animation: btn-spin 2.4s linear infinite !important;

@@ -142,6 +142,12 @@ describe("启动脚本与崩溃信息", () => {
     // 没有版本 / 退出码时就不写那几行
     expect(crashInfoRows("实例", "", null)).toEqual([{ label: "实例", value: "实例" }]);
   });
+
+  it("给了实例路径就补上「实例路径」一行", () => {
+    const rows = crashInfoRows("实例", "1.20.1", 1, "C:\\game\\versions\\1.20.1");
+    expect(rows.map((row) => row.label)).toEqual(["实例", "游戏版本", "退出码", "实例路径"]);
+    expect(rows[3].value).toBe("C:\\game\\versions\\1.20.1");
+  });
 });
 
 describe("启动准备进度", () => {

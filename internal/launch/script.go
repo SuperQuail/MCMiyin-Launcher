@@ -34,9 +34,11 @@ func GenerateScript(plan *Plan) (string, error) {
 //	chcp 65001>nul
 //	cd /d "D:\path\to\.minecraft"
 //	"D:\path\to\java.exe" -Xmx2048m ... MainClass ...
+//	pause
 //
 // 参数按 HMCL CommandBuilder.toBatchStringLiteral 的思路加引号：含空格、制表符、
 // 引号或 cmd 元字符（^&<>|）的参数整体包双引号，内部的 `"` 写成 `\"`。
+// 结尾的 pause 对齐 HMCL 生成的批处理：双击运行时窗口不会一闪而过，能看清报错。
 //
 // 与 HMCL 的一处差异：HMCL 还会把 `\` 写成 `\\`，但 cmd.exe 本身不支持反斜杠转义，
 // 只有 java.exe 的 MSVC 参数解析支持；把 Windows 路径中的 `\` 翻倍会让
@@ -60,6 +62,7 @@ func batchScript(plan *Plan) (string, error) {
 	b.WriteString("chcp 65001>nul\r\n")
 	b.WriteString("cd /d " + batchQuote(plan.GameDir) + "\r\n")
 	b.WriteString(command + "\r\n")
+	b.WriteString("pause\r\n")
 	return b.String(), nil
 }
 

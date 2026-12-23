@@ -161,6 +161,8 @@ export interface AppStateValue {
   stopLaunch: (instanceId: string) => Promise<void>;
   /** 关掉日志窗口（不会结束进程）。 */
   closeLogDialog: () => void;
+  /** 清空该实例的日志缓冲（对齐 HMCL `LogWindow` 的「清除」）。 */
+  clearLaunchLog: (instanceId: string) => void;
   /** 关掉启动失败弹窗。 */
   dismissLaunchError: () => void;
   /** 关掉崩溃弹窗。 */
@@ -445,6 +447,16 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const dismissLaunchError = useCallback(() => setLaunchError(null), []);
   const dismissCrash = useCallback(() => setCrashDialog(null), []);
 
+  /** 清空日志缓冲：只影响已收到的行，后续 `launch:log` 照常追加。 */
+  const clearLaunchLog = useCallback(
+    (instanceId: string) => {
+      const prev = launchesRef.current[instanceId];
+      if (!prev || prev.lines.length === 0) return;
+      setLaunch(instanceId, { ...prev, lines: [] });
+    },
+    [setLaunch],
+  );
+
   // 启动事件：补全进度 / 日志 / 结束 / 错误都由后端推送，日志窗口关闭后仍持续监听
   useEffect(() => {
     const offProgress = api.onLaunchProgress((event) => {
@@ -670,7 +682,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       // 从启动区「开始游戏」发起的安装：装完自动选中新实例并启动（对齐 HMCL launchNoGame）
       const autoSelect = autoSelectRef.current === event.version;
       autoSelectRef.current = "";
-      notify("success", autoSelect ? "已安装 " + event.version : "安装完成");
+      notify("success", autoSelect ? "已安装 " + event.version : "安装成功");
       // 安装完成后刷新实例与账号列表
       void refresh();
       if (autoSelect) {
@@ -1047,6 +1059,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       testGame,
       stopLaunch,
       closeLogDialog,
+      clearLaunchLog,
       dismissLaunchError,
       dismissCrash,
       generateLaunchScript,
@@ -1105,6 +1118,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       testGame,
       stopLaunch,
       closeLogDialog,
+      clearLaunchLog,
       dismissLaunchError,
       dismissCrash,
       generateLaunchScript,

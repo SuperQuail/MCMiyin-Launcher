@@ -50,6 +50,15 @@ type argsContext struct {
 	accountName string
 	accountUUID string
 
+	// logConfigPath 是日志配置文件的本地路径（assets/log_configs/<id>）；空表示版本
+	// 描述文件没有 logging.client 或不需要日志配置。
+	logConfigPath string
+	// logConfigArg 是版本描述文件里 logging.client.argument 的原始写法（含 ${path}）。
+	logConfigArg string
+
+	// javaMajor 是选中 Java 的主版本，用于决定日志输出编码参数的写法。
+	javaMajor int
+
 	launcherName    string
 	launcherVersion string
 	testMode        bool
@@ -60,8 +69,11 @@ type argsContext struct {
 // 顺序对齐 HMCL DefaultLauncher.generateCommandLine：
 //  1. -Xmx<MB>m（设置里的最大内存，<=0 时用默认 2048）
 //  2. 用户附加 JVM 参数（settings.JVMArgs）
-//  3. -Djava.library.path / -Dminecraft.launcher.brand / -Dminecraft.launcher.version
-//     （版本 JSON 的 arguments.jvm 里已经写了同名参数时不重复加，对齐 HMCL 的 addDefault）
+//  3. 默认 JVM 属性：-Djava.library.path / -Dminecraft.launcher.brand /
+//     -Dminecraft.launcher.version / -Dminecraft.client.jar，版本 JSON 的
+//     logging.client.argument（-Dlog4j.configurationFile=${path}），日志输出编码，
+//     以及 -XX:-OmitStackTraceInFastThrow（版本 JSON 的 arguments.jvm 里已经写了
+//     同名参数时不重复加，对齐 HMCL 的 addDefault）
 //  4. 版本 JSON 的 arguments.jvm（rules 过滤 + 占位符替换）
 //  5. -cp <classpath>：arguments.jvm 里已经有 -cp / --class-path 就不补（现代版本自带
 //     "-cp ${classpath}"）；legacy 版本没有 arguments 段，由这里补在 mainClass 前面
@@ -71,6 +83,10 @@ type argsContext struct {
 //  9. 用户附加游戏参数
 func buildArguments(c *argsContext) []string {
 	values := placeholderValues(c)
+	if c.logConfigPath != "" {
+		// ${path} 只对日志配置参数有意义（官方清单写作 -Dlog4j.configurationFile=${path}）。
+		values["${path}"] = c.logConfigPath
+	}
 	args := make([]string, 0, 64)
 
 	// 1. 内存。
@@ -95,6 +111,31 @@ func buildArguments(c *argsContext) []string {
 	args = appendDefaultProp(args, jvmArgs, "-Djava.library.path=", substitute("-Djava.library.path=${natives_directory}", values))
 	args = appendDefaultProp(args, jvmArgs, "-Dminecraft.launcher.brand=", "-Dminecraft.launcher.brand="+c.launcherName)
 	args = appendDefaultProp(args, jvmArgs, "-Dminecraft.launcher.version=", "-Dminecraft.launcher.version="+c.launcherVersion)
+	args = appendDefaultProp(args, jvmArgs, "-Dminecraft.client.jar=", "-Dminecraft.client.jar="+c.clientJar)
+
+	// 3.1 版本 JSON 的 logging.client.argument：官方清单从 1.7 起写作
+	// -Dlog4j.configurationFile=${path}，指向 assets/log_configs/<id> 的日志配置文件。
+	if c.logConfigArg != "" && c.logConfigPath != "" {
+		args = appendDefaultArg(args, jvmArgs, substitute(c.logConfigArg, values))
+	}
+
+	// 3.2 日志输出编码：本项目的日志窗口按 UTF-8 解码进程输出，因此把游戏标准输出的
+	// 编码固定为 UTF-8（对齐 HMCL 用 -Dfile.encoding / -Dsun.stdout.encoding 统一输出
+	// 编码的做法）。Java 19 起用 stdout.encoding / stderr.encoding，更早的版本用
+	// sun.stdout.encoding / sun.stderr.encoding。
+	if c.javaMajor >= 19 {
+		args = appendDefaultProp(args, jvmArgs, "-Dstdout.encoding=", "-Dstdout.encoding=UTF-8")
+		args = appendDefaultProp(args, jvmArgs, "-Dstderr.encoding=", "-Dstderr.encoding=UTF-8")
+	} else {
+		args = appendDefaultProp(args, jvmArgs, "-Dsun.stdout.encoding=", "-Dsun.stdout.encoding=UTF-8")
+		args = appendDefaultProp(args, jvmArgs, "-Dsun.stderr.encoding=", "-Dsun.stderr.encoding=UTF-8")
+	}
+
+	// 3.3 崩溃日志保真：HMCL 默认关闭 OmitStackTraceInFastThrow，避免 HotSpot 把反复
+	// 抛出的异常优化成没有堆栈的异常（日志与崩溃报告里看不到出错位置）。
+	if !hasOption(args, "OmitStackTraceInFastThrow") && !hasOption(jvmArgs, "OmitStackTraceInFastThrow") {
+		args = append(args, "-XX:-OmitStackTraceInFastThrow")
+	}
 
 	// 4. 版本 JSON 的 jvm 参数。
 	args = append(args, jvmArgs...)
@@ -245,6 +286,28 @@ func appendDefaultProp(args, existing []string, prefix, value string) []string {
 		}
 	}
 	return append(args, value)
+}
+
+// appendDefaultArg 追加一条「键=值」形式的默认参数：已有同前缀的参数时不重复追加。
+//
+// 用于版本 JSON 的 logging.client.argument 这类写法固定的参数：参数里没有 '=' 时
+// 按整串比较。
+func appendDefaultArg(args, existing []string, arg string) []string {
+	prefix := arg
+	if idx := strings.Index(arg, "="); idx > 0 {
+		prefix = arg[:idx+1]
+	}
+	return appendDefaultProp(args, existing, prefix, arg)
+}
+
+// hasOption 判断参数里是否已经有某个 JVM 选项（忽略 -XX:+ / -XX:- 的正负号差异）。
+func hasOption(args []string, name string) bool {
+	for _, a := range args {
+		if strings.Contains(a, name) {
+			return true
+		}
+	}
+	return false
 }
 
 // hasClasspathFlag 判断参数里是否已经有 -cp / -classpath / --class-path。

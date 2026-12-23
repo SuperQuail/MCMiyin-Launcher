@@ -144,9 +144,11 @@ export function crashInfoRows(
   instanceName: string,
   version: string,
   exitCode: number | null,
+  path?: string,
 ): { label: string; value: string }[] {
   const rows = [{ label: "实例", value: instanceName }];
   if (version) rows.push({ label: "游戏版本", value: version });
   if (exitCode !== null) rows.push({ label: "退出码", value: String(exitCode) });
+  if (path) rows.push({ label: "实例路径", value: path });
   return rows;
 }

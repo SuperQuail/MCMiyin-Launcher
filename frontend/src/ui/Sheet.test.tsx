@@ -1,4 +1,4 @@
-import { act, createElement, type ReactNode } from "react";
+import { act, createElement, Fragment, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -81,6 +81,13 @@ async function mountSheet(node: ReactNode) {
       });
     },
   };
+}
+
+/** 在窗口上按一次 Esc（弹窗的键盘监听挂在 window 上）。 */
+async function pressEscape() {
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+  });
 }
 
 describe("Sheet 的结构", () => {
@@ -210,5 +217,47 @@ describe("Sheet 的关闭行为", () => {
     // 正对照：关得掉的那条路还在
     await view.click(view.pick(".sheet"));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("按 Esc 关闭（与点遮罩同义）", async () => {
+    const onClose = vi.fn();
+    await mountSheet(createElement(Sheet, { onClose, children: createElement("p", null, "内容") }));
+
+    await pressEscape();
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("dismissOnBackdrop=false 时按 Esc 也不关闭", async () => {
+    const onClose = vi.fn();
+    await mountSheet(
+      createElement(Sheet, {
+        onClose,
+        dismissOnBackdrop: false,
+        children: createElement("p", null, "正在安装…"),
+      }),
+    );
+
+    await pressEscape();
+
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("同时打开多个弹窗时 Esc 只关最上层", async () => {
+    const lower = vi.fn();
+    const upper = vi.fn();
+    await mountSheet(
+      createElement(
+        Fragment,
+        null,
+        createElement(Sheet, { onClose: lower, children: createElement("p", null, "下层") }),
+        createElement(Sheet, { onClose: upper, children: createElement("p", null, "上层") }),
+      ),
+    );
+
+    await pressEscape();
+
+    expect(upper).toHaveBeenCalledTimes(1);
+    expect(lower).not.toHaveBeenCalled();
   });
 });

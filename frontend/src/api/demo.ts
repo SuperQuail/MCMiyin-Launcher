@@ -88,6 +88,7 @@ const DEMO_INSTANCES: Instance[] = [
     loader: "fabric",
     path: "C:\\Users\\demo\\AppData\\Roaming\\.minecraft\\versions\\1.20.1-fabric",
     last_played: "2026-12-20T20:11:00Z",
+    java_major: 17,
   },
   {
     id: "1.19.2-forge",
@@ -96,6 +97,7 @@ const DEMO_INSTANCES: Instance[] = [
     loader: "forge",
     path: "C:\\Users\\demo\\AppData\\Roaming\\.minecraft\\versions\\1.19.2-forge",
     last_played: "2026-12-11T21:30:00Z",
+    java_major: 17,
   },
   {
     id: "1.21-neoforge",
@@ -103,6 +105,7 @@ const DEMO_INSTANCES: Instance[] = [
     version: "1.21",
     loader: "neoforge",
     path: "C:\\Users\\demo\\AppData\\Roaming\\.minecraft\\versions\\1.21-neoforge",
+    java_major: 21,
   },
   {
     id: "1.20.4-vanilla",
@@ -111,6 +114,7 @@ const DEMO_INSTANCES: Instance[] = [
     loader: "vanilla",
     path: "C:\\Users\\demo\\AppData\\Roaming\\.minecraft\\versions\\1.20.4",
     last_played: "2026-09-02T18:05:00Z",
+    java_major: 17,
   },
 ];
 

@@ -19,11 +19,13 @@ import {
   DEFAULT_DOWNLOAD_SETTINGS,
   DEFAULT_GAME_FILTER,
   defaultSettings,
+  joinJvmArgs,
   normalizeBackground,
   normalizeDownload,
   normalizeGameFilter,
   normalizeGameVersion,
   normalizeSettings,
+  splitJvmArgs,
   type DownloadTask,
   type InstallProgress,
   type LaunchDone,
@@ -335,6 +337,36 @@ describe("版本类型筛选（下载页游戏 tab）", () => {
       normalizeGameVersion({ id: "25w14craftmine", type: "snapshot", kind: "april_fools" }).kind,
     ).toBe("april_fools");
     expect(normalizeGameVersion({ id: "x", type: "release", kind: "nope" }).kind).toBe("release");
+  });
+
+  it("regex: 前缀按正则匹配，正则非法时忽略搜索条件", () => {
+    const search = (query: string) =>
+      filterGameVersions(DEMO_GAME_VERSIONS, "all", query).map((item) => item.id);
+
+    expect(search("regex:^1\\.21\\.[34]$")).toEqual(["1.21.4", "1.21.3"]);
+    expect(search("regex:^[ab]\\d")).toEqual(["b1.7.3", "a1.2.6"]);
+    // 正则非法：与 HMCL 一样只忽略搜索，不把列表清空
+    expect(search("regex:(")).toHaveLength(DEMO_GAME_VERSIONS.length);
+  });
+});
+
+describe("Java 虚拟机参数文本", () => {
+  it("按空白拆成参数数组，空输入得到空数组", () => {
+    expect(splitJvmArgs("")).toEqual([]);
+    expect(splitJvmArgs("   ")).toEqual([]);
+    expect(splitJvmArgs("-XX:+UseG1GC -Xss1M")).toEqual(["-XX:+UseG1GC", "-Xss1M"]);
+  });
+
+  it("双引号内的空白留在同一个参数里，引号本身不进结果", () => {
+    expect(splitJvmArgs('-Dname="My Game" -Xmx2G')).toEqual(["-Dname=My Game", "-Xmx2G"]);
+  });
+
+  it("与 joinJvmArgs 互为逆操作（含空白的参数补引号）", () => {
+    const args = ["-Dname=My Game", "-Xmx2G"];
+    expect(joinJvmArgs(args)).toBe('"-Dname=My Game" -Xmx2G');
+    expect(splitJvmArgs(joinJvmArgs(args))).toEqual(args);
+    expect(joinJvmArgs(["-XX:+UseG1GC"])).toBe("-XX:+UseG1GC");
+    expect(joinJvmArgs([])).toBe("");
   });
 });
 

@@ -14,8 +14,8 @@ import "./launch.css";
 /**
  * 日志窗口（对齐 HMCL `LogWindow`）：单窗口里的大号 `Sheet`，挂在窗口级。
  *
- * 工具栏是「自动滚动 / 自动换行 / 状态 / 结束游戏进程」（对齐 HMCL 的
- * `logwindow.autoscroll` / `logwindow.wrap_text` / `logwindow.terminate_game`），
+ * 工具栏是「自动滚动 / 自动换行 / 状态 / 清除 / 结束游戏进程」（对齐 HMCL 的
+ * `logwindow.autoscroll` / `logwindow.wrap_text` / `button.clear` / `logwindow.terminate_game`），
  * 下面是等宽日志区：默认不换行（长行横向滚动），打开自动换行后按卡片宽度断行。
  * 启动前补全游戏文件期间，日志区上方显示一行准备进度（`launch:progress`）。
  * 关掉窗口不会结束进程（后端照常推事件，`launch:done` 仍会更新状态）。
@@ -57,6 +57,13 @@ export function LaunchLogSheet() {
         </Checkbox>
         <span className="launch-log__status">{launchStatusLabel(launch)}</span>
         <span className="launch-log__spacer" />
+        <Button
+          variant="tonal"
+          disabled={lines.length === 0}
+          onClick={() => app.clearLaunchLog(instanceId)}
+        >
+          清除
+        </Button>
         <Button
           variant="tonal"
           disabled={!running}

@@ -1,4 +1,7 @@
-import { DECOR, loaderIcon, loaderLabel, MIYIN } from "../api/art";
+import { useEffect, useRef } from "react";
+
+import { DECOR, loaderIcon, MIYIN } from "../api/art";
+import { cycleAccountId, instanceSubtitle } from "../api/instances";
 import { useAppState, type ViewId } from "../state/AppState";
 import { Button } from "../ui";
 import { Icon, type IconName } from "./icons";
@@ -51,19 +54,39 @@ function NavItem({
  * 实例管理 + 下载）、**通用**（启动器设置）。分类标题是小号大写字母的淡灰字，
  * 下面压一条细分隔线；点击账号卡与实例卡分别进入账号页与实例设置页
  * （对应 HMCL 的 `AccountAdvancedListItem` / `GameAdvancedListItem`）。
+ * 账号卡上滚动鼠标滚轮按账号列表顺序循环切换（对齐 HMCL 的滚轮切换）。
  */
 export function Sidebar({ view, onNavigate }: { view: ViewId; onNavigate: (view: ViewId) => void }) {
   const app = useAppState();
   const account = app.selectedAccount;
   const instance = app.selectedInstance;
   const instanceIcon = instance ? loaderIcon(instance.loader) : null;
+  const accountCard = useRef<HTMLDivElement | null>(null);
+
+  // 账号卡滚轮切换：要 preventDefault 只能挂非被动监听
+  const { accounts, settings, selectAccount } = app;
+  useEffect(() => {
+    const node = accountCard.current;
+    if (!node) return;
+    const onWheel = (event: WheelEvent) => {
+      if (accounts.length < 2) return;
+      event.preventDefault();
+      const next = cycleAccountId(accounts, settings.selected_account, event.deltaY);
+      if (next) void selectAccount(next);
+    };
+    node.addEventListener("wheel", onWheel, { passive: false });
+    return () => node.removeEventListener("wheel", onWheel);
+  }, [accounts, settings.selected_account, selectAccount]);
 
   return (
     <aside className="nav" aria-label="主导航">
       <div className="nav__scroll">
         <div className="nav__group">
           <h2 className="nav__title">账号</h2>
-          <div className={"nav__card" + (view === "accounts" ? " nav__card--on" : "")}>
+          <div
+            className={"nav__card" + (view === "accounts" ? " nav__card--on" : "")}
+            ref={accountCard}
+          >
             <Button variant="text" onClick={() => onNavigate("accounts")}>
               <span className="nav__avatar">
                 {account ? (
@@ -73,7 +96,7 @@ export function Sidebar({ view, onNavigate }: { view: ViewId; onNavigate: (view:
                 )}
               </span>
               <span className="nav__card-text">
-                <span className="nav__card-name">{account ? account.name : "未登录"}</span>
+                <span className="nav__card-name">{account ? account.name : "没有游戏账号"}</span>
                 <span className="nav__card-sub">
                   {account ? accountTypeLabel(account.type) : "添加账号"}
                 </span>
@@ -99,7 +122,7 @@ export function Sidebar({ view, onNavigate }: { view: ViewId; onNavigate: (view:
               <span className="nav__card-text">
                 <span className="nav__card-name">{instance ? instance.name : "未选择实例"}</span>
                 <span className="nav__card-sub">
-                  {instance ? instance.version + " · " + loaderLabel(instance.loader) : "前往实例管理"}
+                  {instance ? instanceSubtitle(instance) : "前往实例管理"}
                 </span>
               </span>
             </Button>

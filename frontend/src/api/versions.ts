@@ -8,6 +8,9 @@
 import { DECOR } from "./art";
 import type { GameFilter, GameVersion, GameVersionKind } from "./types";
 
+/** 搜索框里的正则前缀（对齐 HMCL `VersionsPageSkin.updateList`）。 */
+const REGEX_QUERY_PREFIX = "regex:";
+
 /** 「版本类型」下拉的五档（顺序与 HMCL 一致）。 */
 export const GAME_FILTER_OPTIONS: { value: GameFilter; label: string }[] = [
   { value: "all", label: "全部" },
@@ -49,16 +52,26 @@ export function matchesGameFilter(kind: GameVersionKind, filter: GameFilter): bo
  * 先按版本类型筛选，再按名称搜索（不区分大小写，按版本 id 子串）。
  *
  * 顺序与 HMCL `VersionsPageSkin.updateList` 一致：类型过滤在前，搜索在后。
+ * 搜索词以 `regex:` 开头时按正则匹配；正则非法时忽略搜索条件（HMCL 只记日志，
+ * 不把列表清空）。
  */
 export function filterGameVersions(
   versions: GameVersion[],
   filter: GameFilter,
   query: string,
 ): GameVersion[] {
-  const keyword = query.trim().toLowerCase();
-  return versions.filter((version) => {
-    if (!matchesGameFilter(version.kind, filter)) return false;
-    if (!keyword) return true;
-    return version.id.toLowerCase().includes(keyword);
-  });
+  const text = query.trim();
+  const typed = versions.filter((version) => matchesGameFilter(version.kind, filter));
+  if (!text) return typed;
+  if (text.startsWith(REGEX_QUERY_PREFIX)) {
+    let pattern: RegExp;
+    try {
+      pattern = new RegExp(text.slice(REGEX_QUERY_PREFIX.length), "i");
+    } catch {
+      return typed;
+    }
+    return typed.filter((version) => pattern.test(version.id));
+  }
+  const keyword = text.toLowerCase();
+  return typed.filter((version) => version.id.toLowerCase().includes(keyword));
 }

@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  cycleAccountId,
   cycleInstanceId,
   filterInstances,
   findInstalledInstance,
   instanceSubtitle,
   pickLatestReleaseVersion,
 } from "./instances";
-import type { GameManifest, Instance } from "./types";
+import type { Account, GameManifest, Instance } from "./types";
 
 function makeInstance(patch: Partial<Instance> & { id: string }): Instance {
   return {
@@ -69,6 +70,21 @@ describe("实例搜索过滤（对齐 HMCL GameListPage.createPredicate）", () 
   it("没有命中就返回空列表（界面显示「搜索无结果」）", () => {
     expect(filterInstances(INSTANCES, "zzz")).toEqual([]);
   });
+
+  it("regex: 前缀按正则匹配（不区分大小写）", () => {
+    expect(filterInstances(INSTANCES, "regex:^1\\.20\\.[14]").map((item) => item.id)).toEqual([
+      "1.20.1-fabric",
+      "1.20.4",
+    ]);
+    expect(filterInstances(INSTANCES, "regex:forge$").map((item) => item.id)).toEqual([
+      "1.19.2-forge",
+      "1.21-neoforge",
+    ]);
+  });
+
+  it("正则非法时返回空列表（对齐 HMCL GameListPage 的处理）", () => {
+    expect(filterInstances(INSTANCES, "regex:(")).toEqual([]);
+  });
 });
 
 describe("启动区滚轮循环切换实例（对齐 HMCL FXUtils.onScroll）", () => {
@@ -90,6 +106,23 @@ describe("启动区滚轮循环切换实例（对齐 HMCL FXUtils.onScroll）", 
 
   it("列表为空时返回空串", () => {
     expect(cycleInstanceId([], "1.20.1-fabric", 1)).toBe("");
+  });
+});
+
+describe("侧栏账号卡滚轮切换账号（对齐 HMCL AccountAdvancedListItem）", () => {
+  const ACCOUNTS: Account[] = [
+    { id: "a", type: "offline", name: "Steve", uuid: "a" },
+    { id: "b", type: "offline", name: "Alex", uuid: "b" },
+  ];
+
+  it("按账号列表顺序循环，到边界回到另一端", () => {
+    expect(cycleAccountId(ACCOUNTS, "a", 1)).toBe("b");
+    expect(cycleAccountId(ACCOUNTS, "b", 1)).toBe("a");
+    expect(cycleAccountId(ACCOUNTS, "a", -1)).toBe("b");
+  });
+
+  it("没有账号时返回空串", () => {
+    expect(cycleAccountId([], "a", 1)).toBe("");
   });
 });
 

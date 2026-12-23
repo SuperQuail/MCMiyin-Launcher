@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 import { formatBytes, formatDate, MIYIN, plainNotes } from "../../api/art";
 import { openExternal } from "../../api/bridge";
-import type { ProxyMode } from "../../api/types";
+import { joinJvmArgs, splitJvmArgs, type ProxyMode } from "../../api/types";
 import { useAppState } from "../../state/AppState";
 import { Button, Checkbox, Disclosure, Field, Progress, Select } from "../../ui";
 import { BackgroundPicker } from "./BackgroundPicker";
@@ -26,7 +26,7 @@ const PROXY_OPTIONS: { value: ProxyMode; label: string; hint: string }[] = [
  *
  * 五个分组：更新（检查 / 下载 / 安装 + 预发行开关 + 代理与镜像）、
  * 下载（多线程下载器 + 自定义链接 + 任务列表）、
- * 外观（自定义指针 + 背景缩略图网格）、游戏（目录 / Java / 内存）、关于。
+ * 外观（自定义指针 + 背景缩略图网格）、游戏（目录 / Java / 内存 / 虚拟机参数）、关于。
  * 界面**固定夜间调色**，因此不提供主题选项。所有改动都提交到 `SaveSettings`，
  * 文本输入在失焦或回车时提交。
  */
@@ -42,17 +42,20 @@ export function SettingsView() {
   const [gameDir, setGameDir] = useState(app.settings.game_dir);
   const [javaPath, setJavaPath] = useState(app.settings.java_path);
   const [memory, setMemory] = useState(String(app.settings.max_memory_mb));
+  const [jvmArgs, setJvmArgs] = useState(joinJvmArgs(app.settings.jvm_args));
 
   useEffect(() => {
     setProxyUrl(app.settings.network.proxy_url ?? "");
     setGameDir(app.settings.game_dir);
     setJavaPath(app.settings.java_path);
     setMemory(String(app.settings.max_memory_mb));
+    setJvmArgs(joinJvmArgs(app.settings.jvm_args));
   }, [
     app.settings.network.proxy_url,
     app.settings.game_dir,
     app.settings.java_path,
     app.settings.max_memory_mb,
+    app.settings.jvm_args,
   ]);
 
   const memoryNumber = Number.parseInt(memory, 10);
@@ -76,6 +79,12 @@ export function SettingsView() {
   function commitMemory(): void {
     if (!memoryValid || memoryNumber === app.settings.max_memory_mb) return;
     void app.patchSettings({ max_memory_mb: memoryNumber });
+  }
+
+  function commitJvmArgs(): void {
+    const next = splitJvmArgs(jvmArgs);
+    if (joinJvmArgs(next) === joinJvmArgs(app.settings.jvm_args)) return;
+    void app.patchSettings({ jvm_args: next });
   }
 
   return (
@@ -277,6 +286,21 @@ export function SettingsView() {
                 onBlur={commitMemory}
                 onKeyDown={(event) => {
                   if (event.key === "Enter") commitMemory();
+                }}
+              />
+            </Field>
+          </SettingRow>
+
+          <SettingRow title="Java 虚拟机参数" sub="以空格分隔">
+            <Field>
+              <input
+                type="text"
+                placeholder="-XX:+UseG1GC"
+                value={jvmArgs}
+                onChange={(event) => setJvmArgs(event.target.value)}
+                onBlur={commitJvmArgs}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") commitJvmArgs();
                 }}
               />
             </Field>

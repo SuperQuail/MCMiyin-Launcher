@@ -195,6 +195,9 @@ func TestRuleAllows(t *testing.T) {
 			[]rule{{Action: "allow", OS: &ruleOS{Name: "windows", Version: "^10\\."}}},
 			win, true,
 		},
+		{"缺少 action 的规则按 allow 处理", []rule{{OS: &ruleOS{Name: "windows"}}}, win, true},
+		{"缺少 action 的规则不命中时不生效", []rule{{OS: &ruleOS{Name: "osx"}}}, win, false},
+		{"未知 action 按 allow 处理", []rule{{Action: "whatever", OS: &ruleOS{Name: "windows"}}}, win, true},
 	}
 
 	for _, c := range cases {
@@ -259,6 +262,19 @@ func TestNativeDescriptorsArchFilter(t *testing.T) {
 	}
 	if armSet["natives-windows-x86_64"] {
 		t.Errorf("arm64 主机不该接受 natives-windows-x86_64")
+	}
+
+	// macOS 的现代原生库分类器写作 natives-macos，与 rules 里的 osx 不同。
+	mac := nativeDescriptors(osOSX, "arm64", "64")
+	macSet := make(map[string]bool, len(mac))
+	for _, d := range mac {
+		macSet[d] = true
+	}
+	if !macSet["natives-macos"] || !macSet["natives-macos-arm64"] {
+		t.Errorf("macOS 描述符里应有 natives-macos 与 natives-macos-arm64，实际: %v", mac)
+	}
+	if macSet["natives-macos-x86_64"] {
+		t.Errorf("arm64 主机不该接受 natives-macos-x86_64")
 	}
 }
 
@@ -345,5 +361,19 @@ func TestNativeTasksLegacyAndModern(t *testing.T) {
 	}
 	if !foundLwjgl {
 		t.Errorf("普通库应进 classpath，实际: %v", classpath)
+	}
+}
+
+// TestUniquePaths 检查保序去重：重复项只保留第一次出现的位置。
+func TestUniquePaths(t *testing.T) {
+	got := uniquePaths([]string{"a", "b", "a", "c", "b"})
+	want := []string{"a", "b", "c"}
+	if len(got) != len(want) {
+		t.Fatalf("uniquePaths = %v，期望 %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("uniquePaths = %v，期望 %v", got, want)
+		}
 	}
 }

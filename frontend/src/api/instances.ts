@@ -1,12 +1,20 @@
 /**
  * 实例列表的展示与筛选口径（对齐 HMCL `GameListPage` / `GameItem` / `MainPage`）。
  *
- * 纯函数，视图与测试共用：列表行副标题的拼接、搜索过滤、启动区滚轮循环、
+ * 纯函数，视图与测试共用：列表行副标题的拼接、搜索过滤、启动区与账号卡的滚轮循环、
  * 安装完成后的实例选择规则都集中在此。
  */
 
 import { loaderLabel } from "./art";
-import type { GameManifest, Instance } from "./types";
+import type { Account, GameManifest, Instance } from "./types";
+
+/** 搜索框里的正则前缀（对齐 HMCL `GameListPage.createPredicate`）。 */
+const REGEX_QUERY_PREFIX = "regex:";
+
+/** 实例参与搜索的字段：实例名、版本号、加载器标识与中文名。 */
+function searchFields(instance: Instance): string[] {
+  return [instance.name, instance.version, instance.loader, loaderLabel(instance.loader)];
+}
 
 /**
  * 列表行副标题：游戏版本 + 加载器（对齐 HMCL `GameItem` 的 subtitle）。
@@ -23,32 +31,53 @@ export function instanceSubtitle(instance: Instance): string {
 }
 
 /**
- * 搜索过滤（对齐 HMCL `GameListPage.createPredicate` 的子串匹配）：
+ * 搜索过滤（对齐 HMCL `GameListPage.createPredicate`）：
  * 不区分大小写，按实例名 / 版本号 / 加载器名匹配；空查询返回原列表。
+ *
+ * 以 `regex:` 开头时按正则匹配（同样不区分大小写）；正则非法时返回空列表，
+ * 与 HMCL 的处理一致（该页的非法正则不命中任何条目）。
  */
 export function filterInstances(instances: Instance[], query: string): Instance[] {
-  const needle = query.trim().toLowerCase();
-  if (!needle) return instances;
+  const text = query.trim();
+  if (!text) return instances;
+  if (text.startsWith(REGEX_QUERY_PREFIX)) {
+    let pattern: RegExp;
+    try {
+      pattern = new RegExp(text.slice(REGEX_QUERY_PREFIX.length), "i");
+    } catch {
+      return [];
+    }
+    return instances.filter((instance) => searchFields(instance).some((field) => pattern.test(field)));
+  }
+  const needle = text.toLowerCase();
   return instances.filter((instance) =>
-    [instance.name, instance.version, instance.loader, loaderLabel(instance.loader)].some((field) =>
-      field.toLowerCase().includes(needle),
-    ),
+    searchFields(instance).some((field) => field.toLowerCase().includes(needle)),
   );
 }
 
 /**
- * 按实例列表顺序循环切换（启动区滚轮用，对齐 HMCL `FXUtils.onScroll`）。
+ * 按列表顺序循环切换（`delta > 0` 下一个、`delta < 0` 上一个；到达边界时回到另一端）。
  *
- * `delta > 0` 下一个、`delta < 0` 上一个；到达边界时循环回到另一端。列表为空返回空串。
+ * 列表为空或当前项不在列表里时返回空串由调用方忽略。
  */
-export function cycleInstanceId(instances: Instance[], currentId: string, delta: number): string {
-  if (instances.length === 0) return "";
+function cycleId<T extends { id: string }>(items: T[], currentId: string, delta: number): string {
+  if (items.length === 0) return "";
   const step = delta === 0 ? 0 : delta > 0 ? 1 : -1;
-  const index = instances.findIndex((item) => item.id === currentId);
-  // 当前没有选中任何实例：往前从最后一个开始，往后从第一个开始
-  if (index < 0) return (step < 0 ? instances[instances.length - 1] : instances[0]).id;
-  const next = (index + step + instances.length) % instances.length;
-  return instances[next].id;
+  const index = items.findIndex((item) => item.id === currentId);
+  // 当前没有选中任何一项：往前从最后一个开始，往后从第一个开始
+  if (index < 0) return (step < 0 ? items[items.length - 1] : items[0]).id;
+  const next = (index + step + items.length) % items.length;
+  return items[next].id;
+}
+
+/** 启动区滚轮切换实例（对齐 HMCL `FXUtils.onScroll`）。 */
+export function cycleInstanceId(instances: Instance[], currentId: string, delta: number): string {
+  return cycleId(instances, currentId, delta);
+}
+
+/** 侧栏账号卡滚轮切换账号（对齐 HMCL `AccountAdvancedListItem` 的滚轮切换）。 */
+export function cycleAccountId(accounts: Account[], currentId: string, delta: number): string {
+  return cycleId(accounts, currentId, delta);
 }
 
 /**

@@ -42,6 +42,8 @@ var (
 	ErrEmptyName = errors.New("玩家名不能为空")
 	// ErrNameTooLong 玩家名超过 16 个字符。
 	ErrNameTooLong = errors.New("玩家名最长 16 个字符")
+	// ErrNameCharset 玩家名含字母、数字与下划线之外的字符。
+	ErrNameCharset = errors.New("玩家名只能包含字母、数字与下划线")
 	// ErrDuplicateName 已存在同名账号（比较时不区分大小写）。
 	ErrDuplicateName = errors.New("同名账号已存在")
 	// ErrAccountNotFound 按 id 找不到账号。
@@ -63,6 +65,22 @@ type Account struct {
 	UUID string `json:"uuid"`
 	// Selected 是否是当前选中的账号（全列表最多一个）。
 	Selected bool `json:"selected"`
+}
+
+// validPlayerName 判断玩家名是否只由字母、数字与下划线组成（对齐 HMCL 的
+// `^[A-Za-z0-9_]+$`）。其它字符在进服或写日志时容易被服务器或模组判为非法名。
+func validPlayerName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for _, r := range name {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_':
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // OfflineUUID 计算玩家名对应的离线 UUID。
@@ -101,8 +119,9 @@ func List(dataDir string) ([]Account, error) {
 
 // AddOffline 新建一个离线账号并落盘，返回新建出来的账号。
 //
-// 校验：玩家名去掉首尾空白后不能为空、最长 16 个字符、不能与已有账号重名
-// （比较时忽略大小写）。若当前没有任何选中的账号，新账号会被自动设为选中。
+// 校验（对齐 HMCL 新建离线账号时的检查）：玩家名去掉首尾空白后不能为空、最长 16 个字符、
+// 只能由字母、数字与下划线组成、不能与已有账号重名（比较时忽略大小写）。若当前没有任何
+// 选中的账号，新账号会被自动设为选中。
 func AddOffline(dataDir, name string) (Account, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -110,6 +129,9 @@ func AddOffline(dataDir, name string) (Account, error) {
 	}
 	if utf8.RuneCountInString(name) > maxNameLength {
 		return Account{}, fmt.Errorf("auth: 新建离线账号 %q 失败: %w", name, ErrNameTooLong)
+	}
+	if !validPlayerName(name) {
+		return Account{}, fmt.Errorf("auth: 新建离线账号 %q 失败: %w", name, ErrNameCharset)
 	}
 
 	accounts, err := load(dataDir)

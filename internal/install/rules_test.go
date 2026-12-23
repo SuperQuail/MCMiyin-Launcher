@@ -39,6 +39,20 @@ func otherOSName() string {
 	return osWindows
 }
 
+// archAliasForTest 返回本机架构的一个别名写法（用于验证别名归一化）。
+func archAliasForTest(arch string) string {
+	switch arch {
+	case "x86_64":
+		return "amd64"
+	case "x86":
+		return "i386"
+	case "arm64":
+		return "aarch64"
+	default:
+		return arch
+	}
+}
+
 // TestRulesAllow 覆盖 allow / disallow 语义与未知条件。
 func TestRulesAllow(t *testing.T) {
 	host := hostOS()
@@ -72,6 +86,11 @@ func TestRulesAllow(t *testing.T) {
 		{
 			name:  "只有 disallow 规则且没命中",
 			rules: []rule{{Action: actionDisallow, OS: &ruleOS{Name: other}}},
+			want:  false,
+		},
+		{
+			name:  "缺少 action 的规则按 allow 处理",
+			rules: []rule{{OS: &ruleOS{Name: host}}},
 			want:  true,
 		},
 		{
@@ -106,9 +125,24 @@ func TestRulesAllow(t *testing.T) {
 			want:  true,
 		},
 		{
-			name:  "未知 action 的规则被跳过",
+			name:  "未知 action 按 allow 处理",
 			rules: []rule{{Action: "whatever", OS: &ruleOS{Name: host}}},
 			want:  true,
+		},
+		{
+			name:  "os.arch 别名归一化后命中",
+			rules: []rule{{Action: actionAllow, OS: &ruleOS{Arch: archAliasForTest(hostArch())}}},
+			want:  true,
+		},
+		{
+			name:  "os.arch 正则匹配",
+			rules: []rule{{Action: actionAllow, OS: &ruleOS{Arch: hostArch() + ".*"}}},
+			want:  true,
+		},
+		{
+			name:  "features 条件在安装阶段一律不满足",
+			rules: []rule{{Action: actionAllow, Features: map[string]bool{"has_custom_resolution": true}}},
+			want:  false,
 		},
 	}
 	for _, c := range cases {

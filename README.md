@@ -85,6 +85,7 @@ MinecraftMiYinLauncher/
 ├─ docs/PLAN.md              # 实现规划（M0–M6 里程碑、优先级、风险）
 ├─ docs/INSTALL.md           # 原版安装系统设计（internal/install）
 ├─ docs/LAUNCH.md            # 启动系统设计（internal/java + internal/launch）
+├─ docs/ALIGNMENT.md         # 与 HMCL 的对齐检查（已补齐的缺漏与保留差异）
 ├─ main.go                   # Wails 入口
 ├─ app.go                    # 绑定层：把 internal/* 暴露给前端
 ├─ wails.json                # Wails 配置（产物名 MCMiyin-Launcher）

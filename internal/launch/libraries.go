@@ -203,6 +203,8 @@ func newNativeTask(lib library, jarPath, classifier string) nativeTask {
 //
 // 关键在于只列出主机架构的键：x86_64 主机不会产生 natives-windows-x86 与
 // natives-windows-arm64，因此其它架构的 natives 包不会被解压进来。
+// macOS 的现代原生库分类器写作 natives-macos（rules 里的系统名是 osx），因此
+// osx 平台额外列出 macos 变体。
 func nativeDescriptors(platform, arch, bits string) []string {
 	keys := []string{""}
 	keys = append(keys, archAliases(arch)...)
@@ -211,20 +213,27 @@ func nativeDescriptors(platform, arch, bits string) []string {
 	}
 	variants := []string{"", "native", "natives"}
 
-	out := make([]string, 0, len(keys)*len(variants))
-	for _, key := range keys {
-		for _, variant := range variants {
-			var b strings.Builder
-			if variant != "" {
-				b.WriteString(variant)
-				b.WriteByte('-')
+	platforms := []string{platform}
+	if platform == osOSX {
+		platforms = append(platforms, "macos")
+	}
+
+	out := make([]string, 0, len(platforms)*len(keys)*len(variants))
+	for _, plat := range platforms {
+		for _, key := range keys {
+			for _, variant := range variants {
+				var b strings.Builder
+				if variant != "" {
+					b.WriteString(variant)
+					b.WriteByte('-')
+				}
+				b.WriteString(plat)
+				if key != "" {
+					b.WriteByte('-')
+					b.WriteString(key)
+				}
+				out = append(out, b.String())
 			}
-			b.WriteString(platform)
-			if key != "" {
-				b.WriteByte('-')
-				b.WriteString(key)
-			}
-			out = append(out, b.String())
 		}
 	}
 	return out

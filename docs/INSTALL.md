@@ -68,6 +68,7 @@ type Fetcher interface {
 ├─ assets/
 │  ├─ indexes/5.json              资源索引
 │  ├─ objects/ab/abcdef…          资源对象（前两位 hash 作子目录）
+│  ├─ log_configs/client-1.12.xml 日志配置（版本 JSON 的 logging.client.file）
 │  └─ virtual/5/minecraft/…       虚拟资源（仅 virtual / map_to_resources 索引）
 ├─ resources/                     旧版资源目录（仅 map_to_resources 索引）
 └─ （运行时由启动/游戏产生的：mods/、saves/、logs/、options.txt…）
@@ -90,9 +91,9 @@ type Fetcher interface {
 | 1 | `manifest` | 拉 `version_manifest_v2.json`，定位目标版本（同时取得版本 JSON 的 sha1） | `versions/.manifest.json` | 0/1 → 1/1 |
 | 2 | `version` | 下载版本描述文件并解析 | `versions/<id>/<id>.json` | 0/1 → 1/1 |
 | 3 | `client` | 下载客户端 jar（sha1 取自版本 JSON） | `versions/<id>/<id>.jar` | **字节** |
-| 4 | `libraries` | 按 `rules` 过滤后**并发**下载 `downloads.artifact`（纯 natives 库跳过，见 §3.6） | `libraries/<path>` | **库个数** |
+| 4 | `libraries` | 按 `rules` 过滤后**并发**下载 `downloads.artifact`（纯 natives 库跳过，见 §3.7） | `libraries/<path>` | **库个数** |
 | 5 | `natives` | **并发**下载当前平台的 natives 包，再**按顺序**解压（老式分类器包 + 现代原生库） | `libraries/<path>` + `versions/<id>/natives/` | **本地库个数** |
-| 6 | `assets` | 下资源索引，再**并发**下资源对象（sha1 = hash），必要时重建虚拟资源 | `assets/indexes/`、`assets/objects/`、`assets/virtual/`、`resources/` | 索引 0/1 → **对象个数** |
+| 6 | `assets` | 下日志配置（`logging.client`），再下资源索引，然后**并发**下资源对象（sha1 = hash），必要时重建虚拟资源 | `assets/log_configs/`、`assets/indexes/`、`assets/objects/`、`assets/virtual/`、`resources/` | 索引 0/1 → **对象个数** |
 | 7 | `done` | 收尾 | — | 1/1，`Message = "安装完成"` |
 
 ```go
@@ -113,21 +114,25 @@ type StageProgress struct {
 - 单文件阶段（`manifest` / `version`）用 0/1 → 1/1；客户端 jar 用字节，透传引擎的
   字节进度；多文件阶段按个数，进度稳定可预期。
 - `BytesDone` / `BytesTotal` / `Speed` 是**整次安装**的聚合量（不随阶段归零），对应 HMCL
-  任务列表底部的「已下载 / 总量 + 聚合速度」，见 §3.7。
+  任务列表底部的「已下载 / 总量 + 聚合速度」，见 §3.8。
 - 该版本没有资源索引 / 没有 natives 库时也会发一条 `Total=0` 的提示事件，前端不会「卡在上一阶段」。
 - 任意阶段 `ctx` 取消都返回 `ctx.Err()`；其它错误都带中文上下文（「install: 下载依赖库 xxx 失败: …」），
   已经下载的文件保留，重新执行即可续装。
 
 ### 3.1 rules 判定
 
-`rules[]{action, os{name, arch, version}}`：
+`rules[]{action, os{name, arch, version}, features}`，语义与 `internal/launch` 的规则求值一致
+（对齐 HMCL `CompatibilityRule.appliesToCurrentEnvironment`）：
 
-- 没有 `rules` → 允许（默认 allow）。
-- 有 `allow` 规则 → 从「不允许」起算，命中的规则决定结果，后命中的覆盖先命中的（官方语义）。
-- 只有 `disallow` 规则 → 从「允许」起算，命中即排除（兼容「默认 allow」的简写）。
-- `os.name`：`windows` / `osx` / `linux`，由 `runtime.GOOS` 映射（windows→windows、darwin→osx、其余→linux）。
-- `os.arch`：`x86` / `x86_64`，由 `runtime.GOARCH` 映射（386→x86、amd64→x86_64）。
-- `os.version`、`features` 等**未知条件一律忽略（视为满足）**，避免误删依赖。
+- 没有 `rules` → 允许。
+- 有 `rules` → 从「不允许」起算，逐条应用命中的规则，后命中的覆盖先命中的；最终为 `allow` 才允许。
+- 缺少 `action` 字段的规则按 `allow` 处理。
+- `os.name`：`windows` / `osx` / `linux`，由 `runtime.GOOS` 映射（windows→windows、darwin→osx、其余→linux）；
+  也支持 `windows-x86_64` 这类把系统与架构写在一起的合并写法。
+- `os.arch`：先归一化再比（`amd64`/`x86_64`/`x64` → `x86_64`，`i386`/`i686` → `x86`，`aarch64` → `arm64`）；
+  带正则元字符时按正则全匹配。
+- `os.version`：安装阶段没有系统版本信息，忽略该条件。
+- `features`：安装阶段没有任何特性为真，要求某特性为真的规则不命中。
 
 ### 3.2 natives（三种写法）
 
@@ -187,7 +192,29 @@ type StageProgress struct {
 （26 起是按年份编号的正式版本号），因此 `26w14a` 落入非标准写法分支 —— 它是 2026 年的
 愚人节快照。按真实清单核对，命中愚人节的条目与历年愚人节版本全集一致（9 个）。
 
-### 3.4 虚拟资源重建（1.6 及更早）
+### 3.4 日志配置（`logging.client`）
+
+官方清单从 1.7 起在版本 JSON 里带 `logging.client`：
+
+```json
+"logging": { "client": {
+  "argument": "-Dlog4j.configurationFile=${path}",
+  "type": "log4j2-xml",
+  "file": { "id": "client-1.12.xml", "url": "…", "sha1": "…", "size": 1234 }
+} }
+```
+
+- 安装时把 `file.url` 下载到 `assets/log_configs/<file.id>`（布局对齐 HMCL
+  `DefaultGameRepositoryLayout.getLoggingObject`，所有版本共用），与资源索引同属 `assets` 阶段：
+  先下日志配置（0/1 → 1/1），再下资源索引与资源对象，不额外增加阶段。
+- 文件名来自版本 JSON，走 `resolveUnder` 校验，带 `..` 或绝对路径的条目被拒绝。
+- 没有 `logging` 段的版本（1.6 及更早）直接跳过，不创建 `assets/log_configs/`。
+- `RepairVersion` 同样检查该文件并按需补全，但**下载失败不算补全失败**：日志配置缺失不影响游戏
+  启动（游戏以默认 log4j 配置运行），离线时照常启动，等能联网时再补。
+- 启动时 `logging.client.argument` 会追加进 JVM 参数、`${path}` 替换成该文件的绝对路径，
+  详见 `docs/LAUNCH.md` §4.2。
+
+### 3.5 虚拟资源重建（1.6 及更早）
 
 老版本资源索引带 `virtual` / `map_to_resources` 标记，资源要按**原文件名**展开而不是只按 hash 存
 （参考 HMCL `DefaultGameInstance.reconstructAssets`）：
@@ -203,7 +230,7 @@ type StageProgress struct {
 - 这一步发生在资源对象下载完之后，进度沿用 `assets` 阶段（Done/Total 都是资源名个数，
   文案换成「重建虚拟资源」），不会把进度条往回拨。
 
-### 3.5 并发下载（对齐 HMCL）
+### 3.6 并发下载（对齐 HMCL）
 
 多文件阶段（`libraries` / `natives` / `assets`）都走同一个并发下载辅助 `downloadAll`：
 
@@ -222,7 +249,7 @@ type StageProgress struct {
 - **依赖库先算完再下**：`libraryPlan` / 资源对象的路径都在并发开始前算好，hash 或路径非法
   会整批报错，不会下了一半才发现。
 
-### 3.6 依赖库下载规则（纯 natives 库跳过）
+### 3.7 依赖库下载规则（纯 natives 库跳过）
 
 `libraryPlan` 对每条过 `rules` 的库按三档判定（对齐 HMCL `Library.getRawDownloadInfo()` /
 `isNative()`）：
@@ -238,7 +265,7 @@ type StageProgress struct {
 **没有 `artifact`**。按 Maven 坐标推导出的 `lwjgl-platform-2.9.1.jar` 在镜像与官方都不存在，
 请求它只会得到 404 并中断整次安装。
 
-### 3.7 聚合字节与速度采样（`meter.go`）
+### 3.8 聚合字节与速度采样（`meter.go`）
 
 `StageProgress` 的 `BytesDone` / `BytesTotal` / `Speed` 是**整次安装**的聚合量，由
 `InstallVersion` 内部创建的 `meter`（一次安装一份，不跨次复用）统计；前端把它们画成
@@ -287,7 +314,7 @@ HMCL 任务列表底部的「已下载 / 总量 + 聚合速度」。
   `InstallVersion` 返回后**不会再 emit，也不会留下 goroutine**。
 - **收尾事件**：`done` 阶段发最终 `bytes_done` / `bytes_total`，`speed` 归零（`meter.clearSpeed`）。
 
-### 3.8 启动前检查与自动补全（`RepairVersion`）
+### 3.9 启动前检查与自动补全（`RepairVersion`）
 
 `RepairVersion(ctx, versionID, integrityCheck, onProgress)` 检查一个已安装实例的本地文件，只补
 **缺失或损坏**的部分，对齐 HMCL `DefaultDependencyManager.checkGameCompletionAsync` 里的
@@ -301,7 +328,7 @@ HMCL 任务列表底部的「已下载 / 总量 + 聚合速度」。
 | 2 | `client` | 客户端 jar | 存在、大小一致、`integrityCheck` 时 sha1 一致 | `downloads.client` |
 | 3 | `libraries` | rules 允许的依赖库 artifact（跳过纯 natives 库） | 同上 | `artifact.url` → 库条目 `url` 基址 → `DefaultLibraryBase` |
 | 4 | `natives` | 当前平台的 natives 包（`nativesPlan`） | 同上 | 分类器 `url` → 库条目 `url` 基址 → `DefaultLibraryBase` |
-| 5 | `assets` | 资源索引、去重后的资源对象、老版本虚拟资源 | 同上 | `assetIndex.url`、`DefaultAssetBase` |
+| 5 | `assets` | 日志配置、资源索引、去重后的资源对象、老版本虚拟资源 | 同上 | `logging.client.file.url`、`assetIndex.url`、`DefaultAssetBase` |
 | 6 | `done` | 收尾 | — | `Message` 为「游戏文件完整」或「游戏文件已就绪（补全 N 个文件）」 |
 
 细节：
