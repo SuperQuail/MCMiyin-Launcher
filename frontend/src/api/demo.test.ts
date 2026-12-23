@@ -5,10 +5,12 @@ import {
   compareVersions,
   createDemoApi,
   DEMO_GAME_VERSIONS,
+  DEMO_LAUNCH_LINES,
   DEMO_RELEASES,
   selectLatestRelease,
 } from "./demo";
 import { fileNameFromPath, fileNameFromUrl, isHttpUrl } from "./download";
+import { shouldOpenCrash } from "./launch";
 import {
   BACKGROUND_CUSTOM,
   BACKGROUND_RANDOM,
@@ -23,6 +25,8 @@ import {
   normalizeSettings,
   type DownloadTask,
   type InstallProgress,
+  type LaunchDone,
+  type LaunchLogEvent,
 } from "./types";
 import { filterGameVersions, matchesGameFilter } from "./versions";
 
@@ -593,5 +597,138 @@ describe("演示后端：下载任务", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("演示后端：启动游戏", () => {
+  it("启动：按时间推日志，正常结束时推 launch:done，日志缓冲可补齐", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = createDemoApi();
+      const lines: LaunchLogEvent[] = [];
+      const dones: LaunchDone[] = [];
+      api.onLaunchLog((event) => lines.push(event));
+      api.onLaunchDone((event) => dones.push(event));
+
+      await api.launchInstance("1.20.1-fabric");
+      // 第一行立刻推出去，日志窗口一打开就有东西看
+      expect(lines).toHaveLength(1);
+      expect(dones).toHaveLength(0);
+
+      await vi.advanceTimersByTimeAsync(3000);
+
+      expect(lines).toHaveLength(DEMO_LAUNCH_LINES.length + 1);
+      expect(lines.every((item) => item.instance_id === "1.20.1-fabric")).toBe(true);
+      // 日志里带上选中账号的名字
+      expect(lines.some((item) => item.line.includes("Setting user: Miyin"))).toBe(true);
+
+      expect(dones).toHaveLength(1);
+      expect(dones[0].exit_code).toBe(0);
+      expect(dones[0].launched).toBe(true);
+      expect(dones[0].crashed).toBe(false);
+      expect(dones[0].user_stopped).toBe(false);
+      expect(shouldOpenCrash(dones[0])).toBe(false);
+
+      // 后挂载的日志窗口用 GetLaunchLog 补齐早期日志
+      const buffer = await api.getLaunchLog("1.20.1-fabric");
+      expect(buffer).toHaveLength(lines.length);
+      expect(buffer[0]).toBe(lines[0].line);
+      expect(buffer[buffer.length - 1]).toBe(lines[lines.length - 1].line);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("测试模式启动：第一行带 --demo 标记", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = createDemoApi();
+      const lines: string[] = [];
+      api.onLaunchLog((event) => lines.push(event.line));
+
+      await api.testGame("1.20.1-fabric");
+      expect(lines[0]).toContain("--demo");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("结束进程：推 user_stopped 的结束事件，之后不再推日志，也不算崩溃", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = createDemoApi();
+      const lines: string[] = [];
+      const dones: LaunchDone[] = [];
+      api.onLaunchLog((event) => lines.push(event.line));
+      api.onLaunchDone((event) => dones.push(event));
+
+      await api.launchInstance("1.20.1-fabric");
+      await vi.advanceTimersByTimeAsync(200);
+      await api.stopLaunch("1.20.1-fabric");
+
+      expect(dones).toHaveLength(1);
+      expect(dones[0].user_stopped).toBe(true);
+      expect(dones[0].crashed).toBe(false);
+      // 用户自己结束的进程不弹崩溃窗口
+      expect(shouldOpenCrash(dones[0])).toBe(false);
+
+      const count = lines.length;
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(lines).toHaveLength(count);
+      expect(dones).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("名字以 crash 开头的实例会崩溃并带崩溃报告", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = createDemoApi();
+      const dones: LaunchDone[] = [];
+      api.onLaunchDone((event) => dones.push(event));
+
+      // 装一个名字以 crash 开头的版本（demo 装完会在实例列表里加 `vanilla-<版本>`）
+      await api.installVersion("crash-demo");
+      await vi.advanceTimersByTimeAsync(5000);
+      expect((await api.listInstances()).some((item) => item.id === "vanilla-crash-demo")).toBe(true);
+
+      await api.launchInstance("vanilla-crash-demo");
+      await vi.advanceTimersByTimeAsync(4000);
+
+      expect(dones).toHaveLength(1);
+      expect(dones[0].crashed).toBe(true);
+      expect(dones[0].exit_code).toBe(1);
+      expect(dones[0].user_stopped).toBe(false);
+      expect(dones[0].reason).toContain("异常退出");
+      expect(dones[0].crash_report).toContain("Minecraft Crash Report");
+      expect(dones[0].crash_report_path).toContain("crash-reports");
+      expect(shouldOpenCrash(dones[0])).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("重复启动同一个实例会报错；没在跑时结束进程也会报错", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = createDemoApi();
+      await expect(api.stopLaunch("1.20.1-fabric")).rejects.toThrow();
+      await expect(api.launchInstance("nope")).rejects.toThrow();
+
+      await api.launchInstance("1.20.1-fabric");
+      await expect(api.launchInstance("1.20.1-fabric")).rejects.toThrow();
+      // 另一个实例可以同时启动
+      await expect(api.launchInstance("1.19.2-forge")).resolves.toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("生成启动脚本返回保存路径；实例不存在时报错", async () => {
+    const api = createDemoApi();
+    const path = await api.generateLaunchScript("1.20.1-fabric");
+    expect(path).toContain("启动脚本-1.20.1-fabric.bat");
+    await expect(api.generateLaunchScript("nope")).rejects.toThrow();
   });
 });

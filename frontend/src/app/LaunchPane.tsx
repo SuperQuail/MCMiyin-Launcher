@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { DECOR, loaderIcon } from "../api/art";
 import { api } from "../api/bridge";
 import { cycleInstanceId, instanceSubtitle, pickLatestReleaseVersion } from "../api/instances";
+import { isLaunching } from "../api/launch";
 import { errorText, useAppState } from "../state/AppState";
 import { Button } from "../ui";
 import { Icon } from "./icons";
@@ -10,9 +11,9 @@ import { Icon } from "./icons";
 /**
  * 右下角悬浮的启动区（对齐 HMCL `MainPage` 的 `launchPane`）。
  *
- * - 左边大按钮：选中了实例就是「启动游戏」（副标题是实例名）；没选实例是
- *   「开始游戏」—— 点了自动安装最新的正式版（对齐 HMCL `launchNoGame`），
- *   安装中显示「安装游戏」。启动引擎尚未接入，有实例时点击只提示「功能开发中」。
+ * - 左边大按钮：选中了实例就是「启动游戏」（副标题是实例名），点了调 `LaunchInstance`；
+ *   没选实例是「开始游戏」—— 点了自动安装最新的正式版（对齐 HMCL `launchNoGame`），
+ *   装完自动选中并启动；安装中显示「安装游戏」。
  * - 右边箭头按钮：展开实例选择菜单（对齐 HMCL `GameListPopupMenu`）。
  * - 滚轮在启动区上滚动按实例顺序循环切换；右键同样展开实例选择菜单。
  *
@@ -25,6 +26,7 @@ export function LaunchPane() {
   const box = useRef<HTMLDivElement | null>(null);
   const instance = app.selectedInstance;
   const installing = app.install?.status === "running";
+  const launching = isLaunching(instance ? app.launches[instance.id] : undefined);
 
   // 菜单打开时：点外面 / Esc 关闭
   useEffect(() => {
@@ -63,7 +65,7 @@ export function LaunchPane() {
 
   const launch = useCallback(async () => {
     if (instance) {
-      app.notify("info", "功能开发中");
+      void app.launchInstance(instance.id);
       return;
     }
     // 已经在装：把安装弹窗叫回来，别重复发起
@@ -140,7 +142,7 @@ export function LaunchPane() {
           <Button
             variant="primary"
             size="lg"
-            loading={picking}
+            loading={picking || launching}
             title={instance ? undefined : "安装并启动最新正式版游戏"}
             onClick={() => void launch()}
           >

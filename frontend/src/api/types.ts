@@ -278,6 +278,67 @@ export interface InstallCanceled {
   version: string;
 }
 
+/** `launch:log` 的载荷：游戏进程输出的一行日志。 */
+export interface LaunchLogEvent {
+  instance_id: string;
+  line: string;
+}
+
+/** `launch:done` 的载荷：一次启动的结局。 */
+export interface LaunchDone {
+  instance_id: string;
+  exit_code: number;
+  /** 进程是否真的起来了（false = 还没进游戏就退了）。 */
+  launched: boolean;
+  crashed: boolean;
+  /** 用户主动结束进程（这种情况不算崩溃）。 */
+  user_stopped: boolean;
+  crash_report_path: string;
+  crash_report: string;
+  /** 崩溃原因（后端分析出来的那一句）；正常退出时是空串。 */
+  reason: string;
+}
+
+/** `launch:error` 的载荷：启动过程中的错误。 */
+export interface LaunchErrorEvent {
+  instance_id: string;
+  error: string;
+}
+
+/** `launch:log` 归一化：字段缺失时补缺省值。 */
+export function normalizeLaunchLog(raw: unknown): LaunchLogEvent {
+  const value = (raw ?? {}) as Partial<LaunchLogEvent>;
+  return {
+    instance_id: String(value.instance_id ?? ""),
+    line: String(value.line ?? ""),
+  };
+}
+
+/** `launch:done` 归一化：字段缺失 / 非布尔时补缺省值。 */
+export function normalizeLaunchDone(raw: unknown): LaunchDone {
+  const value = (raw ?? {}) as Partial<LaunchDone>;
+  const exitCode = Number(value.exit_code);
+  return {
+    instance_id: String(value.instance_id ?? ""),
+    exit_code: Number.isFinite(exitCode) ? exitCode : 0,
+    launched: value.launched === true,
+    crashed: value.crashed === true,
+    user_stopped: value.user_stopped === true,
+    crash_report_path: String(value.crash_report_path ?? ""),
+    crash_report: String(value.crash_report ?? ""),
+    reason: String(value.reason ?? ""),
+  };
+}
+
+/** `launch:error` 归一化。 */
+export function normalizeLaunchError(raw: unknown): LaunchErrorEvent {
+  const value = (raw ?? {}) as Partial<LaunchErrorEvent>;
+  return {
+    instance_id: String(value.instance_id ?? ""),
+    error: String(value.error ?? ""),
+  };
+}
+
 /** 一个下载任务的状态。 */
 export type DownloadStatus = "pending" | "running" | "paused" | "completed" | "failed" | "canceled";
 
@@ -402,6 +463,17 @@ export interface LauncherApi {
   /** 取消正在进行的安装（会等安装 goroutine 收尾后返回）；没有任务时 reject。 */
   cancelInstall(): Promise<void>;
 
+  /** 启动实例（缺账号 / 缺 Java / 缺文件 / 已在运行时 reject）。 */
+  launchInstance(instanceId: string): Promise<void>;
+  /** 测试模式启动（游戏参数带 `--demo`）。 */
+  testGame(instanceId: string): Promise<void>;
+  /** 结束正在运行的实例进程；没有在跑时 reject。 */
+  stopLaunch(instanceId: string): Promise<void>;
+  /** 生成启动脚本（弹保存对话框），返回保存路径；用户取消返回空串。 */
+  generateLaunchScript(instanceId: string): Promise<string>;
+  /** 取该实例当前会话的日志行缓冲（后挂载的日志窗口用它补齐早期日志）。 */
+  getLaunchLog(instanceId: string): Promise<string[]>;
+
   /** 当前全部下载任务（多线程下载器）。 */
   listDownloads(): Promise<DownloadTask[]>;
   /** 打开保存对话框挑一个保存路径；用户取消返回空串。 */
@@ -428,6 +500,12 @@ export interface LauncherApi {
   onInstallCanceled(handler: (event: InstallCanceled) => void): () => void;
   /** 订阅下载任务变化；返回退订函数。 */
   onDownloadUpdate(handler: (task: DownloadTask) => void): () => void;
+  /** 订阅游戏日志；返回退订函数。 */
+  onLaunchLog(handler: (event: LaunchLogEvent) => void): () => void;
+  /** 订阅游戏退出 / 崩溃；返回退订函数。 */
+  onLaunchDone(handler: (event: LaunchDone) => void): () => void;
+  /** 订阅启动失败；返回退订函数。 */
+  onLaunchError(handler: (event: LaunchErrorEvent) => void): () => void;
 
   /** 窗口按钮（无边框窗口自己画标题栏）。演示模式下是空操作。 */
   windowMinimise(): void;

@@ -2,7 +2,7 @@
 
 > 目标：用 **Go 后端 + React 前端**，按 HMCL 的功能与界面布局，结合 HSCL（SC2 弥音启动器）的控件层与弥音美术资产，做一个我们自己的 Minecraft 启动器，并带**启动器内自定义鼠标指针**。
 >
-> 状态：**基础功能补齐阶段**（M1 外壳、M2 配置/实例/账号、M3 多线程下载与原版安装已完成，下一步 M4 启动）。
+> 状态：**基础功能补齐阶段**（M1 外壳、M2 配置/实例/账号、M3 多线程下载与原版安装、M4 启动（后端 + 接线 + 日志/崩溃窗口）已完成）。
 
 **开发总约定（所有参与者必读，完整版见仓库根目录 `AGENTS.md`）**：当前处于基础功能补齐阶段，除「特定要求」外，所有后端实现与前端 UI 逻辑都必须尽可能复刻 HMCL（`reference/HMCL/` 为只读参考：先查 HMCL 怎么写再写；包结构、数据流、版本解析规则、筛选取值/默认值、页面结构、弹窗流程、中文文案都对齐 HMCL 的 `HMCLCore/`、`HMCL/` 与 `I18N_zh_Hans.properties`）。HMCL 的 GPL 代码只按行为重写、不复制；JavaFX 控件用 HSCL React 控件层重绘。我们的特定要求（Go+React/Wails、HSCL 控件与弥音美术、固定夜间调色/实色顶栏、背景不模糊、首页仅背景、方形头像、自定义指针、背景池、隐藏 `.miyin/` 设置、`.minecraft` 对齐 HMCL、远程更新对齐 HSCL 且默认只接收发行版、多线程下载器默认启用可配置并支持自定义链接与暂停/恢复/重新下载、下载页版本默认筛选正式版、不使用 HMCL logo 与星际争霸素材、文案精简、QuailEgg 发布）优先于 HMCL 原行为。
 
@@ -197,15 +197,24 @@ MinecraftMiYinLauncher/
 - **验收**：能下载并安装一个原版版本（如 1.20.1），目录结构与官方启动器兼容。
 
 ### M4 · 启动
-1. `internal/java`：Windows 注册表与常见路径扫描 Java，解析版本（支持 MC 对应的 Java 版本要求）。
-2. `internal/launch`：
-   - 合并 `inheritsFrom` 链与版本补丁，产出 classpath（去重、规则过滤）；
-   - natives 目录解压、`java.library.path`；
-   - 占位符替换（含 `${classpath_separator}`、特性开关 `--demo` 等）；
-   - JVM 参数 / 游戏参数 / 内存参数装配；
-   - 启动进程，stdout/stderr 进日志窗口，退出码处理；崩溃时解析 crash-report 并弹出崩溃窗口（配 `miyin/cry.png`）。
-3. 日志窗口（实时 tail）+ 启动前校验（缺失库/文件则提示并补全）。
-- **验收**：用离线账号启动原版进入主菜单；日志与崩溃提示可见。
+> 状态：**后端已完成**（`internal/java`、`internal/launch`、`app.go` 绑定与事件、`docs/LAUNCH.md`）；
+> 已完成（后端 `internal/java`、`internal/launch` + 前端接线 + 日志窗口/崩溃窗口；事件契约见 `docs/LAUNCH.md` §7；已真机实测 1.7.10 离线启动进游戏）。
+
+1. ✅ `internal/java`：Windows 注册表（`reg query`，只用标准库）与常见路径扫描 Java，解析版本与架构
+   （release 文件 → `java -version`），按游戏要求的 Java 主版本选择（精确匹配、多版本取最高、
+   自定义路径优先且不静默替换）。
+2. ✅ `internal/launch`：
+   - ✅ 合并 `inheritsFrom` 链（深度上限 16，环形/缺失报错），产出 classpath（去重、规则过滤、纯 natives 库剔除）；
+   - ✅ natives 目录解压（清空重建，旧式 `natives` 映射 + 现代 `:natives-windows`，**按主机架构过滤**）、`java.library.path`；
+   - ✅ 占位符替换（含 `${classpath_separator}`、特性开关、测试模式 `--demo`、未识别占位符保持原样）；
+   - ✅ JVM 参数 / 游戏参数 / 内存参数装配（legacy `minecraftArguments` 与现代 `arguments`，`-cp` 不重复）；
+   - ✅ 启动进程（Windows 隐藏控制台窗口）、stdout/stderr 合并成逐行日志、退出码处理；
+   - ✅ 崩溃分析：找本次新生成的 `crash-reports/*.txt` 并按 7 类线索给出中文原因（`launch:done.reason`）；
+   - ✅ `GenerateScript` 生成 `.bat`（UTF-8 + `chcp 65001`，参数按 cmd 规则加引号）。
+3. ✅ 后端：日志环形缓冲（每实例 5000 行，`GetLaunchLog` 补齐早期日志）+ 启动前校验
+   （`*MissingFilesError`，报缺失数量并提示重新安装）；⏳ 前端：日志窗口（实时 tail）与崩溃窗口（配 `miyin/cry.png`）。
+- **验收**：后端可在离线账号下装配并启动原版（真机 1.7.10 目录不完整时如实报缺失文件）；
+  日志与崩溃提示的**界面**由前端按 `docs/LAUNCH.md` §7 的事件契约接入。
 
 ### M5 · 加载器、账号与内容管理
 1. `internal/modloader`：Fabric / Quilt / LegacyFabric（profile JSON 生成）、Forge / NeoForge（下载安装器并执行 `--installClient` 流程）、OptiFine；安装向导中可选加载器与版本。

@@ -9,6 +9,9 @@ import { InstallDialog } from "../views/download/InstallDialog";
 import { HomeView } from "../views/home/HomeView";
 import { InstanceView } from "../views/instance/InstanceView";
 import { InstancesView } from "../views/instances/InstancesView";
+import { CrashSheet } from "../views/launch/CrashSheet";
+import { LaunchErrorSheet } from "../views/launch/LaunchErrorSheet";
+import { LaunchLogSheet } from "../views/launch/LaunchLogSheet";
 import { SettingsView } from "../views/settings/SettingsView";
 import { LaunchPane } from "./LaunchPane";
 import { Sidebar } from "./Sidebar";
@@ -92,6 +95,11 @@ export function AppShell() {
 
       {/* 安装弹窗（确认 / 进度 / 失败）：窗口级，下载页与启动区共用 */}
       <InstallDialog />
+
+      {/* 启动相关的窗口：日志 / 崩溃 / 启动失败（都挂窗口级，切页不丢） */}
+      <LaunchLogSheet />
+      <CrashSheet />
+      <LaunchErrorSheet />
 
       {/* 更新提示：启动时发现新版本自动弹一次；下载完成后弹「重启安装」 */}
       {app.updatePrompt && latest && (

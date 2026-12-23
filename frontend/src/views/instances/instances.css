@@ -172,6 +172,11 @@
   gap: 2px;
 }
 
+/* 启动中状态标签（「运行中」）别被行宽压扁 */
+.instances-row > .tag {
+  flex: none;
+}
+
 .instances-actions > .btn {
   width: 30px;
   height: 30px;

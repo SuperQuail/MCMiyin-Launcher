@@ -17,6 +17,14 @@ import { installErrorText } from "../api/installError";
 import type { InstallState } from "../api/installProgress";
 import { findInstalledInstance } from "../api/instances";
 import {
+  appendLaunchLine,
+  isLaunching,
+  launchScriptToast,
+  mergeLaunchLog,
+  shouldOpenCrash,
+  type LaunchState,
+} from "../api/launch";
+import {
   BACKGROUND_CUSTOM,
   BACKGROUND_MIYIN,
   BACKGROUND_RANDOM,
@@ -25,6 +33,7 @@ import {
   type Account,
   type DownloadTask,
   type Instance,
+  type LaunchDone,
   type Settings,
   type Staged,
   type UpdateCheck,
@@ -47,6 +56,20 @@ export interface UpdateState {
 
 /** 一次原版安装任务的状态（同一时间只允许一个在跑）；字段见 `api/installProgress.ts`。 */
 export type InstallTask = InstallState;
+
+/** 崩溃弹窗的数据（一次崩溃快照）。 */
+export interface CrashDialogData {
+  instanceId: string;
+  done: LaunchDone;
+  /** 崩溃时的日志行（弹窗里的「游戏日志」详块用）。 */
+  lines: string[];
+}
+
+/** 启动失败弹窗的数据。 */
+export interface LaunchErrorData {
+  instanceId: string;
+  error: string;
+}
 
 /** 当前要画的背景（由设置 + 随机结果 + 自定义图片一起决定）。 */
 export interface BackgroundState {
@@ -121,6 +144,29 @@ export interface AppStateValue {
   openInstallDialog: (versionId: string) => void;
   /** 关闭安装弹窗（安装本身不会被中断）。 */
   closeInstallDialog: () => void;
+
+  /** 各实例的启动会话（按 instanceId 记）。 */
+  launches: Record<string, LaunchState>;
+  /** 打开的日志窗口（实例 id）；`null` = 没开。 */
+  logDialog: string | null;
+  /** 崩溃弹窗；`null` = 没开。 */
+  crashDialog: CrashDialogData | null;
+  /** 启动失败弹窗；`null` = 没开。 */
+  launchError: LaunchErrorData | null;
+  /** 启动实例（先开日志窗口，再调后端）。 */
+  launchInstance: (instanceId: string) => Promise<void>;
+  /** 测试模式启动（游戏参数带 `--demo`）。 */
+  testGame: (instanceId: string) => Promise<void>;
+  /** 结束正在运行的实例进程。 */
+  stopLaunch: (instanceId: string) => Promise<void>;
+  /** 关掉日志窗口（不会结束进程）。 */
+  closeLogDialog: () => void;
+  /** 关掉启动失败弹窗。 */
+  dismissLaunchError: () => void;
+  /** 关掉崩溃弹窗。 */
+  dismissCrash: () => void;
+  /** 生成启动脚本：成功弹路径提示，取消不提示。 */
+  generateLaunchScript: (instanceId: string) => Promise<void>;
 
   update: UpdateState;
   checkUpdate: (silent?: boolean) => Promise<void>;
@@ -210,6 +256,21 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   /** 这次安装完成后要自动选中的版本（启动区「开始游戏」发起的安装）。 */
   const autoSelectRef = useRef("");
 
+  /** 各实例的启动会话（按 instanceId 记）；ref 是为了事件回调里读到最新值。 */
+  const [launches, setLaunchesState] = useState<Record<string, LaunchState>>({});
+  const launchesRef = useRef<Record<string, LaunchState>>({});
+  const setLaunch = useCallback((instanceId: string, next: LaunchState | null) => {
+    const updated = { ...launchesRef.current };
+    if (next) updated[instanceId] = next;
+    else delete updated[instanceId];
+    launchesRef.current = updated;
+    setLaunchesState(updated);
+  }, []);
+  /** 打开的日志窗口（实例 id）。 */
+  const [logDialog, setLogDialog] = useState<string | null>(null);
+  const [crashDialog, setCrashDialog] = useState<CrashDialogData | null>(null);
+  const [launchError, setLaunchError] = useState<LaunchErrorData | null>(null);
+
   /** 设置的最新值：连续两次 patch 之间不能靠旧的闭包值。 */
   const settingsRef = useRef(settings);
   const applySettings = useCallback((next: Settings) => {
@@ -285,20 +346,159 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     }
   }, [notify]);
 
-  /** 装完之后选中刚装好的那个实例（刷新一次实例列表再挑）。 */
+  /** 装完之后选中刚装好的那个实例（刷新一次实例列表再挑）；返回它的 id。 */
   const selectInstalled = useCallback(
-    async (versionId: string) => {
+    async (versionId: string): Promise<string> => {
       try {
         const list = await api.listInstances();
         setInstances(list ?? []);
         const target = findInstalledInstance(list ?? [], versionId);
-        if (target) await patchSettings({ selected_instance: target.id });
+        if (!target) return "";
+        await patchSettings({ selected_instance: target.id });
+        return target.id;
       } catch (error) {
         notify("error", "读取实例列表失败：" + errorText(error));
+        return "";
       }
     },
     [notify, patchSettings],
   );
+
+  /**
+   * 启动一个实例（`test` 为真走测试模式）。
+   *
+   * 先落「启动中」并**立刻打开日志窗口**（窗口里先显示「正在启动…」），再调后端；
+   * 后端 reject（缺账号 / 缺 Java / 缺文件 / 已在运行）时弹「启动失败」。
+   * 后端立刻返回之后补拉一次 `GetLaunchLog`，把挂载前就吐出来的行合并进来。
+   */
+  const runLaunch = useCallback(
+    async (instanceId: string, test: boolean) => {
+      if (isLaunching(launchesRef.current[instanceId])) return;
+      setLaunch(instanceId, { instanceId, lines: [], status: "starting", exitCode: null });
+      setLogDialog(instanceId);
+      try {
+        if (test) await api.testGame(instanceId);
+        else await api.launchInstance(instanceId);
+      } catch (error) {
+        const message = errorText(error);
+        setLaunch(instanceId, {
+          instanceId,
+          lines: [],
+          status: "failed",
+          exitCode: null,
+          error: message,
+        });
+        // 没起来就没有日志可看：关掉日志窗口，直接弹启动失败
+        setLogDialog((current) => (current === instanceId ? null : current));
+        setLaunchError({ instanceId, error: message });
+        return;
+      }
+      // 补齐早期日志：后端缓冲是整段会话的权威副本
+      try {
+        const remote = await api.getLaunchLog(instanceId);
+        const prev = launchesRef.current[instanceId];
+        if (!prev || remote.length === 0) return;
+        const merged = mergeLaunchLog(prev.lines, remote);
+        if (merged.length === prev.lines.length) return;
+        setLaunch(instanceId, { ...prev, lines: merged });
+      } catch {
+        // 补日志失败不影响事件流
+      }
+    },
+    [setLaunch],
+  );
+
+  const launchInstance = useCallback(
+    (instanceId: string) => runLaunch(instanceId, false),
+    [runLaunch],
+  );
+
+  const testGame = useCallback((instanceId: string) => runLaunch(instanceId, true), [runLaunch]);
+
+  const stopLaunch = useCallback(
+    async (instanceId: string) => {
+      try {
+        await api.stopLaunch(instanceId);
+      } catch (error) {
+        notify("error", "结束游戏进程失败：" + errorText(error));
+      }
+    },
+    [notify],
+  );
+
+  const generateLaunchScript = useCallback(
+    async (instanceId: string) => {
+      try {
+        const path = await api.generateLaunchScript(instanceId);
+        // 空串 = 用户在保存对话框里点了取消，不提示
+        if (!path) return;
+        notify("success", launchScriptToast(path));
+      } catch (error) {
+        notify("error", "生成启动脚本失败：" + errorText(error));
+      }
+    },
+    [notify],
+  );
+
+  const closeLogDialog = useCallback(() => setLogDialog(null), []);
+  const dismissLaunchError = useCallback(() => setLaunchError(null), []);
+  const dismissCrash = useCallback(() => setCrashDialog(null), []);
+
+  // 启动事件：日志 / 结束 / 错误都由后端推过来（哪怕日志窗口已经关掉也在听）
+  useEffect(() => {
+    const offLog = api.onLaunchLog((event) => {
+      if (!event.instance_id) return;
+      const prev = launchesRef.current[event.instance_id];
+      const base: LaunchState = prev ?? {
+        instanceId: event.instance_id,
+        lines: [],
+        status: "starting",
+        exitCode: null,
+      };
+      setLaunch(event.instance_id, {
+        ...base,
+        lines: appendLaunchLine(base.lines, event.line),
+        // 收到第一条日志就算跑起来了
+        status: base.status === "starting" ? "running" : base.status,
+      });
+    });
+    const offDone = api.onLaunchDone((event) => {
+      const id = event.instance_id;
+      const prev = launchesRef.current[id];
+      const lines = prev?.lines ?? [];
+      const crashed = shouldOpenCrash(event);
+      setLaunch(id, {
+        instanceId: id,
+        lines,
+        status: crashed ? "crashed" : "exited",
+        exitCode: event.exit_code,
+        done: event,
+      });
+      if (!crashed) return;
+      // 崩溃：关掉日志窗口，弹崩溃窗口（对齐 HMCL GameCrashWindow）
+      setLogDialog((current) => (current === id ? null : current));
+      setCrashDialog({ instanceId: id, done: event, lines });
+    });
+    const offError = api.onLaunchError((event) => {
+      const id = event.instance_id;
+      if (!id) return;
+      const prev = launchesRef.current[id];
+      setLaunch(id, {
+        instanceId: id,
+        lines: prev?.lines ?? [],
+        status: "failed",
+        exitCode: null,
+        error: event.error,
+      });
+      setLogDialog((current) => (current === id ? null : current));
+      setLaunchError({ instanceId: id, error: event.error });
+    });
+    return () => {
+      offLog();
+      offDone();
+      offError();
+    };
+  }, [setLaunch]);
 
   /**
    * 把当前安装记录落到「已取消」。
@@ -452,13 +652,18 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         stageProgress: base?.stageProgress ?? {},
         status: "completed",
       });
-      // 从启动区「开始游戏」发起的安装：装完自动选中新实例
+      // 从启动区「开始游戏」发起的安装：装完自动选中新实例并启动（对齐 HMCL launchNoGame）
       const autoSelect = autoSelectRef.current === event.version;
       autoSelectRef.current = "";
-      notify("success", autoSelect ? "已安装 " + event.version + "，启动功能开发中" : "安装完成");
+      notify("success", autoSelect ? "已安装 " + event.version : "安装完成");
       // 装完就能在实例页看到：刷一遍实例与账号
       void refresh();
-      if (autoSelect) void selectInstalled(event.version);
+      if (autoSelect) {
+        void (async () => {
+          const id = await selectInstalled(event.version);
+          if (id) await runLaunch(id, false);
+        })();
+      }
     });
     const offError = api.onInstallError((event) => {
       const base = sameInstall(installRef.current, event.version);
@@ -486,7 +691,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       offError();
       offCanceled();
     };
-  }, [applyInstall, markInstallCanceled, notify, refresh, selectInstalled]);
+  }, [applyInstall, markInstallCanceled, notify, refresh, runLaunch, selectInstalled]);
 
   const startInstall = useCallback(
     async (versionId: string, options?: { select?: boolean }) => {
@@ -819,6 +1024,17 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       installDialog,
       openInstallDialog,
       closeInstallDialog,
+      launches,
+      logDialog,
+      crashDialog,
+      launchError,
+      launchInstance,
+      testGame,
+      stopLaunch,
+      closeLogDialog,
+      dismissLaunchError,
+      dismissCrash,
+      generateLaunchScript,
       update: { check, staged, progress, logs, checking, downloading },
       checkUpdate,
       downloadUpdate,
@@ -866,6 +1082,17 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       installDialog,
       openInstallDialog,
       closeInstallDialog,
+      launches,
+      logDialog,
+      crashDialog,
+      launchError,
+      launchInstance,
+      testGame,
+      stopLaunch,
+      closeLogDialog,
+      dismissLaunchError,
+      dismissCrash,
+      generateLaunchScript,
       check,
       staged,
       progress,

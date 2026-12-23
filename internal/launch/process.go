@@ -1,0 +1,389 @@
+package launch
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+// 日志与崩溃分析相关的常量。
+const (
+	// maxLogLineBytes 是单行日志的缓冲上限：超过就先把已有内容当作一行吐出去，
+	// 避免某一行特别长（比如超长的堆栈）把内存吃光。
+	maxLogLineBytes = 64 * 1024
+	// crashReportLimit 是返回给前端的 crash-report 内容上限（512KB）。
+	crashReportLimit = 512 * 1024
+	// logTailSize 是保留给崩溃分析的日志尾部行数。
+	logTailSize = 200
+)
+
+// Result 是一次启动结束后的结果，也就是 launch:done 事件的载荷。
+type Result struct {
+	InstanceID string `json:"instance_id"`
+	// ExitCode 进程退出码（被信号杀死时为 -1）。
+	ExitCode int `json:"exit_code"`
+	// Launched 日志里是否出现过「游戏确实启动起来了」的标记。
+	Launched bool `json:"launched"`
+	// Crashed 是否属于异常退出：exit_code != 0 或生成了 crash-report，且不是用户主动结束。
+	Crashed bool `json:"crashed"`
+	// UserStopped 是否是用户点「结束游戏」结束的（此时不弹崩溃窗）。
+	UserStopped bool `json:"user_stopped"`
+	// CrashReportPath 本次启动新生成 / 更新的最新 crash-report 路径；没有则为空。
+	CrashReportPath string `json:"crash_report_path"`
+	// CrashReport crash-report 的内容（最多 512KB）。
+	CrashReport string `json:"crash_report"`
+	// Reason 崩溃原因的中文精简分析（crashed=false 时为空）。
+	Reason string `json:"reason"`
+}
+
+// Sink 是启动过程的回调集合，两个回调都可以为 nil。
+//
+// OnLog 在每读到一行日志时调用（stdout 与 stderr 合并），OnDone 在进程退出、
+// 结果算好之后调用一次。
+type Sink struct {
+	OnLog  func(line string)
+	OnDone func(result Result)
+}
+
+// Session 是一次运行中的游戏进程。
+type Session struct {
+	// InstanceID 会话对应的实例 id。
+	InstanceID string
+
+	plan *Plan
+	cmd  *exec.Cmd
+	pid  int
+
+	mu       sync.Mutex
+	stopped  bool
+	launched bool
+	tail     []string
+	result   Result
+	done     chan struct{}
+}
+
+// PID 返回游戏进程的 pid（未启动时为 0）。
+func (s *Session) PID() int { return s.pid }
+
+// Done 返回一个在会话完全结束（结果已算好、OnDone 已回调）后关闭的 channel。
+func (s *Session) Done() <-chan struct{} { return s.done }
+
+// Result 返回会话结束后的结果；会话还没结束时返回零值。
+func (s *Session) Result() Result {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.result
+}
+
+// Stop 结束这个会话的进程（用户主动点「结束游戏」）。
+//
+// 被 Stop 结束的会话在 launch:done 里带 user_stopped=true、crashed=false，
+// 前端据此不弹崩溃窗。重复调用与进程已退出时都是安全的。
+func (s *Session) Stop() {
+	select {
+	case <-s.done:
+		return // 已经结束了，不要再把结果改写成「用户结束」
+	default:
+	}
+
+	s.mu.Lock()
+	if s.stopped {
+		s.mu.Unlock()
+		return
+	}
+	s.stopped = true
+	s.mu.Unlock()
+
+	if s.cmd != nil && s.cmd.Process != nil {
+		_ = s.cmd.Process.Kill()
+	}
+}
+
+// Start 启动游戏进程并立刻返回（进程的等待与日志读取在后台 goroutine 里做）。
+//
+// stdout 与 stderr 合并成逐行日志交给 sink.OnLog；进程退出后算出 Result 交给
+// sink.OnDone。ctx 被取消时进程会被杀掉（启动器退出时的兜底）。
+func Start(ctx context.Context, plan *Plan, sink Sink) (*Session, error) {
+	if plan == nil {
+		return nil, errors.New("launch: 缺少启动方案")
+	}
+	if strings.TrimSpace(plan.Java.Path) == "" {
+		return nil, errors.New("launch: 未指定 Java 可执行文件")
+	}
+	if plan.MainClass == "" {
+		return nil, errors.New("launch: 缺少主类")
+	}
+
+	cmd := exec.CommandContext(ctx, plan.Java.Path, plan.Arguments...)
+	cmd.Dir = plan.GameDir
+	hideWindow(cmd)
+
+	s := &Session{
+		InstanceID: plan.InstanceID,
+		plan:       plan,
+		cmd:        cmd,
+		done:       make(chan struct{}),
+	}
+
+	writer := newLineWriter(func(line string) {
+		s.addLog(line)
+		if sink.OnLog != nil {
+			sink.OnLog(line)
+		}
+	})
+	cmd.Stdout = writer
+	cmd.Stderr = writer
+
+	// 启动前记下 crash-reports 的状态，退出后靠它找出「本次新生成」的报告。
+	before := snapshotCrashReports(plan.GameDir)
+
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("启动进程失败：%v", err)
+	}
+	s.pid = cmd.Process.Pid
+
+	go s.wait(writer, sink, before)
+	return s, nil
+}
+
+// wait 等进程退出，然后算结果、回调 sink.OnDone。
+func (s *Session) wait(writer *lineWriter, sink Sink, before map[string]fileStamp) {
+	defer close(s.done)
+
+	_ = s.cmd.Wait()
+	// 把最后一行（没有换行结尾的）也吐出去。
+	writer.Flush()
+
+	exitCode := 0
+	if s.cmd.ProcessState != nil {
+		exitCode = s.cmd.ProcessState.ExitCode()
+	} else {
+		exitCode = -1
+	}
+
+	s.mu.Lock()
+	stopped := s.stopped
+	launched := s.launched
+	tail := strings.Join(s.tail, "\n")
+	s.mu.Unlock()
+
+	result := Result{
+		InstanceID:  s.InstanceID,
+		ExitCode:    exitCode,
+		Launched:    launched,
+		UserStopped: stopped,
+	}
+
+	reportPath, report := findCrashReport(s.plan.GameDir, before)
+	result.CrashReportPath = reportPath
+	result.CrashReport = report
+
+	if stopped {
+		// 用户主动结束：不算崩溃，也不给崩溃原因。
+		result.Crashed = false
+		result.Reason = ""
+	} else {
+		result.Crashed = exitCode != 0 || reportPath != ""
+		if result.Crashed {
+			result.Reason = AnalyzeCrash(report, tail, exitCode)
+		}
+	}
+
+	s.mu.Lock()
+	s.result = result
+	s.mu.Unlock()
+
+	if sink.OnDone != nil {
+		sink.OnDone(result)
+	}
+}
+
+// addLog 记录一行日志：判断是否「真的启动过」，并把最近若干行留在尾部供崩溃分析。
+func (s *Session) addLog(line string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.launched && looksLaunched(line) {
+		s.launched = true
+	}
+	s.tail = append(s.tail, line)
+	if len(s.tail) > logTailSize {
+		// 保留最近的 logTailSize 行。
+		s.tail = append(s.tail[:0], s.tail[len(s.tail)-logTailSize:]...)
+	}
+}
+
+// logTail 返回尾部日志（用于单测与调试）。
+func (s *Session) logTail() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return strings.Join(s.tail, "\n")
+}
+
+// ---------- 日志按行切分 ----------
+
+// lineWriter 把进程输出切成一行行文本。
+//
+// stdout 与 stderr 都写进同一个 lineWriter（os/exec 会各自起一个 goroutine 拷贝，
+// 所以这里用互斥锁串行化），这样两路输出天然合并成一条日志流，对齐 HMCL
+// 日志窗口「stdout/stderr 混在一起按时间排列」的效果。
+type lineWriter struct {
+	mu     sync.Mutex
+	buf    []byte
+	onLine func(string)
+}
+
+// newLineWriter 创建一个按行回调的 writer。
+func newLineWriter(onLine func(string)) *lineWriter {
+	return &lineWriter{onLine: onLine}
+}
+
+// Write 把 p 追加进缓冲，并按换行切成整行回调出去。
+func (w *lineWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	w.buf = append(w.buf, p...)
+	for {
+		idx := bytes.IndexByte(w.buf, '\n')
+		if idx < 0 {
+			// 没有换行：如果缓冲已经很大（超长行），先当作一行吐出去。
+			if len(w.buf) >= maxLogLineBytes {
+				w.emit(string(w.buf))
+				w.buf = w.buf[:0]
+			}
+			return len(p), nil
+		}
+		line := string(w.buf[:idx])
+		w.buf = append(w.buf[:0], w.buf[idx+1:]...)
+		w.emit(line)
+	}
+}
+
+// Flush 把缓冲里剩下的半行吐出去（进程退出后调用）。
+func (w *lineWriter) Flush() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(w.buf) == 0 {
+		return
+	}
+	line := string(w.buf)
+	w.buf = w.buf[:0]
+	w.emit(line)
+}
+
+// emit 去掉行尾的 \r（Windows 换行）后回调；回调在持锁状态下进行，
+// 保证日志顺序与读到的顺序一致。
+func (w *lineWriter) emit(line string) {
+	line = strings.TrimRight(line, "\r")
+	if w.onLine != nil {
+		w.onLine(line)
+	}
+}
+
+// ---------- 是否真的启动过 ----------
+
+// launchMarkers 是「游戏确实起来了」的日志标记（小写比较），对齐 HMCL 的日志判断思路：
+// 现代版本看声音引擎 / 纹理图集，老版本看 LWJGL 版本与 Setting user。
+var launchMarkers = []string{
+	"sound engine started",
+	"created: ",
+	"lwjgl version",
+	"setting user:",
+	"started on ",
+	"openal initialized",
+}
+
+// looksLaunched 判断一行日志是不是「游戏确实启动起来了」的标记。
+func looksLaunched(line string) bool {
+	lower := strings.ToLower(line)
+	for _, marker := range launchMarkers {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// ---------- crash-report 发现 ----------
+
+// fileStamp 是文件的状态快照（修改时间 + 大小），用来判断文件是否被改写过。
+type fileStamp struct {
+	modTime time.Time
+	size    int64
+}
+
+// snapshotCrashReports 记录 <gameDir>/crash-reports 下每个文件的状态。
+func snapshotCrashReports(gameDir string) map[string]fileStamp {
+	dir := filepath.Join(gameDir, "crash-reports")
+	out := make(map[string]fileStamp)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return out
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		out[entry.Name()] = fileStamp{modTime: info.ModTime(), size: info.Size()}
+	}
+	return out
+}
+
+// findCrashReport 找出本次启动新生成 / 更新过的最新 crash-report，并读出内容。
+//
+// 没有就返回空字符串（这是常态：正常退出、或者游戏根本没跑到写 crash-report 的阶段）。
+func findCrashReport(gameDir string, before map[string]fileStamp) (path, content string) {
+	dir := filepath.Join(gameDir, "crash-reports")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", ""
+	}
+
+	type candidate struct {
+		path    string
+		modTime time.Time
+	}
+	found := make([]candidate, 0, 2)
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".txt") {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		stamp := fileStamp{modTime: info.ModTime(), size: info.Size()}
+		if old, ok := before[entry.Name()]; ok && old == stamp {
+			// 内容和启动前一样：不是这次写出来的。
+			continue
+		}
+		found = append(found, candidate{path: filepath.Join(dir, entry.Name()), modTime: info.ModTime()})
+	}
+	if len(found) == 0 {
+		return "", ""
+	}
+	// 最新的排前面。
+	sort.SliceStable(found, func(i, j int) bool { return found[i].modTime.After(found[j].modTime) })
+
+	path = found[0].path
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return path, ""
+	}
+	if len(data) > crashReportLimit {
+		data = data[:crashReportLimit]
+	}
+	return path, string(data)
+}

@@ -19,6 +19,7 @@ import (
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/download"
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/game"
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/install"
+	"github.com/SuperQuail/MCMiyin-Launcher/internal/launch"
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/update"
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/version"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -42,6 +43,10 @@ type App struct {
 	installing    string
 	installCancel context.CancelFunc
 	installDone   chan struct{}
+
+	// launches 保存每个实例的启动会话（运行中或最近一次）与它的日志环形缓冲。
+	launchesMu sync.Mutex
+	launches   map[string]*launchEntry
 }
 
 // NewApp 构造应用对象，供 main.go 在 wails.Run 前调用。
@@ -52,6 +57,12 @@ func NewApp() *App {
 // startup 在窗口创建后由 Wails 调用。
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
+
+	a.launchesMu.Lock()
+	if a.launches == nil {
+		a.launches = make(map[string]*launchEntry)
+	}
+	a.launchesMu.Unlock()
 
 	dataDir, err := config.DataDir()
 	if err != nil {
@@ -83,6 +94,12 @@ func (a *App) startup(ctx context.Context) {
 	a.downloader = dl
 	a.installer = install.NewInstaller(settings.GameDir, dl, install.Options{UseMirrors: settings.Network.UseMirrors})
 	a.mu.Unlock()
+
+	// 窗口关闭 / 应用退出时把还在跑的游戏进程结束掉，避免留下孤儿进程。
+	go func() {
+		<-ctx.Done()
+		a.stopAllLaunches()
+	}()
 }
 
 // emit 向前端发送事件；窗口还没就绪时直接忽略。
@@ -350,6 +367,349 @@ func (a *App) SelectAccount(id string) error {
 	}
 	a.syncSelectedAccount()
 	return nil
+}
+
+// ---------- 启动 ----------
+
+// launchEntry 是一个实例的启动会话状态：日志环形缓冲 + 正在跑的进程。
+//
+// 每个实例一份，进程退出后仍然保留（日志窗口后挂载时还能用 GetLaunchLog 补齐），
+// 下次启动同一实例时才换新的日志缓冲。
+type launchEntry struct {
+	mu sync.Mutex
+	// logs 是这个实例最近一次会话的日志环形缓冲。
+	logs *launch.LogRing
+	// session 是正在运行的会话；没在运行时为 nil。
+	session *launch.Session
+	// starting 表示进程正在创建中（已占位但还没有 session）。
+	starting bool
+	// stopRequested 表示「进程还在启动中，起来后立刻结束」。
+	stopRequested bool
+}
+
+// logRing 返回这个条目的日志缓冲（可能是 nil）。
+func (e *launchEntry) logRing() *launch.LogRing {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.logs
+}
+
+// running 判断这个条目是否有正在运行的会话（含正在启动中的）。
+func (e *launchEntry) running() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.session != nil || e.starting
+}
+
+// attach 把刚创建好的会话挂到条目上，返回「启动期间是否已经被要求结束」。
+func (e *launchEntry) attach(session *launch.Session) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.session = session
+	e.starting = false
+	return e.stopRequested
+}
+
+// finish 清掉会话占位（进程结束或启动失败后调用），日志缓冲保留。
+func (e *launchEntry) finish() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.session = nil
+	e.starting = false
+	e.stopRequested = false
+}
+
+// launchSlot 返回（必要时创建）实例对应的会话条目。
+func (a *App) launchSlot(instanceID string) *launchEntry {
+	a.launchesMu.Lock()
+	defer a.launchesMu.Unlock()
+	if a.launches == nil {
+		a.launches = make(map[string]*launchEntry)
+	}
+	entry, ok := a.launches[instanceID]
+	if !ok {
+		entry = &launchEntry{}
+		a.launches[instanceID] = entry
+	}
+	return entry
+}
+
+// lookupLaunch 取实例的会话条目，没有时返回 nil。
+func (a *App) lookupLaunch(instanceID string) *launchEntry {
+	a.launchesMu.Lock()
+	defer a.launchesMu.Unlock()
+	return a.launches[instanceID]
+}
+
+// LaunchInstance 启动指定实例。
+//
+// 同步阶段把能提前发现的问题都查出来（实例是否存在、账号、Java、必要文件、是否已在运行），
+// 失败直接返回带中文说明的 error；校验通过后**异步**启动进程并立刻返回 nil。
+// 启动过程通过 launch:log / launch:done / launch:error 事件通知前端。
+func (a *App) LaunchInstance(instanceID string) error {
+	return a.launchInstance(instanceID, false)
+}
+
+// TestGame 以 HMCL 的「测试游戏」模式启动实例：游戏参数追加 --demo，
+// 其余流程（校验、事件、日志）与 LaunchInstance 完全一致。
+func (a *App) TestGame(instanceID string) error {
+	return a.launchInstance(instanceID, true)
+}
+
+// launchInstance 是 LaunchInstance / TestGame 的共同实现。
+func (a *App) launchInstance(instanceID string, testMode bool) error {
+	id, err := a.checkInstanceID(instanceID)
+	if err != nil {
+		return err
+	}
+
+	entry := a.launchSlot(id)
+	if entry.running() {
+		return errors.New("该实例已在运行")
+	}
+
+	// Java 与必要文件的校验都在 Prepare 里，同步返回错误。
+	plan, err := a.prepareLaunch(id, testMode)
+	if err != nil {
+		return err
+	}
+
+	ring := launch.NewLogRing(launch.DefaultLogCapacity)
+
+	entry.mu.Lock()
+	if entry.session != nil || entry.starting {
+		entry.mu.Unlock()
+		return errors.New("该实例已在运行")
+	}
+	entry.starting = true
+	entry.stopRequested = false
+	entry.logs = ring
+	entry.mu.Unlock()
+
+	go func() {
+		session, err := launch.Start(a.baseCtx(), plan, launch.Sink{
+			OnLog: func(line string) {
+				ring.Add(line)
+				a.emit("launch:log", map[string]string{
+					"instance_id": id,
+					"line":        line,
+				})
+			},
+			OnDone: func(result launch.Result) {
+				// 先腾出「运行中」占位再发事件：前端收到 launch:done 后立刻再次启动
+				// 同一实例时不会被误判成「该实例已在运行」。
+				entry.finish()
+				a.emit("launch:done", result)
+			},
+		})
+		if err != nil {
+			entry.finish()
+			a.emit("launch:error", map[string]string{
+				"instance_id": id,
+				"error":       err.Error(),
+			})
+			return
+		}
+		if entry.attach(session) {
+			// 进程还在创建时用户就点了「结束游戏」。
+			session.Stop()
+		}
+	}()
+
+	return nil
+}
+
+// StopLaunch 结束指定实例正在运行的游戏进程（用户主动结束）。
+//
+// 被它结束的会话在 launch:done 里带 user_stopped=true、crashed=false，
+// 前端据此不弹崩溃窗。没有运行中的会话时返回错误。
+func (a *App) StopLaunch(instanceID string) error {
+	id := strings.TrimSpace(instanceID)
+	if id == "" {
+		return errors.New("未指定要结束的实例")
+	}
+	entry := a.lookupLaunch(id)
+	if entry == nil {
+		return errors.New("该实例没有正在运行的游戏")
+	}
+
+	entry.mu.Lock()
+	session := entry.session
+	starting := entry.starting
+	if session == nil && !starting {
+		entry.mu.Unlock()
+		return errors.New("该实例没有正在运行的游戏")
+	}
+	if session == nil {
+		// 进程还在创建中：记下来，起来之后立刻结束。
+		entry.stopRequested = true
+		entry.mu.Unlock()
+		return nil
+	}
+	entry.mu.Unlock()
+
+	session.Stop()
+	return nil
+}
+
+// GetLaunchLog 返回该实例最近一次会话的日志行（从旧到新）。
+//
+// 后端为每个实例保留最近 5000 行（环形缓冲），日志窗口后挂载时可以用它补齐
+// 启动早期已经推过 launch:log 的那些行；没有会话时返回空切片。
+func (a *App) GetLaunchLog(instanceID string) []string {
+	entry := a.lookupLaunch(strings.TrimSpace(instanceID))
+	if entry == nil {
+		return []string{}
+	}
+	ring := entry.logRing()
+	if ring == nil {
+		return []string{}
+	}
+	return ring.Lines()
+}
+
+// GenerateLaunchScript 用与 LaunchInstance 完全相同的参数装配生成启动脚本，
+// 弹保存对话框让用户选路径并写盘。
+//
+// 返回保存路径；用户取消时返回空字符串（nil error）。
+func (a *App) GenerateLaunchScript(instanceID string) (string, error) {
+	id, err := a.checkInstanceID(instanceID)
+	if err != nil {
+		return "", err
+	}
+	plan, err := a.prepareLaunch(id, false)
+	if err != nil {
+		return "", err
+	}
+	script, err := launch.GenerateScript(plan)
+	if err != nil {
+		return "", err
+	}
+	if a.ctx == nil {
+		return "", errors.New("窗口尚未就绪")
+	}
+
+	selected, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
+		Title:           "保存启动脚本",
+		DefaultFilename: "启动脚本-" + id + ".bat",
+		Filters: []runtime.FileFilter{
+			{DisplayName: "启动脚本 (*.bat)", Pattern: "*.bat"},
+		},
+	})
+	if err != nil {
+		return "", err
+	}
+	if selected == "" {
+		return "", nil
+	}
+	if err := os.WriteFile(selected, []byte(script), 0o644); err != nil {
+		return "", fmt.Errorf("写入启动脚本失败：%w", err)
+	}
+	return selected, nil
+}
+
+// stopAllLaunches 结束所有还在运行的游戏进程（应用退出时用）。
+func (a *App) stopAllLaunches() {
+	a.launchesMu.Lock()
+	entries := make([]*launchEntry, 0, len(a.launches))
+	for _, entry := range a.launches {
+		entries = append(entries, entry)
+	}
+	a.launchesMu.Unlock()
+
+	for _, entry := range entries {
+		entry.mu.Lock()
+		session := entry.session
+		if session == nil && entry.starting {
+			entry.stopRequested = true
+		}
+		entry.mu.Unlock()
+		if session != nil {
+			session.Stop()
+		}
+	}
+}
+
+// prepareLaunch 组装启动方案（Java 选择 + 必要文件校验 + 参数装配）。
+//
+// 它同时被 LaunchInstance / TestGame / GenerateLaunchScript 使用，保证三者的
+// 参数装配完全一致。
+func (a *App) prepareLaunch(instanceID string, testMode bool) (*launch.Plan, error) {
+	settings := a.GetSettings()
+	account, err := a.selectedAccount()
+	if err != nil {
+		return nil, err
+	}
+	return launch.Prepare(&launch.Options{
+		GameDir:         settings.GameDir,
+		InstanceID:      instanceID,
+		JavaPath:        settings.JavaPath,
+		MaxMemoryMB:     settings.MaxMemoryMB,
+		JVMArgs:         settings.JVMArgs,
+		Account:         launch.Account{Name: account.Name, UUID: account.UUID},
+		TestMode:        testMode,
+		LauncherVersion: version.Current(),
+	})
+}
+
+// checkInstanceID 校验实例 id 并确认实例存在，返回规范化后的 id。
+//
+// 实例存在的判据与 game.Scan 一致：<gameDir>/versions/<id>/<id>.json 存在，
+// 或 versions/ 下能扫出同 id 的实例。
+func (a *App) checkInstanceID(instanceID string) (string, error) {
+	id := strings.TrimSpace(instanceID)
+	if id == "" {
+		return "", errors.New("未指定要启动的实例")
+	}
+	if !launch.ValidInstanceID(id) {
+		return "", fmt.Errorf("实例 id %q 非法", instanceID)
+	}
+	if _, ok := a.findInstanceDir(id); !ok {
+		return "", fmt.Errorf("未找到实例 %s，请重新安装该版本", id)
+	}
+	return id, nil
+}
+
+// findInstanceDir 找实例目录：先看 versions/<id>/<id>.json，再退到 game.Scan。
+func (a *App) findInstanceDir(instanceID string) (string, bool) {
+	versionsDir := filepath.Join(a.GetSettings().GameDir, "versions")
+	dir := filepath.Join(versionsDir, instanceID)
+	if info, err := os.Stat(filepath.Join(dir, instanceID+".json")); err == nil && info.Mode().IsRegular() {
+		return dir, true
+	}
+	instances, err := game.Scan(versionsDir)
+	if err != nil {
+		return "", false
+	}
+	for _, inst := range instances {
+		if inst.ID == instanceID {
+			return inst.Path, true
+		}
+	}
+	return "", false
+}
+
+// selectedAccount 取当前选中的账号；没有账号 / 没选中时返回可操作的中文提示。
+func (a *App) selectedAccount() (auth.Account, error) {
+	accounts, err := auth.List(a.dataDir)
+	if err != nil {
+		return auth.Account{}, err
+	}
+	if len(accounts) == 0 {
+		return auth.Account{}, errors.New("尚未添加账号，请先在账号页添加离线账号")
+	}
+	for _, account := range accounts {
+		if account.Selected {
+			return account, nil
+		}
+	}
+	selected := a.GetSettings().SelectedAccount
+	for _, account := range accounts {
+		if account.ID == selected {
+			return account, nil
+		}
+	}
+	return auth.Account{}, errors.New("当前没有选中的账号，请先在账号页选择一个账号")
 }
 
 // ---------- 版本下载与安装 ----------

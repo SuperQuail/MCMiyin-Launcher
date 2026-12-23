@@ -1,0 +1,261 @@
+/* 启动相关的窗口（对齐 HMCL LogWindow / GameCrashWindow）：日志窗口、崩溃窗口、启动失败弹窗。
+ *
+ * 类名一律 `launch-*` 前缀；卡片固定长方形，内容多时内部滚动（见 AGENTS.md）。
+ */
+
+/* ---------- 日志窗口 ---------- */
+
+.sheet__card.launch-log-sheet {
+  width: min(780px, 92vw);
+  height: min(520px, 85vh);
+  max-height: none;
+}
+
+/* 内容区不整体滚：滚动留给日志区域，工具栏与底部按钮留在原位 */
+.launch-log-sheet .sheet__body {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.launch-log__bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
+
+.launch-log__bar .btn {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  font-size: 12.5px;
+  letter-spacing: 0;
+}
+
+.launch-log__status {
+  font-size: 12px;
+  color: var(--on-surface-variant);
+  font-variant-numeric: tabular-nums;
+  transition: color var(--duration) var(--ease);
+}
+
+/* 把「结束游戏进程」推到行尾 */
+.launch-log__spacer {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.launch-log__view {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 10px 12px;
+  border-radius: var(--radius-glass);
+  background: var(--glass-input);
+  box-shadow: var(--glass-highlight-soft);
+  color: var(--on-surface);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: 12px;
+  line-height: 1.65;
+  user-select: text;
+  cursor: text;
+}
+
+.launch-log__line {
+  /* 默认不换行：长行横向滚动（对齐 HMCL LogWindow 的「自动换行」关） */
+  white-space: pre;
+  min-width: max-content;
+}
+
+/* 自动换行打开：断行 + 不再横向滚动 */
+.launch-log__view--wrap .launch-log__line {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
+.launch-log__empty {
+  margin: 0;
+  color: var(--on-surface-variant);
+  font-family: inherit;
+}
+
+/* ---------- 崩溃窗口 ---------- */
+
+.sheet__card.launch-crash-sheet {
+  width: min(560px, 92vw);
+  height: min(520px, 85vh);
+  max-height: none;
+}
+
+.launch-crash-sheet .sheet__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.launch-crash__head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.launch-crash__art {
+  flex: none;
+  width: 56px;
+  height: 56px;
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+}
+
+.launch-crash__lead {
+  min-width: 0;
+}
+
+.launch-crash__hint {
+  margin: 0 0 4px;
+  font-size: 12px;
+  color: var(--on-surface-variant);
+}
+
+.launch-crash__reason {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--on-surface);
+  overflow-wrap: anywhere;
+}
+
+.launch-crash__section {
+  margin-bottom: 14px;
+}
+
+.launch-crash__section-title {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--on-surface-variant);
+}
+
+.launch-crash__info {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 6px 14px;
+  margin: 0;
+}
+
+.launch-crash__row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.launch-crash__row dt {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--on-surface-variant);
+}
+
+.launch-crash__row dd {
+  margin: 0;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--on-surface);
+  overflow-wrap: anywhere;
+}
+
+/* ---------- 可折叠的等宽详块（崩溃报告 / 游戏日志） ---------- */
+
+.launch-crash__detail {
+  margin-top: 10px;
+}
+
+.launch-crash__detail-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--on-surface-variant);
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+  transition: color var(--duration-fast) var(--ease);
+}
+
+.launch-crash__detail-title::-webkit-details-marker {
+  display: none;
+}
+
+.launch-crash__detail-title::before {
+  content: "";
+  width: 0;
+  height: 0;
+  border-left: 4.5px solid currentColor;
+  border-top: 3.5px solid transparent;
+  border-bottom: 3.5px solid transparent;
+  transition: transform var(--duration) var(--ease);
+}
+
+.launch-crash__detail[open] .launch-crash__detail-title::before {
+  transform: rotate(90deg);
+}
+
+.launch-crash__detail-title:hover {
+  color: var(--on-surface);
+}
+
+.launch-crash__detail-text {
+  margin: 8px 0 0;
+  max-height: 168px;
+  padding: 10px 12px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: var(--radius-xs);
+  background: var(--glass-input);
+  color: var(--on-surface-variant);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: 11.5px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  user-select: text;
+  cursor: text;
+}
+
+/* ---------- 启动失败弹窗 ---------- */
+
+.sheet__card.launch-err-sheet {
+  width: min(480px, 92vw);
+}
+
+.launch-err__summary {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 2px 0 12px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--on-surface);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.launch-err__summary .icon {
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  color: var(--danger);
+}

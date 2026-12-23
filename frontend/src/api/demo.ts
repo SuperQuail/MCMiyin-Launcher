@@ -21,6 +21,9 @@ import {
   type InstallProgress,
   type Instance,
   type LauncherApi,
+  type LaunchDone,
+  type LaunchErrorEvent,
+  type LaunchLogEvent,
   type ReleaseInfo,
   type Settings,
   type Staged,
@@ -196,6 +199,36 @@ export const DEMO_INSTALL_STAGES: {
 
 /** 每个阶段切成几帧推给前端。 */
 const INSTALL_STEPS_PER_STAGE = 4;
+/** 演示启动：每行日志之间的间隔（毫秒）。 */
+const DEMO_LAUNCH_TICK_MS = 180;
+/** 演示启动：正常启动会依次吐出来的日志行。 */
+export const DEMO_LAUNCH_LINES: string[] = [
+  "[MCMiyin-Launcher] 检测 Java 版本…",
+  "Java 版本 17.0.9",
+  "[MCMiyin-Launcher] 校验游戏文件…",
+  "LWJGL version 3.3.2",
+  "Setting user: {name}",
+  "Backend library: LWJGL version 3.3.2",
+  "Sound engine started",
+  "Created: 1024x512 textures-atlas",
+  "Started rendering",
+];
+/** 演示启动：以 `crash` 开头的实例会推的崩溃报告（方便看崩溃窗口）。 */
+export const DEMO_CRASH_REPORT = `---- Minecraft Crash Report ----
+// 弥音启动器演示数据
+
+Description: Rendering overlay
+
+java.lang.IllegalStateException: 演示崩溃（MCMiyin-Launcher demo）
+\tat net.minecraft.client.renderer.GameRenderer.render(GameRenderer.java:1024)
+\tat net.minecraft.client.Minecraft.runTick(Minecraft.java:1145)
+
+-- System Details --
+Details:
+\tMinecraft Version: 1.21.4
+\tJava Version: 17.0.9, Microsoft
+\tOperating System: Windows 11, amd64
+`;
 /** 安装 / 下载的模拟速度（毫秒 / 帧）。 */
 const DEMO_INSTALL_TICK_MS = 90;
 const DEMO_DOWNLOAD_TICK_MS = 140;
@@ -319,6 +352,9 @@ export function createDemoApi(): LauncherApi {
   const installErrorHandlers = new Set<(event: InstallErrorEvent) => void>();
   const installCanceledHandlers = new Set<(event: InstallCanceled) => void>();
   const downloadHandlers = new Set<(task: DownloadTask) => void>();
+  const launchLogHandlers = new Set<(event: LaunchLogEvent) => void>();
+  const launchDoneHandlers = new Set<(event: LaunchDone) => void>();
+  const launchErrorHandlers = new Set<(event: LaunchErrorEvent) => void>();
 
   function emitLog(message: string): void {
     for (const handler of logHandlers) handler(message);
@@ -434,6 +470,102 @@ export function createDemoApi(): LauncherApi {
     emitLog("（演示模式）已取消安装 " + version);
     const event: InstallCanceled = { version };
     for (const handler of installCanceledHandlers) handler(event);
+  }
+
+  // ---------- 启动游戏：定时器吐日志 + 结局事件 ----------
+
+  /** 正在启动的实例（同一实例同时只允许一次启动）。 */
+  const launchTimers = new Map<string, ReturnType<typeof setInterval>>();
+  /** 每个实例当前会话的日志行缓冲（`GetLaunchLog` 与后挂载的日志窗口用）。 */
+  const launchLogs = new Map<string, string[]>();
+
+  function emitLaunchLog(event: LaunchLogEvent): void {
+    for (const handler of launchLogHandlers) handler(event);
+  }
+
+  function pushLaunchLine(instanceId: string, line: string): void {
+    const lines = launchLogs.get(instanceId) ?? [];
+    lines.push(line);
+    launchLogs.set(instanceId, lines);
+    emitLaunchLog({ instance_id: instanceId, line });
+  }
+
+  /** 演示里的崩溃判定：实例 id 或名字以 `crash` 开头（不区分大小写）。 */
+  function shouldCrash(instance: Instance): boolean {
+    return (
+      instance.id.toLowerCase().startsWith("crash") || instance.name.toLowerCase().startsWith("crash")
+    );
+  }
+
+  function stopLaunchTimer(instanceId: string): void {
+    const timer = launchTimers.get(instanceId);
+    if (timer !== undefined) {
+      clearInterval(timer);
+      launchTimers.delete(instanceId);
+    }
+  }
+
+  function emitLaunchDone(event: LaunchDone): void {
+    for (const handler of launchDoneHandlers) handler(event);
+  }
+
+  /** 启动收尾：正常退出 / 用户结束进程 / 崩溃三种结局。 */
+  function finishLaunch(instanceId: string, outcome: "normal" | "stopped" | "crashed"): void {
+    stopLaunchTimer(instanceId);
+    if (outcome === "crashed") {
+      emitLaunchDone({
+        instance_id: instanceId,
+        exit_code: 1,
+        launched: true,
+        crashed: true,
+        user_stopped: false,
+        crash_report_path: "C:\\Users\\demo\\AppData\\Roaming\\.minecraft\\crash-reports\\crash-demo.txt",
+        crash_report: DEMO_CRASH_REPORT,
+        reason: "游戏异常退出（退出码 1）",
+      });
+      return;
+    }
+    emitLaunchDone({
+      instance_id: instanceId,
+      exit_code: 0,
+      launched: true,
+      crashed: false,
+      user_stopped: outcome === "stopped",
+      crash_report_path: "",
+      crash_report: "",
+      reason: "",
+    });
+  }
+
+  function startLaunch(instanceId: string, test: boolean): void {
+    const instance = instances.find((item) => item.id === instanceId);
+    if (!instance) throw new Error("找不到实例：" + instanceId);
+    if (launchTimers.has(instanceId)) throw new Error("该实例已经在运行中");
+
+    const name = accounts.find((account) => isSelected(account))?.name ?? "Player";
+    const lines = DEMO_LAUNCH_LINES.map((line) => line.replace("{name}", name));
+    const crash = shouldCrash(instance);
+    launchLogs.set(instanceId, []);
+
+    let index = 0;
+    const tick = () => {
+      if (index < lines.length) {
+        pushLaunchLine(instanceId, lines[index]);
+        index += 1;
+        return;
+      }
+      if (crash) {
+        pushLaunchLine(instanceId, "java.lang.IllegalStateException: 演示崩溃（MCMiyin-Launcher demo）");
+        pushLaunchLine(instanceId, "---- Minecraft Crash Report ----");
+        finishLaunch(instanceId, "crashed");
+        return;
+      }
+      finishLaunch(instanceId, "normal");
+    };
+
+    // 第一行立刻推出去：日志窗口一打开就有东西看，不用等第一个定时器周期
+    pushLaunchLine(instanceId, (test ? "（演示模式）测试模式启动（--demo）" : "（演示模式）启动 " + instance.name));
+    launchTimers.set(instanceId, setInterval(tick, DEMO_LAUNCH_TICK_MS));
   }
 
   // ---------- 多线程下载器：内存里的任务表 + 定时器推进 ----------
@@ -622,6 +754,33 @@ export function createDemoApi(): LauncherApi {
       cancelInstall();
     },
 
+    async launchInstance(instanceId: string) {
+      emitLog("（演示模式）启动 " + instanceId);
+      startLaunch(instanceId, false);
+    },
+
+    async testGame(instanceId: string) {
+      emitLog("（演示模式）测试启动 " + instanceId);
+      startLaunch(instanceId, true);
+    },
+
+    async stopLaunch(instanceId: string) {
+      if (!launchTimers.has(instanceId)) throw new Error("该实例没有在运行");
+      emitLog("（演示模式）已结束游戏进程 " + instanceId);
+      finishLaunch(instanceId, "stopped");
+    },
+
+    async generateLaunchScript(instanceId: string) {
+      const instance = instances.find((item) => item.id === instanceId);
+      if (!instance) throw new Error("找不到实例：" + instanceId);
+      emitLog("（演示模式）已生成启动脚本 " + instanceId);
+      return settings.game_dir + "\\启动脚本-" + instanceId + ".bat";
+    },
+
+    async getLaunchLog(instanceId: string) {
+      return [...(launchLogs.get(instanceId) ?? [])];
+    },
+
     async listDownloads() {
       return downloads.map((entry) => ({ ...entry.task }));
     },
@@ -728,6 +887,21 @@ export function createDemoApi(): LauncherApi {
     onDownloadUpdate(handler) {
       downloadHandlers.add(handler);
       return () => downloadHandlers.delete(handler);
+    },
+
+    onLaunchLog(handler) {
+      launchLogHandlers.add(handler);
+      return () => launchLogHandlers.delete(handler);
+    },
+
+    onLaunchDone(handler) {
+      launchDoneHandlers.add(handler);
+      return () => launchDoneHandlers.delete(handler);
+    },
+
+    onLaunchError(handler) {
+      launchErrorHandlers.add(handler);
+      return () => launchErrorHandlers.delete(handler);
     },
 
     // 演示模式没有窗口可管：这几个都是空操作，界面照常显示按钮。

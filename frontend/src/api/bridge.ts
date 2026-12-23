@@ -14,10 +14,16 @@ import { createDemoApi } from "./demo";
 import {
   normalizeGameManifest,
   normalizeInstallProgress,
+  normalizeLaunchDone,
+  normalizeLaunchError,
+  normalizeLaunchLog,
   normalizeSettings,
   type DownloadTask,
   type InstallProgress,
   type LauncherApi,
+  type LaunchDone,
+  type LaunchErrorEvent,
+  type LaunchLogEvent,
   type Settings,
 } from "./types";
 
@@ -57,6 +63,9 @@ export const INSTALL_DONE_EVENT = "install:done";
 export const INSTALL_ERROR_EVENT = "install:error";
 export const INSTALL_CANCELED_EVENT = "install:canceled";
 export const DOWNLOAD_UPDATE_EVENT = "download:update";
+export const LAUNCH_LOG_EVENT = "launch:log";
+export const LAUNCH_DONE_EVENT = "launch:done";
+export const LAUNCH_ERROR_EVENT = "launch:error";
 
 /** 桌面后端：所有调用都转到 `window.go.main.App`。 */
 function createDesktopApi(): LauncherApi {
@@ -144,6 +153,23 @@ function createDesktopApi(): LauncherApi {
 
     cancelInstall: () => call<void>("CancelInstall"),
 
+    launchInstance: (instanceId) => call<void>("LaunchInstance", instanceId),
+
+    testGame: (instanceId) => call<void>("TestGame", instanceId),
+
+    stopLaunch: (instanceId) => call<void>("StopLaunch", instanceId),
+
+    // 保存对话框：用户取消时返回空串，这里统一成「一定是字符串」
+    async generateLaunchScript(instanceId: string): Promise<string> {
+      const value = await call<string>("GenerateLaunchScript", instanceId);
+      return typeof value === "string" ? value : "";
+    },
+
+    async getLaunchLog(instanceId: string): Promise<string[]> {
+      const value = await call<string[]>("GetLaunchLog", instanceId);
+      return Array.isArray(value) ? value.map((line) => String(line ?? "")) : [];
+    },
+
     listDownloads: () => call("ListDownloads"),
 
     // 保存对话框：后端取消时返回空串，这里统一成「一定是字符串」
@@ -205,6 +231,18 @@ function createDesktopApi(): LauncherApi {
         created_at: Number(value.created_at ?? 0),
       };
     }),
+
+    onLaunchLog: eventChannel<LaunchLogEvent>(LAUNCH_LOG_EVENT, (payload) =>
+      normalizeLaunchLog(payload),
+    ),
+
+    onLaunchDone: eventChannel<LaunchDone>(LAUNCH_DONE_EVENT, (payload) =>
+      normalizeLaunchDone(payload),
+    ),
+
+    onLaunchError: eventChannel<LaunchErrorEvent>(LAUNCH_ERROR_EVENT, (payload) =>
+      normalizeLaunchError(payload),
+    ),
 
     windowMinimise() {
       globals()?.runtime?.WindowMinimise?.();

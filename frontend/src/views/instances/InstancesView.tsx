@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { DECOR, loaderIcon, MIYIN } from "../../api/art";
 import { filterInstances, instanceSubtitle } from "../../api/instances";
+import { isLaunching } from "../../api/launch";
 import type { Instance } from "../../api/types";
 import { useAppState, type ViewId } from "../../state/AppState";
 import { Button, Field } from "../../ui";
@@ -71,8 +72,12 @@ export function InstancesView({ onNavigate }: { onNavigate: (view: ViewId) => vo
   function menuItems(instance: Instance): MenuEntry[] {
     const placeholder = () => app.notify("info", "功能开发中");
     return [
-      { id: "test", label: "测试游戏", onSelect: placeholder },
-      { id: "script", label: "生成启动脚本", onSelect: placeholder },
+      { id: "test", label: "测试游戏", onSelect: () => void app.testGame(instance.id) },
+      {
+        id: "script",
+        label: "生成启动脚本",
+        onSelect: () => void app.generateLaunchScript(instance.id),
+      },
       { id: "sep-1", separator: true },
       { id: "rename", label: "重命名", onSelect: placeholder },
       { id: "duplicate", label: "复制游戏实例", onSelect: placeholder },
@@ -174,6 +179,9 @@ export function InstancesView({ onNavigate }: { onNavigate: (view: ViewId) => vo
                     </span>
                     <span className="instances-sub">{instanceSubtitle(instance)}</span>
                   </span>
+                  {isLaunching(app.launches[instance.id]) && (
+                    <span className="tag tag--accent">运行中</span>
+                  )}
                   <span className="instances-actions">
                     <Button
                       variant="text"
