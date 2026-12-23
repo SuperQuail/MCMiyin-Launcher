@@ -50,11 +50,24 @@
   align-items: center;
   gap: 14px;
   padding: 12px 18px;
+  transition:
+    background var(--duration) var(--ease),
+    box-shadow var(--duration) var(--ease);
+}
+
+.account:hover {
+  background: var(--glass-hover);
+  box-shadow: var(--glass-shadow-hover), var(--glass-highlight);
 }
 
 .account--on {
-  background: color-mix(in srgb, var(--accent) 24%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 60%, transparent);
+  background: var(--glass-accent);
+  box-shadow: var(--glass-accent-ring), var(--glass-shadow);
+}
+
+.account--on:hover {
+  background: var(--glass-accent-hover);
+  box-shadow: var(--glass-accent-ring), var(--glass-shadow-hover);
 }
 
 /* 头像：**方形**图（对齐 HMCL 账号列表），不是圆的 */

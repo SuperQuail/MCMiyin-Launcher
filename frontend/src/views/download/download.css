@@ -49,21 +49,29 @@
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--on-surface);
+  box-shadow: none;
   transition:
-    background var(--duration) var(--ease),
-    color var(--duration) var(--ease);
+    background var(--duration-fast) var(--ease),
+    color var(--duration-fast) var(--ease),
+    transform var(--duration-fast) var(--ease);
 }
 
 .dtabs .choice__option:hover {
   border-color: transparent;
-  background: color-mix(in srgb, var(--surface-3) 70%, transparent);
+  background: var(--glass-hover);
+  box-shadow: none;
+}
+
+.dtabs .choice__option:active {
+  transform: scale(0.99);
 }
 
 .dtabs .choice__option--on,
 .dtabs .choice__option--on:hover {
   border-color: transparent;
-  background: color-mix(in srgb, var(--accent-soft) 82%, transparent);
-  color: var(--accent);
+  background: var(--glass-accent);
+  color: var(--accent-text);
+  box-shadow: var(--glass-accent-ring);
 }
 
 .dtabs .choice__text {
@@ -124,6 +132,7 @@
   gap: 8px;
   padding: 30px 24px 34px;
   text-align: center;
+  animation: pop-in var(--duration) var(--ease-out) backwards;
 }
 
 .dl-list__art {
@@ -217,7 +226,9 @@
   gap: 12px;
   padding: 8px 14px 8px 18px;
   cursor: pointer;
-  transition: background var(--duration) var(--ease);
+  transition:
+    background var(--duration-fast) var(--ease),
+    box-shadow var(--duration-fast) var(--ease);
 }
 
 .dl-ver + .dl-ver {
@@ -226,12 +237,17 @@
 
 /* 悬停只做很克制的提亮，不把整行刷白 */
 .dl-ver:hover {
-  background: color-mix(in srgb, var(--on-surface) 7%, transparent);
+  background: var(--glass-hover);
+}
+
+.dl-ver:active {
+  background: var(--glass-press);
 }
 
 .dl-ver--busy,
 .dl-ver--busy:hover {
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  background: var(--glass-accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 34%, transparent);
 }
 
 .dl-ver__icon {

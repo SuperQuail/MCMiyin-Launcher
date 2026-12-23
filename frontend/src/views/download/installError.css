@@ -52,6 +52,7 @@
   color: var(--on-surface-variant);
   cursor: pointer;
   user-select: none;
+  transition: color var(--duration-fast) var(--ease);
   /* 收起浏览器默认的小三角，换成跟着展开方向转的箭头 */
   list-style: none;
 }

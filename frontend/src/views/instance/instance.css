@@ -76,23 +76,31 @@
   background: transparent;
   color: var(--on-surface-variant);
   font-size: 12.5px;
+  box-shadow: none;
   transition:
-    background var(--duration) var(--ease),
-    color var(--duration) var(--ease),
-    border-color var(--duration) var(--ease);
+    background var(--duration-fast) var(--ease),
+    color var(--duration-fast) var(--ease),
+    border-color var(--duration-fast) var(--ease),
+    transform var(--duration-fast) var(--ease);
 }
 
 .tabs .choice__option:hover {
   border-color: transparent;
-  background: color-mix(in srgb, var(--surface-3) 70%, transparent);
+  background: var(--glass-hover);
   color: var(--on-surface);
+  box-shadow: none;
+}
+
+.tabs .choice__option:active {
+  transform: scale(0.99);
 }
 
 .tabs .choice__option--on,
 .tabs .choice__option--on:hover {
   border-color: transparent;
-  background: color-mix(in srgb, var(--accent-soft) 82%, transparent);
-  color: var(--accent);
+  background: var(--glass-accent);
+  color: var(--accent-text);
+  box-shadow: var(--glass-accent-ring);
 }
 
 .tabs .choice__text {

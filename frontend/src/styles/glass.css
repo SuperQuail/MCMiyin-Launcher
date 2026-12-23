@@ -1,13 +1,17 @@
 /* ============================================================
- * 液态玻璃层（叠加在 base.css 与控件层之上）
+ * 液态玻璃 + 动效层（叠加在 base.css 与控件层之上）
  *
  * 只改样式，不动控件结构：`.card` / `.sheet` / `.toast` / `.btn*` / `.field input`
  * 这些类名仍是控件层与 base.css 定的，这里只把它们的背景、边框、阴影换成
- * tokens.css 里的 `--glass-*` 令牌。
+ * tokens.css 里的 `--glass-*` 令牌，并补上统一的过渡与进场动画。
  *
  * 质感对齐 HMCL 原版截图：**高透明度、几乎没有实线边框** —— 卡片/弹窗/输入框一律
  * `border: none`（或 1px 极淡高光），分层靠「半透明深色 + 背景模糊 + 柔和外阴影」。
- * 顺序上这个文件在 main.tsx 里**最后**引入，所以能盖过 base.css 与 toast.css。
+ * 顺序上这个文件在 main.tsx 里**最后**引入，所以能盖过 base.css 与控件层样式。
+ *
+ * 动效节奏对齐 HMCL（`ui/animation/Motion.java` 的 EASE + `TransitionPane` 的
+ * SHORT4 ≈ 240ms）：hover / 按下用 `--duration-fast`（120ms），面板状态用
+ * `--duration`（180ms），弹窗与切页用 `--duration-slow`（240ms）。克制、不弹跳。
  * ============================================================ */
 
 /* ---------- 卡片 ---------- */
@@ -27,19 +31,23 @@
 
 /* ---------- 遮罩弹窗 ---------- */
 
+/* 遮罩只压暗、自己不做模糊：带 backdrop-filter 的元素会成为「背景根」，
+ * 里面的 .sheet__card 就只能模糊这层遮罩（玻璃感直接没了）。让卡片自己去模糊页面。 */
 .sheet {
   background: var(--glass-scrim);
-  backdrop-filter: blur(6px) saturate(1.1);
-  -webkit-backdrop-filter: blur(6px) saturate(1.1);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  animation: scrim-in var(--duration) var(--ease-out) backwards;
 }
 
 .sheet__card {
   border: none;
   border-radius: var(--radius-glass);
-  background: var(--glass-bg-strong);
+  background: var(--glass-dialog);
   box-shadow: var(--glass-shadow-pop), var(--glass-highlight);
   backdrop-filter: var(--glass-blur-strong);
   -webkit-backdrop-filter: var(--glass-blur-strong);
+  animation: card-in var(--duration-slow) var(--ease-out) backwards;
 }
 
 /* ---------- 提示（Toast） ---------- */
@@ -51,10 +59,21 @@
   box-shadow: var(--glass-shadow-pop), var(--glass-highlight);
   backdrop-filter: var(--glass-blur);
   -webkit-backdrop-filter: var(--glass-blur);
+  transition:
+    background var(--duration) var(--ease),
+    box-shadow var(--duration) var(--ease);
 }
 
 .toast__action {
   background: color-mix(in srgb, var(--accent-soft) 82%, transparent);
+  color: var(--accent-text);
+  transition: background var(--duration-fast) var(--ease);
+}
+
+.toast__close {
+  transition:
+    background var(--duration-fast) var(--ease),
+    opacity var(--duration-fast) var(--ease);
 }
 
 /* ---------- 按钮 ---------- */
@@ -63,10 +82,11 @@
   /* HMCL 的按钮是小圆角（截图里约 8px），不是药丸 */
   border-radius: 8px;
   transition:
-    background var(--duration) var(--ease),
-    border-color var(--duration) var(--ease),
-    box-shadow var(--duration) var(--ease),
-    transform var(--duration) var(--ease);
+    background var(--duration-fast) var(--ease),
+    border-color var(--duration-fast) var(--ease),
+    box-shadow var(--duration-fast) var(--ease),
+    color var(--duration-fast) var(--ease),
+    transform var(--duration-fast) var(--ease);
 }
 
 /* 主按钮：品牌色玻璃 + 顶部亮边 */
@@ -85,10 +105,12 @@
 .btn-primary:not(:disabled):active {
   background: var(--accent-pressed);
   box-shadow: var(--glass-shadow), inset 0 1px 0 0 rgba(255, 255, 255, 0.18);
+  transform: scale(0.985);
 }
 
 .btn-tonal {
   background: color-mix(in srgb, var(--accent-soft) 66%, transparent);
+  color: var(--accent-text);
   box-shadow: var(--glass-highlight-soft);
   backdrop-filter: var(--glass-blur-soft);
   -webkit-backdrop-filter: var(--glass-blur-soft);
@@ -96,6 +118,11 @@
 
 .btn-tonal:not(:disabled):hover {
   background: color-mix(in srgb, var(--accent-soft) 84%, transparent);
+  box-shadow: var(--glass-shadow), var(--glass-highlight-soft);
+}
+
+.btn-tonal:not(:disabled):active {
+  transform: scale(0.985);
 }
 
 /* 描边按钮也不要边框：改用一层淡淡的底色 + 顶部高光 */
@@ -113,6 +140,11 @@
   box-shadow: var(--glass-shadow-hover), var(--glass-highlight-soft);
 }
 
+.btn-outline:not(:disabled):active {
+  background: var(--glass-press);
+  transform: scale(0.985);
+}
+
 .btn-danger {
   background: color-mix(in srgb, var(--danger-soft) 74%, transparent);
   box-shadow: var(--glass-highlight-soft);
@@ -120,10 +152,24 @@
 
 .btn-danger:not(:disabled):hover {
   background: var(--danger-soft);
+  box-shadow: var(--glass-shadow), var(--glass-highlight-soft);
+}
+
+.btn-danger:not(:disabled):active {
+  transform: scale(0.985);
+}
+
+/* 文字按钮（导航项、菜单项、列表尾部的图标按钮都是它）：hover 只铺一层淡染色 */
+.btn-text {
+  color: var(--accent-text);
 }
 
 .btn-text:not(:disabled):hover {
   background: var(--glass-tint);
+}
+
+.btn-text:not(:disabled):active {
+  background: var(--glass-press);
 }
 
 /* ---------- 输入 / 下拉 / 折叠面板 ---------- */
@@ -137,9 +183,9 @@
   backdrop-filter: var(--glass-blur-soft);
   -webkit-backdrop-filter: var(--glass-blur-soft);
   transition:
-    border-color var(--duration) var(--ease),
-    background var(--duration) var(--ease),
-    box-shadow var(--duration) var(--ease);
+    border-color var(--duration-fast) var(--ease),
+    background var(--duration-fast) var(--ease),
+    box-shadow var(--duration-fast) var(--ease);
 }
 
 .field input:hover,
@@ -165,11 +211,37 @@
   box-shadow: var(--glass-highlight-soft);
   backdrop-filter: var(--glass-blur-soft);
   -webkit-backdrop-filter: var(--glass-blur-soft);
+  transition:
+    background var(--duration-fast) var(--ease),
+    border-color var(--duration-fast) var(--ease),
+    box-shadow var(--duration-fast) var(--ease),
+    transform var(--duration-fast) var(--ease);
 }
 
 .sel__trigger:hover {
   border-color: transparent;
   background: var(--glass-hover);
+  box-shadow: var(--glass-shadow), var(--glass-highlight-soft);
+}
+
+.sel__trigger:active {
+  transform: scale(0.995);
+}
+
+.sel__trigger--open,
+.sel__trigger--open:hover {
+  border-color: transparent;
+  background: var(--glass-hover);
+  box-shadow: var(--glass-accent-ring), var(--glass-highlight-soft);
+}
+
+/* 箭头跟着展开转 180°（对齐 HMCL 下拉的展开态） */
+.sel .sel__caret {
+  transition: transform var(--duration) var(--ease);
+}
+
+.sel__trigger--open .sel__caret {
+  transform: rotate(180deg);
 }
 
 .sel__popup {
@@ -179,6 +251,27 @@
   box-shadow: var(--glass-shadow-pop), var(--glass-highlight);
   backdrop-filter: var(--glass-blur-strong);
   -webkit-backdrop-filter: var(--glass-blur-strong);
+  animation: pop-in var(--duration-fast) var(--ease-out) backwards;
+  transform-origin: top center;
+}
+
+/* 选项：悬停 / 键盘高亮都用同一层淡染色，不要实色 surface-2 */
+.sel .sel__option {
+  transition:
+    background var(--duration-fast) var(--ease),
+    color var(--duration-fast) var(--ease);
+}
+
+.sel .sel__option--hot {
+  background: var(--glass-hover);
+}
+
+.sel .sel__option--on {
+  color: var(--accent-text);
+}
+
+.sel .sel__option:active {
+  background: var(--glass-press);
 }
 
 .disclosure {
@@ -187,29 +280,82 @@
   background: var(--glass-input);
   backdrop-filter: var(--glass-blur-soft);
   -webkit-backdrop-filter: var(--glass-blur-soft);
+  transition:
+    background var(--duration-fast) var(--ease),
+    box-shadow var(--duration-fast) var(--ease);
+}
+
+.disclosure:hover {
+  background: var(--glass-hover);
+}
+
+.disclosure__summary {
+  border-radius: var(--radius-xs);
+  transition:
+    background var(--duration-fast) var(--ease),
+    color var(--duration-fast) var(--ease);
+}
+
+.disclosure__summary:hover {
+  background: var(--glass-tint);
 }
 
 /* 复选 / 单选外观也去掉硬边，靠底色区分 */
 .checkbox__box {
   border-color: var(--glass-line);
   background: var(--glass-input);
+  transition:
+    background-color var(--duration-fast) var(--ease),
+    border-color var(--duration-fast) var(--ease),
+    box-shadow var(--duration-fast) var(--ease);
+}
+
+.checkbox:hover .checkbox__box {
+  background: var(--glass-hover);
+}
+
+.checkbox__input:checked + .checkbox__box {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+/* 勾选的对勾：控件层用的是 `--surface-1`（深色下是深灰，压在蓝底上看不清），
+ * 这里换成 `--on-accent`（白），深色主题才读得出来。 */
+.checkbox__input:checked + .checkbox__box::after {
+  border-right-color: var(--on-accent);
+  border-bottom-color: var(--on-accent);
 }
 
 .choice__option {
   border-color: transparent;
   background: var(--glass-input);
   box-shadow: var(--glass-highlight-soft);
+  transition:
+    background var(--duration-fast) var(--ease),
+    border-color var(--duration-fast) var(--ease),
+    box-shadow var(--duration-fast) var(--ease),
+    color var(--duration-fast) var(--ease),
+    transform var(--duration-fast) var(--ease);
 }
 
 .choice__option:hover {
   border-color: transparent;
   background: var(--glass-hover);
+  box-shadow: var(--glass-shadow), var(--glass-highlight-soft);
+}
+
+.choice__option:active {
+  transform: scale(0.99);
 }
 
 .choice__option--on {
   border-color: transparent;
-  background: color-mix(in srgb, var(--accent) 26%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 70%, transparent);
+  background: var(--glass-accent);
+  box-shadow: var(--glass-accent-ring);
+}
+
+.choice__option--on:hover {
+  background: var(--glass-accent-hover);
+  box-shadow: var(--glass-accent-ring);
 }
 
 /* ---------- 进度条 ---------- */
@@ -226,9 +372,71 @@
     var(--accent)
   );
   box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 45%, transparent);
+  transition:
+    width var(--duration-slow) var(--ease-out),
+    box-shadow var(--duration) var(--ease);
 }
 
-/* 减少动效时把模糊也压掉一半：低端机上整屏 backdrop-filter 是有代价的 */
+/* ---------- 进场动画 ---------- */
+
+/* 遮罩淡入 */
+@keyframes scrim-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* 弹窗卡片：淡入 + 略微放大（HMCL 的对话框进场就是这个节奏） */
+@keyframes card-in {
+  from {
+    opacity: 0;
+    translate: 0 8px;
+    scale: 0.97;
+  }
+}
+
+/* 菜单 / 下拉 / 浮层：淡入 + 轻微下移。用 `translate` / `scale` 而不是 `transform`：
+ * 下拉往上翻时组件在 inline style 里写了 `transform: translateY(-100%)`，
+ * 动画写 transform 会把它盖掉（CSS 动画优先级高于 inline style）。 */
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    translate: 0 -4px;
+    scale: 0.97;
+  }
+}
+
+/* ---------- 减少动效 / 减少透明度 ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  /* 加载与进行中的指示器不能停，放慢就行 */
+  .btn__spinner,
+  .boot__spinner {
+    animation: btn-spin 2.4s linear infinite !important;
+  }
+
+  .progress--indeterminate .progress__bar {
+    animation: progress-slide 3s ease-in-out infinite !important;
+  }
+
+  /* 按下的缩放也去掉（要的是反馈，不是位移） */
+  .btn:not(:disabled):active,
+  .choice__option:active,
+  .sel__trigger:active {
+    transform: none !important;
+  }
+}
+
+/* 低端机 / 系统开了「减少透明度」时把模糊也压掉 */
 @media (prefers-reduced-transparency: reduce) {
   .card,
   .sheet__card,

@@ -16,6 +16,8 @@
   --accent-soft: #dbe6ff;
   --accent-softer: #eef3ff;
   --on-accent: #ffffff;
+  /* 强调色当文字用时的取值（浅色下就是主色；深色下要提亮，压在深玻璃上才读得清） */
+  --accent-text: var(--accent);
 
   /* 表面层级 */
   --rail: #eef2fa;
@@ -58,9 +60,12 @@
   --header-height: 48px;
   --content-max: 1180px;
 
-  /* 动效 */
+  /* 动效：快（按下/hover）/ 常规（面板状态）/ 慢（弹窗、切页） */
   --ease: cubic-bezier(0.2, 0, 0, 1);
+  --ease-out: cubic-bezier(0.05, 0.7, 0.14, 1);
+  --duration-fast: 120ms;
   --duration: 180ms;
+  --duration-slow: 240ms;
 }
 
 [data-theme="dark"] {
@@ -84,6 +89,8 @@
   --accent-soft: #2e436e;
   --accent-softer: #25324d;
   --on-accent: #ffffff;
+  /* 深色下纯主色压在深蓝底上对比不够：混白提亮，可读性优先 */
+  --accent-text: color-mix(in srgb, var(--accent) 58%, #fff);
 
   /* 深色主题的金色更亮 */
   --gold: #f2c14e;
@@ -123,11 +130,19 @@
   /* 表面：普通面板 / 文字密集的面板（弹窗、设置项） */
   --glass-bg: color-mix(in srgb, var(--surface-1) 55%, transparent);
   --glass-bg-strong: color-mix(in srgb, var(--surface-1) 74%, transparent);
+  /* 弹窗卡片：底下已经压了一层遮罩，卡片本身可以更透一点，玻璃感才出得来 */
+  --glass-dialog: color-mix(in srgb, var(--surface-1) 62%, transparent);
   /* 左侧栏那条灰蓝底 */
   --glass-rail: color-mix(in srgb, var(--rail) 58%, transparent);
   /* hover / active 的染色 */
   --glass-hover: color-mix(in srgb, var(--on-surface) 8%, transparent);
   --glass-tint: color-mix(in srgb, var(--on-surface) 8%, transparent);
+  /* 按下：比 hover 更淡的一层（不是阴影，是内压） */
+  --glass-press: color-mix(in srgb, var(--on-surface) 5%, transparent);
+  /* 选中行 / 当前项：克制的强调色染色 + 内圈细线（不是实心块） */
+  --glass-accent: color-mix(in srgb, var(--accent) 24%, transparent);
+  --glass-accent-hover: color-mix(in srgb, var(--accent) 30%, transparent);
+  --glass-accent-ring: inset 0 0 0 1px color-mix(in srgb, var(--accent) 58%, transparent);
 
   /* 近乎看不见的 1px 高光 / 分隔线（不是描边） */
   --glass-edge: color-mix(in srgb, var(--outline) 30%, transparent);
@@ -168,9 +183,14 @@
   /* 深色下的玻璃：偏蓝的深色、透出背景（不是纯灰黑） */
   --glass-bg: rgba(22, 25, 32, 0.55);
   --glass-bg-strong: rgba(22, 25, 32, 0.76);
+  --glass-dialog: rgba(18, 21, 28, 0.62);
   --glass-rail: rgba(30, 36, 52, 0.42);
   --glass-hover: rgba(255, 255, 255, 0.09);
   --glass-tint: rgba(255, 255, 255, 0.08);
+  --glass-press: rgba(255, 255, 255, 0.05);
+  --glass-accent: color-mix(in srgb, var(--accent) 26%, transparent);
+  --glass-accent-hover: color-mix(in srgb, var(--accent) 32%, transparent);
+  --glass-accent-ring: inset 0 0 0 1px color-mix(in srgb, var(--accent) 62%, transparent);
 
   /* 描边基本看不见：只留一点点高光当边界 */
   --glass-edge: rgba(255, 255, 255, 0.045);

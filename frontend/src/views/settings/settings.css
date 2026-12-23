@@ -38,7 +38,7 @@
 }
 
 .set-item:hover {
-  background: color-mix(in srgb, var(--surface-1) 22%, transparent);
+  background: var(--glass-hover);
 }
 
 .set-item--stack {
@@ -329,7 +329,7 @@
   overflow: auto;
   padding: 8px 10px;
   border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--surface-3) 70%, transparent);
+  background: var(--glass-input);
   font-size: 11.5px;
   line-height: 1.6;
 }
@@ -428,6 +428,16 @@
   border-radius: var(--radius-sm);
   background: var(--glass-input);
   box-shadow: var(--glass-highlight-soft);
+  transition:
+    background var(--duration) var(--ease),
+    box-shadow var(--duration) var(--ease);
+  /* 新任务加进来时淡入（列表按 id 复用节点，进度刷新不会重放） */
+  animation: pop-in var(--duration) var(--ease-out) backwards;
+}
+
+.dl-task:hover {
+  background: var(--glass-hover);
+  box-shadow: var(--glass-shadow), var(--glass-highlight-soft);
 }
 
 .dl-task__head {
@@ -455,6 +465,7 @@
 .dl-task__speed {
   color: var(--on-surface);
   font-variant-numeric: tabular-nums;
+  transition: color var(--duration) var(--ease);
 }
 
 .dl-task__dest {

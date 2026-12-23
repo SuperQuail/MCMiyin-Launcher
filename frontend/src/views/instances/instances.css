@@ -85,7 +85,9 @@
   gap: 10px;
   padding: 7px 12px;
   cursor: pointer;
-  transition: background var(--duration) var(--ease);
+  transition:
+    background var(--duration-fast) var(--ease),
+    box-shadow var(--duration-fast) var(--ease);
 }
 
 .instances-row + .instances-row {
@@ -94,16 +96,20 @@
 
 /* 悬停只做很轻的提亮，不把整行刷白 */
 .instances-row:hover {
-  background: color-mix(in srgb, var(--on-surface) 7%, transparent);
+  background: var(--glass-hover);
+}
+
+.instances-row:active {
+  background: var(--glass-press);
 }
 
 /* 选中行：克制的玻璃染色 */
 .instances-row--on {
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  background: var(--glass-accent);
 }
 
 .instances-row--on:hover {
-  background: color-mix(in srgb, var(--accent) 21%, transparent);
+  background: var(--glass-accent-hover);
 }
 
 /* 单选圆点（对齐 HMCL 的 JFXRadioButton） */
@@ -185,6 +191,7 @@
   gap: 10px;
   padding: 24px;
   text-align: center;
+  animation: pop-in var(--duration) var(--ease-out) backwards;
 }
 
 .instances-empty .empty__art {
