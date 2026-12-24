@@ -94,7 +94,7 @@
   flex: none;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   width: 100%;
   height: var(--header-height);
   padding: 0 6px 0 18px;
@@ -107,67 +107,33 @@
   user-select: none;
 }
 
-/* 品牌区：白底圆角头像框 + 两行文字（对齐 HSCL 的 .brand） */
-.titlebar__brand {
-  display: flex;
-  flex-shrink: 0;
-  white-space: nowrap;
-  align-items: center;
-  gap: 10px;
-  min-width: 176px;
-}
-
-.titlebar__avatar {
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
+.titlebar__icon {
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
   flex: none;
-  border-radius: 9px;
-  overflow: hidden;
-  background: #fff;
-  box-shadow: 0 2px 8px rgba(8, 5, 22, 0.35);
-}
-
-/* 立绘自带白底，与白色头像框无缝衔接 */
-.titlebar__avatar img {
-  width: 118%;
-  height: 118%;
-  object-fit: cover;
-  object-position: center 42%;
-}
-
-.titlebar__brand-text {
-  display: flex;
-  flex-direction: column;
-  line-height: 1.15;
+  border-radius: 5px;
 }
 
 .titlebar__name {
   font-size: 14px;
-  font-weight: 700;
-  letter-spacing: 1px;
-}
-
-.titlebar__sub {
-  font-size: 9.5px;
-  opacity: 0.72;
-  letter-spacing: 0.6px;
-}
-
-/* 当前页面标题：白色胶囊（对齐 HSCL 的激活页签） */
-.titlebar__view {
-  display: inline-flex;
-  align-items: center;
-  flex: none;
-  white-space: nowrap;
-  height: 30px;
-  padding: 0 16px;
-  border-radius: var(--radius-pill);
-  background: var(--topbar-pill-bg);
-  color: var(--topbar-pill-text);
-  font-size: 13px;
   font-weight: 600;
+  letter-spacing: 0.2px;
+  text-shadow: 0 1px 2px rgba(8, 12, 24, 0.35);
+}
+
+.titlebar__sep {
+  opacity: 0.45;
+}
+
+.titlebar__view {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  opacity: 0.88;
+  text-shadow: 0 1px 2px rgba(8, 12, 24, 0.3);
 }
 
 /* 窗口按钮：无边框窗口自己画，靠 `--wails-draggable: no-drag` 让它们能点 */
@@ -293,29 +259,15 @@
 }
 
 /* 窄窗：顶栏是单行 flex，窗口按钮位于最右侧，超宽时最先被挤出窗口的是它们，
-   因此只按信息价值从低到高隐藏品牌文字与间距，窗口按钮始终保留。 */
-@media (max-width: 1140px) {
-  .titlebar__brand {
-    min-width: 120px;
-  }
-}
-
+   因此收起页面标题并收紧间距，窗口按钮始终保留。 */
 @media (max-width: 990px) {
-  .titlebar__brand {
-    min-width: 0;
-  }
-
-  .titlebar__sub {
-    display: none;
-  }
-
   .titlebar__view {
-    padding: 0 12px;
+    display: none;
   }
 }
 
 @media (max-width: 780px) {
-  .titlebar__brand-text {
+  .titlebar__sep {
     display: none;
   }
 

@@ -6,7 +6,7 @@
  * - 背景池图片：`public/backgrounds/`（弥音插画 3 张 + 忘却的旋律 4 张）
  * - 加载器图标、壁纸、装饰图：`public/art/`（HMCL 静态美术）
  *
- * **不含 HMCL 的启动器 logo** —— 标题栏图标用弥音 Q 版。
+ * **不含 HMCL 的启动器 logo** —— 标题栏图标用弥音头像。
  */
 
 import { t, type MessageKey } from "../i18n";
@@ -27,9 +27,10 @@ export const MIYIN = {
   cry: "/miyin/cry.png",
   /** 默认头像（未登录时的头像）。 */
   avatar: "/miyin/avatar.png",
-  /** Q 版 —— 标题栏左侧的品牌头像。 */
-  chibi: "/miyin/miyin-chibi.png",
 } as const;
+
+/** 标题栏 / 侧栏底部的小图标（弥音头像）。 */
+export const TITLE_ICON = MIYIN.avatar;
 
 /** 开屏动画（随包发布，界面暂未使用）。 */
 export const SPLASH_VIDEO = "/splash.mp4";

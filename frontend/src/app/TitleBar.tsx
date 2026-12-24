@@ -1,6 +1,6 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 
-import { MIYIN } from "../api/art";
+import { TITLE_ICON } from "../api/art";
 import { api } from "../api/bridge";
 import { useI18n } from "../i18n";
 import { useAppState } from "../state/AppState";
@@ -100,17 +100,11 @@ export function TitleBar({ title }: { title: string }) {
         toggleMaximise();
       }}
     >
-      <div className="titlebar__brand">
-        <span className="titlebar__avatar">
-          <img src={MIYIN.chibi} alt="" aria-hidden="true" draggable={false} />
-        </span>
-        <span className="titlebar__brand-text">
-          <span className="titlebar__name">{t("app.title")}</span>
-          <span className="titlebar__sub">{t("app.titlebar.subtitle")}</span>
-        </span>
-      </div>
-
-      {/* 当前页面标题：白色胶囊（对齐 HSCL 的激活页签） */}
+      <img className="titlebar__icon" src={TITLE_ICON} alt="" aria-hidden="true" draggable={false} />
+      <span className="titlebar__name">{t("app.title")}</span>
+      <span className="titlebar__sep" aria-hidden="true">
+        /
+      </span>
       <span className="titlebar__view" title={title}>
         {title}
       </span>
