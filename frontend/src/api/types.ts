@@ -5,6 +5,8 @@
  * 只能靠约定对齐；改名时两边一起改。
  */
 
+import { t, type MessageKey } from "../i18n";
+
 /** 主题两档。界面**固定夜间**（`dark`），字段仍保留以对齐 Go 侧配置。 */
 export type ThemeMode = "light" | "dark";
 
@@ -171,6 +173,340 @@ export const DOWNLOAD_CHUNK_SIZES: number[] = [
   16 * 1024 * 1024,
 ];
 
+/** 界面语言的取值（与 Go 侧 `config.Settings.Language` 一致）。 */
+export type Language = "zh-CN" | "en-US";
+
+/** 界面语言的选项（下拉框用）。 */
+export const LANGUAGE_OPTIONS: { value: Language; label: string }[] = [
+  { value: "zh-CN", label: "简体中文" },
+  { value: "en-US", label: "English" },
+];
+
+/** 界面语言的正规取值；未知取值回退到简体中文。 */
+export function normalizeLanguage(raw: unknown): Language {
+  return raw === "en-US" ? "en-US" : "zh-CN";
+}
+
+/** 进程优先级（对齐 HMCL `ProcessPriority` 的常用四档）。 */
+export type ProcessPriority = "normal" | "below_normal" | "low" | "high";
+
+/** 进程优先级的选项与说明（文案取自 HMCL `settings.advanced.process_priority.*`）。 */
+export function processPriorityOptions(): { value: ProcessPriority; label: string; hint: string }[] {
+  const keys: { value: ProcessPriority; label: MessageKey; hint: MessageKey }[] = [
+    { value: "normal", label: "api.processPriority.normal.label", hint: "api.processPriority.normal.hint" },
+    {
+      value: "below_normal",
+      label: "api.processPriority.below_normal.label",
+      hint: "api.processPriority.below_normal.hint",
+    },
+    { value: "low", label: "api.processPriority.low.label", hint: "api.processPriority.low.hint" },
+    { value: "high", label: "api.processPriority.high.label", hint: "api.processPriority.high.hint" },
+  ];
+  return keys.map((item) => ({ value: item.value, label: t(item.label), hint: t(item.hint) }));
+}
+
+/** `settings.launch` 的数值范围（与 Go 侧 `internal/config/settings.go` 一致）。 */
+export const LAUNCH_MIN_MEMORY_RANGE = { min: 128, max: 65536 } as const;
+export const LAUNCH_METASPACE_RANGE = { min: 16, max: 4096 } as const;
+
+/** 全局启动设置（对应 `settings.json` 的 `launch` 段）。 */
+export interface LaunchSettings {
+  /** 是否追加 JVM 调优参数（G1GC、JIT 等）。**默认开启**。 */
+  tuning: boolean;
+  /** 初始内存下限（`-Xms`，MB）；`0` 表示不设置。 */
+  min_memory_mb: number;
+  /** 元空间大小（MB）；`0` 表示不设置。 */
+  metaspace_mb: number;
+  /** 启动前执行的命令；空串表示不执行。 */
+  pre_command: string;
+  /** 游戏退出后执行的命令；空串表示不执行。 */
+  post_command: string;
+  /** 进程优先级。 */
+  process_priority: ProcessPriority;
+  /** Windows 上优先使用 javaw.exe 启动。**默认开启**。 */
+  use_javaw: boolean;
+}
+
+/** 启动设置的默认值（与 Go 侧一致）。 */
+export function defaultLaunchSettings(): LaunchSettings {
+  return {
+    tuning: true,
+    min_memory_mb: 0,
+    metaspace_mb: 0,
+    pre_command: "",
+    post_command: "",
+    process_priority: "normal",
+    use_javaw: true,
+  };
+}
+
+/** 非负整数（越界或非法按 0 处理）。 */
+function nonNegativeInt(raw: unknown): number {
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : 0;
+}
+
+/** 进程优先级归一化：未知取值回退到 `normal`。 */
+export function normalizeProcessPriority(raw: unknown): ProcessPriority {
+  return raw === "below_normal" || raw === "low" || raw === "high" ? raw : "normal";
+}
+
+/** 启动设置归一化：缺失字段走缺省值。 */
+export function normalizeLaunchSettings(raw: unknown): LaunchSettings {
+  const base = defaultLaunchSettings();
+  const value = (raw ?? {}) as Partial<LaunchSettings>;
+  return {
+    tuning: typeof value.tuning === "boolean" ? value.tuning : base.tuning,
+    min_memory_mb: nonNegativeInt(value.min_memory_mb),
+    metaspace_mb: nonNegativeInt(value.metaspace_mb),
+    pre_command: String(value.pre_command ?? ""),
+    post_command: String(value.post_command ?? ""),
+    process_priority: normalizeProcessPriority(value.process_priority),
+    use_javaw: typeof value.use_javaw === "boolean" ? value.use_javaw : base.use_javaw,
+  };
+}
+
+/** Java 运行时的来源：自动探测 / 启动器下载 / 用户手动添加。 */
+export type JavaSource = "detected" | "downloaded" | "custom";
+
+/** Java 来源的显示名。 */
+export function javaSourceLabel(source: JavaSource): string {
+  const keys: Record<JavaSource, MessageKey> = {
+    detected: "api.java.source.detected",
+    downloaded: "api.java.source.downloaded",
+    custom: "api.java.source.custom",
+  };
+  return t(keys[source]);
+}
+
+/** 一个可用的 Java 运行时（`ListJavaRuntimes` 的条目）。 */
+export interface JavaRuntime {
+  /** java 可执行文件的绝对路径。 */
+  path: string;
+  version: string;
+  major: number;
+  vendor: string;
+  arch: string;
+  source: JavaSource;
+  /** 用于展示的简短描述，如 `Java 17（17.0.11）`。 */
+  label: string;
+}
+
+/** Java 运行时来源归一化。 */
+function normalizeJavaSource(raw: unknown): JavaSource {
+  return raw === "downloaded" || raw === "custom" ? raw : "detected";
+}
+
+/** Java 运行时列表归一化。 */
+export function normalizeJavaRuntimes(raw: unknown): JavaRuntime[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((item) => {
+      const value = (item ?? {}) as Partial<JavaRuntime>;
+      const label = String(value.label ?? "");
+      const version = String(value.version ?? "");
+      return {
+        path: String(value.path ?? ""),
+        version,
+        major: nonNegativeInt(value.major),
+        vendor: String(value.vendor ?? ""),
+        arch: String(value.arch ?? ""),
+        source: normalizeJavaSource(value.source),
+        label: label || (version ? "Java " + version : ""),
+      };
+    })
+    .filter((item) => item.path !== "");
+}
+
+/** 自动下载 Java 的镜像类型。 */
+export type JavaImageType = "jre" | "jdk";
+
+/** Java 镜像类型的选项。 */
+export const JAVA_IMAGE_OPTIONS: { value: JavaImageType; label: string }[] = [
+  { value: "jre", label: "JRE" },
+  { value: "jdk", label: "JDK" },
+];
+
+/** 可自动下载的 Java 主版本范围（与 Go 侧 `java.MinManagedMajor` / `MaxManagedMajor` 一致）。 */
+export const JAVA_MAJOR_RANGE = { min: 8, max: 30 } as const;
+
+/** `InstallJava` 的请求体。 */
+export interface JavaInstallRequest {
+  major: number;
+  image_type?: JavaImageType;
+}
+
+/** 自动下载 Java 的阶段取值与显示名。 */
+export function javaPhaseLabel(phase: string): string {
+  const keys: Record<string, MessageKey> = {
+    query: "api.java.phase.query",
+    download: "api.java.phase.download",
+    extract: "api.java.phase.extract",
+    verify: "api.java.phase.verify",
+  };
+  return keys[phase] ? t(keys[phase]) : t("api.java.phase.download");
+}
+
+/** `java:progress` 的载荷。 */
+export interface JavaProgress {
+  major: number;
+  /** `query` / `download` / `extract` / `verify`。 */
+  phase: string;
+  done: number;
+  /** `<= 0` 表示不确定。 */
+  total: number;
+  message: string;
+}
+
+/** `java:progress` 归一化。 */
+export function normalizeJavaProgress(raw: unknown): JavaProgress {
+  const value = (raw ?? {}) as Partial<JavaProgress>;
+  return {
+    major: nonNegativeInt(value.major),
+    phase: String(value.phase ?? ""),
+    done: nonNegativeInt(value.done),
+    total: nonNegativeInt(value.total),
+    message: String(value.message ?? ""),
+  };
+}
+
+/** `java:done` 的载荷。 */
+export interface JavaDone {
+  major: number;
+  runtime: JavaRuntime;
+}
+
+/** `java:done` 归一化。 */
+export function normalizeJavaDone(raw: unknown): JavaDone {
+  const value = (raw ?? {}) as { major?: unknown; runtime?: unknown };
+  const list = normalizeJavaRuntimes([value.runtime]);
+  return {
+    major: nonNegativeInt(value.major),
+    runtime: list[0] ?? {
+      path: "",
+      version: "",
+      major: nonNegativeInt(value.major),
+      vendor: "",
+      arch: "",
+      source: "downloaded",
+      label: "",
+    },
+  };
+}
+
+/** `java:error` 的载荷。 */
+export interface JavaErrorEvent {
+  major: number;
+  error: string;
+}
+
+/** `java:error` 归一化。 */
+export function normalizeJavaError(raw: unknown): JavaErrorEvent {
+  const value = (raw ?? {}) as Partial<JavaErrorEvent>;
+  return {
+    major: nonNegativeInt(value.major),
+    error: String(value.error ?? ""),
+  };
+}
+
+/** 一个存档备份（`ListWorldBackups` 的条目）。 */
+export interface WorldBackup {
+  /** 备份文件的完整路径（恢复 / 删除都用它）。 */
+  path: string;
+  /** 被备份的存档目录名。 */
+  world: string;
+  size: number;
+  /** 创建时间，ISO 8601。 */
+  created: string;
+}
+
+/** 存档备份列表归一化。 */
+export function normalizeWorldBackups(raw: unknown): WorldBackup[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((item) => {
+      const value = (item ?? {}) as Partial<WorldBackup>;
+      return {
+        path: String(value.path ?? ""),
+        world: String(value.world ?? ""),
+        size: nonNegativeInt(value.size),
+        created: String(value.created ?? ""),
+      };
+    })
+    .filter((item) => item.path !== "");
+}
+
+/** NBT 文件的分类。 */
+export type NBTFileKind = "world" | "player" | "server";
+
+/** NBT 文件分类的显示名。 */
+export function nbtKindLabel(kind: string): string {
+  const keys: Record<string, MessageKey> = {
+    world: "api.nbt.kind.world",
+    player: "api.nbt.kind.player",
+    server: "api.nbt.kind.server",
+  };
+  return keys[kind] ? t(keys[kind]) : kind;
+}
+
+/** 实例工作目录里的一个 NBT 文件（`ListNBTFiles` 的条目）。 */
+export interface NBTFileEntry {
+  /** 相对实例工作目录的路径（以 `/` 分隔）。 */
+  path: string;
+  name: string;
+  kind: string;
+  size: number;
+  /** 最后修改时间，ISO 8601。 */
+  modified: string;
+}
+
+/** NBT 文件列表归一化。 */
+export function normalizeNBTFiles(raw: unknown): NBTFileEntry[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((item) => {
+      const value = (item ?? {}) as Partial<NBTFileEntry>;
+      const path = String(value.path ?? "");
+      return {
+        path,
+        name: String(value.name ?? path),
+        kind: String(value.kind ?? "world"),
+        size: nonNegativeInt(value.size),
+        modified: String(value.modified ?? ""),
+      };
+    })
+    .filter((item) => item.path !== "");
+}
+
+/**
+ * NBT 标签树的一个节点（`ReadNBTFile` / `WriteNBTFile` 的形态）。
+ *
+ * 标量与数组把值放在 `value`（数字是十进制文本、数组是逗号分隔的整数），
+ * compound 与 list 的子项在 `children`（list 的子项 `name` 为空，`element_type`
+ * 标明元素类型）。
+ */
+export interface NBTNode {
+  name: string;
+  /** `compound` / `list` / `string` / `byte` / `short` / `int` / `long` / `float` / `double` / `byte_array` / `int_array` / `long_array`。 */
+  type: string;
+  value?: string;
+  children?: NBTNode[];
+  element_type?: string;
+}
+
+/** NBT 节点归一化：递归补齐子项，缺省值与原样保持一致。 */
+export function normalizeNBTNode(raw: unknown): NBTNode {
+  const value = (raw ?? {}) as Partial<NBTNode>;
+  const node: NBTNode = {
+    name: String(value.name ?? ""),
+    type: String(value.type ?? "compound"),
+  };
+  if (value.value !== undefined) node.value = String(value.value);
+  if (value.element_type !== undefined) node.element_type = String(value.element_type);
+  if (Array.isArray(value.children)) node.children = value.children.map(normalizeNBTNode);
+  return node;
+}
+
 /** 一个可安装的游戏版本（`ListGameVersions` 的条目）。 */
 export interface GameVersion {
   id: string;
@@ -283,6 +619,18 @@ export interface InstalledLoader {
   id?: string;
 }
 
+/** 快速进入的类型（对齐 HMCL `settings.game.quick_play.*`）。 */
+export type QuickPlayType = "" | "singleplayer" | "multiplayer";
+
+/** 快速进入类型的选项。 */
+export function quickPlayOptions(): { value: QuickPlayType; label: string }[] {
+  return [
+    { value: "", label: t("api.quickPlay.none") },
+    { value: "singleplayer", label: t("api.quickPlay.singleplayer") },
+    { value: "multiplayer", label: t("api.quickPlay.multiplayer") },
+  ];
+}
+
 /** 实例独立设置（`GetInstanceSettings` / `SaveInstanceSettings`）。 */
 export interface InstanceSettings {
   /** Java 路径；空串表示沿用全局设置。 */
@@ -298,6 +646,10 @@ export interface InstanceSettings {
   window_height: number;
   /** 版本隔离：启用后存档与模组使用实例目录。**默认开启**。 */
   version_isolation: boolean;
+  /** 快速进入类型：空串表示不启用。 */
+  quick_play_type: QuickPlayType;
+  /** 快速进入目标：存档目录名（单人）或 `主机:端口`（多人）。 */
+  quick_play_target: string;
 }
 
 /** 实例独立设置的默认值（与 Go 侧一致）。 */
@@ -309,18 +661,19 @@ export const DEFAULT_INSTANCE_SETTINGS: InstanceSettings = {
   window_width: 0,
   window_height: 0,
   version_isolation: true,
+  quick_play_type: "",
+  quick_play_target: "",
 };
+
+/** 快速进入类型归一化：未知取值回退到不启用。 */
+export function normalizeQuickPlayType(raw: unknown): QuickPlayType {
+  return raw === "singleplayer" || raw === "multiplayer" ? raw : "";
+}
 
 /** 字符串数组或 `null`（`null` 与空数组含义不同，需要区分）。 */
 function normalizeNullableArgs(raw: unknown): string[] | null {
   if (!Array.isArray(raw)) return null;
   return raw.filter((item): item is string => typeof item === "string");
-}
-
-/** 非负整数（越界或非法按 0 处理）。 */
-function nonNegativeInt(raw: unknown): number {
-  const parsed = Number(raw);
-  return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed) : 0;
 }
 
 /** 实例独立设置归一化。 */
@@ -337,6 +690,8 @@ export function normalizeInstanceSettings(raw: unknown): InstanceSettings {
       typeof value.version_isolation === "boolean"
         ? value.version_isolation
         : DEFAULT_INSTANCE_SETTINGS.version_isolation,
+    quick_play_type: normalizeQuickPlayType(value.quick_play_type),
+    quick_play_target: String(value.quick_play_target ?? ""),
   };
 }
 
@@ -653,6 +1008,10 @@ export interface NetworkSettings {
 export interface Settings {
   /** 界面主题。固定为 `dark`，界面不提供切换入口，保存时始终写 `dark`。 */
   theme: ThemeMode;
+  /** 界面语言。 */
+  language: Language;
+  /** 全局启动设置（调优、内存上下限、前后置命令、优先级、javaw）。 */
+  launch: LaunchSettings;
   /** 启动器内是否使用自定义鼠标指针。**默认开启**。 */
   custom_cursor: boolean;
   /**
@@ -1104,6 +1463,46 @@ export interface LauncherApi {
   /** 删除某个内容文件。 */
   deleteContent(instanceId: string, kind: ContentKind, fileName: string): Promise<void>;
 
+  /** 把一个存档打包备份，返回备份文件路径。 */
+  backupWorld(instanceId: string, world: string): Promise<string>;
+  /** 列出实例的全部存档备份（最新的在前）。 */
+  listWorldBackups(instanceId: string): Promise<WorldBackup[]>;
+  /** 把备份恢复回实例的存档目录，返回恢复的存档名。 */
+  restoreWorldBackup(instanceId: string, backupPath: string): Promise<string>;
+  /** 删除一个存档备份。 */
+  deleteWorldBackup(instanceId: string, backupPath: string): Promise<void>;
+
+  /**
+   * 按导入时记录的整合包更新实例内容。
+   *
+   * 同步校验错误 reject；之后走与安装相同的 `install:*` 事件，
+   * 事件里的 `version` 是实例 id。
+   */
+  updateModpack(instanceId: string): Promise<void>;
+
+  /** 列出实例工作目录里的 NBT 文件（存档、玩家数据与服务器列表）。 */
+  listNBTFiles(instanceId: string): Promise<NBTFileEntry[]>;
+  /** 读取一个 NBT 文件，返回根节点（compound）。 */
+  readNBTFile(instanceId: string, relativePath: string): Promise<NBTNode>;
+  /** 把根节点写回一个 NBT 文件。 */
+  writeNBTFile(instanceId: string, relativePath: string, root: NBTNode): Promise<void>;
+
+  /** 可用的 Java 运行时（用户指定 / 启动器下载 / 系统探测）。 */
+  listJavaRuntimes(): Promise<JavaRuntime[]>;
+  /**
+   * 后台下载并安装指定主版本的 Java：立即返回，进度走 `java:progress`，
+   * 完成与失败走 `java:done` / `java:error`。
+   */
+  installJava(request: JavaInstallRequest): Promise<void>;
+  /** 取消某个主版本的 Java 下载。 */
+  cancelJavaInstall(major: number): Promise<void>;
+  /** 把手动选择的 java 可执行文件加入可用列表。 */
+  addJavaPath(path: string): Promise<void>;
+  /** 移除一个 Java 条目（系统探测到的无法移除）。 */
+  removeJava(path: string): Promise<void>;
+  /** 打开 Java 管理目录。 */
+  openJavaFolder(): Promise<void>;
+
   /**
    * 启动实例。
    *
@@ -1156,6 +1555,12 @@ export interface LauncherApi {
   onLaunchDone(handler: (event: LaunchDone) => void): () => void;
   /** 订阅启动失败；返回退订函数。 */
   onLaunchError(handler: (event: LaunchErrorEvent) => void): () => void;
+  /** 订阅 Java 下载进度；返回退订函数。 */
+  onJavaProgress(handler: (event: JavaProgress) => void): () => void;
+  /** 订阅 Java 下载完成；返回退订函数。 */
+  onJavaDone(handler: (event: JavaDone) => void): () => void;
+  /** 订阅 Java 下载失败；返回退订函数。 */
+  onJavaError(handler: (event: JavaErrorEvent) => void): () => void;
 
   /** 窗口按钮（无边框窗口自己画标题栏）。演示模式下是空操作。 */
   windowMinimise(): void;
@@ -1168,6 +1573,8 @@ export interface LauncherApi {
 export function defaultSettings(): Settings {
   return {
     theme: FIXED_THEME,
+    language: "zh-CN",
+    launch: defaultLaunchSettings(),
     custom_cursor: true,
     background: DEFAULT_BACKGROUND,
     custom_background: "",
@@ -1195,10 +1602,13 @@ export function normalizeSettings(raw: unknown): Settings {
   const value = raw as Partial<Settings> & {
     network?: Partial<NetworkSettings>;
     download?: Partial<DownloadSettings>;
+    launch?: unknown;
   };
   return {
     // 界面固定夜间：后端即使存了 light 也归一化为 dark
     theme: FIXED_THEME,
+    language: normalizeLanguage(value.language),
+    launch: normalizeLaunchSettings(value.launch),
     custom_cursor: value.custom_cursor ?? base.custom_cursor,
     background: normalizeBackground(value.background),
     custom_background: value.custom_background ?? base.custom_background ?? "",

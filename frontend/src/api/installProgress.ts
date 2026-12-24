@@ -7,27 +7,34 @@
  * 视图只负责渲染；状态本身保存在 AppState 中（切换页面或重新打开弹窗后仍然保留）。
  */
 
+import { t, type MessageKey } from "../i18n";
 import { formatBytes, formatSpeed } from "./art";
 
-/** 安装阶段的固定顺序（与后端 `stage` 取值一致）。 */
-export const INSTALL_STAGES: { stage: string; title: string }[] = [
-  { stage: "manifest", title: "获取版本信息" },
-  { stage: "version", title: "下载版本描述文件" },
-  { stage: "client", title: "下载客户端" },
-  { stage: "libraries", title: "下载依赖库" },
-  { stage: "natives", title: "解压本地库" },
-  { stage: "assets", title: "下载资源文件" },
-  { stage: "done", title: "安装完成" },
+/** 安装阶段与其文案键（顺序与后端 `stage` 取值一致）。 */
+const INSTALL_STAGE_KEYS: { stage: string; title: MessageKey }[] = [
+  { stage: "manifest", title: "install.stage.manifest" },
+  { stage: "version", title: "install.stage.version" },
+  { stage: "client", title: "install.stage.client" },
+  { stage: "libraries", title: "install.stage.libraries" },
+  { stage: "natives", title: "install.stage.natives" },
+  { stage: "assets", title: "install.stage.assets" },
+  { stage: "done", title: "install.stage.done" },
 ];
+
+/** 安装阶段的固定顺序与标题（与后端 `stage` 取值一致）。 */
+export function installStages(): { stage: string; title: string }[] {
+  return INSTALL_STAGE_KEYS.map((item) => ({ stage: item.stage, title: t(item.title) }));
+}
 
 /** 阶段在列表里的下标；无法识别的阶段返回 `-1`。 */
 function stageIndex(stage: string): number {
-  return INSTALL_STAGES.findIndex((item) => item.stage === stage);
+  return INSTALL_STAGE_KEYS.findIndex((item) => item.stage === stage);
 }
 
 /** 阶段标题；无法识别时返回空串。 */
 export function installStageTitle(stage: string): string {
-  return INSTALL_STAGES.find((item) => item.stage === stage)?.title ?? "";
+  const key = INSTALL_STAGE_KEYS.find((item) => item.stage === stage)?.title;
+  return key ? t(key) : "";
 }
 
 /** 一个阶段的完成量（`total <= 0` 表示不确定）。 */
@@ -100,7 +107,7 @@ export function deriveInstallStages(task: InstallState | null): InstallStageRow[
   const current = task ? stageIndex(task.stage) : -1;
   const status = task?.status ?? "running";
 
-  return INSTALL_STAGES.map((item, index) => {
+  return installStages().map((item, index) => {
     let state: InstallStageStatus = "waiting";
     if (task) {
       if (status === "completed") {
@@ -146,11 +153,11 @@ export function installProgressView(task: InstallState): InstallProgressView {
   const canceled = task.status === "canceled";
   return {
     headline: done
-      ? "安装完成"
+      ? t("install.completed")
       : canceled
-        ? "已取消安装"
+        ? t("install.canceled")
         : title
-          ? "正在" + title
+          ? t("install.headline.running", { stage: title })
           : task.message || task.version,
     percent:
       task.total > 0 ? Math.min(100, (task.done / task.total) * 100) : null,

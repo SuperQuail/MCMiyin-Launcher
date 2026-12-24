@@ -1,6 +1,7 @@
 package launch
 
 import (
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -16,7 +17,7 @@ const (
 	LauncherName = "MCMiyin-Launcher"
 	// defaultMaxMemoryMB 是设置里没填最大内存（<=0）时用的默认值，与 config 的默认一致。
 	defaultMaxMemoryMB = 2048
-	// defaultLanguage 是 ${language} 的取值（与界面语言一致）。
+	// defaultLanguage 是设置里没有语言项时 ${language} 的取值。
 	defaultLanguage = "zh-CN"
 	// 未启用自定义分辨率时 ${resolution_width} / ${resolution_height} 取
 	// Minecraft 的默认窗口尺寸（对齐 HMCL 的默认值）。
@@ -27,10 +28,19 @@ const (
 // placeholderPattern 匹配参数里的 ${...} 占位符（对齐 HMCL StringArgument 的正则）。
 var placeholderPattern = regexp.MustCompile(`\$\{(.*?)}`)
 
+// 快速进入的类型取值（与实例设置的 quick_play_type 一致）。
+const (
+	quickPlaySingleplayer = "singleplayer"
+	quickPlayMultiplayer  = "multiplayer"
+)
+
 // argsContext 是装配参数需要的全部输入（字段多，集中放一个结构体避免超长签名）。
 type argsContext struct {
 	instanceID   string
+	instanceName string
 	gameDir      string
+	// rootDir 是游戏根目录（.minecraft）；-Duser.home 取它的上级目录。
+	rootDir      string
 	nativesDir   string
 	librariesDir string
 	classpath    []string
@@ -47,9 +57,17 @@ type argsContext struct {
 	env environment
 
 	maxMemoryMB  int
+	minMemoryMB  int
+	metaspaceMB  int
 	userJVMArgs  []string
 	userGameArgs []string
 	javaAgents   []string
+
+	// tuning 为 true 时追加 JVM 调优参数（G1GC、JIT、代码缓存等）。
+	tuning bool
+	// proxyMode / proxyURL 是网络代理设置（auto | off | manual + 代理地址）。
+	proxyMode string
+	proxyURL  string
 
 	accountName     string
 	accountUUID     string
@@ -62,14 +80,28 @@ type argsContext struct {
 	windowWidth  int
 	windowHeight int
 
+	// quickPlayType / quickPlayTarget 是快速进入的目标；类型为空表示不启用。
+	quickPlayType   string
+	quickPlayTarget string
+	// quickPlaySupported 表示游戏版本支持快速进入（1.20 / 23w14a 起）。
+	quickPlaySupported bool
+
 	// logConfigPath 是日志配置文件的本地路径（assets/log_configs/<id>）；空表示版本
 	// 描述文件没有 logging.client 或不需要日志配置。
 	logConfigPath string
 	// logConfigArg 是版本描述文件里 logging.client.argument 的原始写法（含 ${path}）。
 	logConfigArg string
 
-	// javaMajor 是选中 Java 的主版本，用于决定日志输出编码参数的写法。
+	// javaMajor 是选中 Java 的主版本，用于决定日志输出编码参数的写法与调优参数。
 	javaMajor int
+	// javaVersion 是选中 Java 的原始版本号（如 17.0.9），用于按补丁版本判断的调优项。
+	javaVersion string
+	// javaArch 是选中 Java 的架构（x86_64 / x86 / arm64）；空表示未知。
+	javaArch string
+	// java64 表示选中的 Java 是 64 位（架构未知时按 64 位处理）。
+	java64 bool
+	// physicalMemory 是主机物理内存（字节）；0 表示未知。
+	physicalMemory uint64
 
 	// bootstrapVersion 是 Forge / NeoForge 依赖的 BootstrapLauncher 版本；
 	// 空表示版本链里没有它（不是 Forge / NeoForge 1.17+ 实例）。
@@ -79,6 +111,9 @@ type argsContext struct {
 	// LiteLoader，用于修正 OptiFine 的 tweakClass（见 repairOptiFineTweaker）。
 	optiFine bool
 	forge    bool
+
+	// language 是设置里的界面语言（${language} 的取值）；空时取 zh-CN。
+	language string
 
 	launcherName    string
 	launcherVersion string
@@ -92,17 +127,20 @@ type argsContext struct {
 //  2. 用户附加 JVM 参数（settings.JVMArgs）
 //  3. -javaagent:<路径>（JavaAgents，authlib-injector 等代理包）
 //  4. 默认 JVM 属性：-Djava.library.path / -Dminecraft.launcher.brand /
-//     -Dminecraft.launcher.version / -Dminecraft.client.jar，版本 JSON 的
-//     logging.client.argument（-Dlog4j.configurationFile=${path}），日志输出编码，
-//     -XX:-OmitStackTraceInFastThrow，以及 FML 的两个校验开关
+//     -Dminecraft.launcher.version / -Dminecraft.client.jar，legacy 版本（没有
+//     arguments 段）追加的平台默认参数，版本 JSON 的 logging.client.argument
+//     （-Dlog4j.configurationFile=${path}），输出编码，log4j 加固参数，平台路径 /
+//     dock 参数，代理参数，-XX:-OmitStackTraceInFastThrow，FML 的两个校验开关
 //     （-Dfml.ignoreInvalidMinecraftCertificates / -Dfml.ignorePatchDiscrepancies，
-//     对齐 HMCL 的默认参数；版本 JSON 的 arguments.jvm 里已经写了同名参数时不重复加）
+//     对齐 HMCL 的默认参数；版本 JSON 的 arguments.jvm 里已经写了同名参数时不重复加），
+//     以及「启动参数调优」开启时的 JVM 调优参数
 //  5. 版本 JSON 的 arguments.jvm（rules 过滤 + 占位符替换）
 //  6. -cp <classpath>：arguments.jvm 里已经有 -cp / --class-path 就不补（现代版本自带
 //     "-cp ${classpath}"）；legacy 版本没有 arguments 段，由这里补在 mainClass 前面
 //  7. 主类
 //  8. 游戏参数：legacy 用 minecraftArguments（按空白切分），现代用 arguments.game；
-//     自定义分辨率启用时再补 --width / --height（参数里已有就不重复）
+//     快速进入目标在版本 JSON 没有对应参数时补在这里；自定义分辨率启用时再补
+//     --width / --height（参数里已有就不重复）
 //  9. 测试模式追加 --demo（已有就不重复）
 //  10. 用户附加游戏参数
 func buildArguments(c *argsContext) []string {
@@ -111,14 +149,25 @@ func buildArguments(c *argsContext) []string {
 		// ${path} 只对日志配置参数有意义（官方清单写作 -Dlog4j.configurationFile=${path}）。
 		values["${path}"] = c.logConfigPath
 	}
-	args := make([]string, 0, 64)
+	args := make([]string, 0, 96)
 
-	// 1. 内存。
+	// 1. 内存与元空间。
 	maxMemory := c.maxMemoryMB
 	if maxMemory <= 0 {
 		maxMemory = defaultMaxMemoryMB
 	}
 	args = append(args, "-Xmx"+strconv.Itoa(maxMemory)+"m")
+	if c.minMemoryMB > 0 && (c.maxMemoryMB <= 0 || c.minMemoryMB <= c.maxMemoryMB) {
+		args = appendDefaultPrefixed(args, nil, "-Xms", strconv.Itoa(c.minMemoryMB)+"m")
+	}
+	if c.metaspaceMB > 0 {
+		// Java 8 之前是永久代（PermSize），之后是元空间（MetaspaceSize）。
+		key := "-XX:MetaspaceSize="
+		if c.javaMajor > 0 && c.javaMajor < 8 {
+			key = "-XX:PermSize="
+		}
+		args = appendDefaultProp(args, nil, key, key+strconv.Itoa(c.metaspaceMB)+"m")
+	}
 
 	// 2. 用户附加 JVM 参数（原样追加，不做占位符替换）。
 	for _, a := range c.userJVMArgs {
@@ -144,16 +193,24 @@ func buildArguments(c *argsContext) []string {
 	args = appendDefaultProp(args, jvmArgs, "-Dminecraft.launcher.version=", "-Dminecraft.launcher.version="+c.launcherVersion)
 	args = appendDefaultProp(args, jvmArgs, "-Dminecraft.client.jar=", "-Dminecraft.client.jar="+c.clientJar)
 
+	// 4.0 legacy 版本（没有 arguments 段）的默认平台参数，对齐 HMCL 的
+	// Arguments.DEFAULT_JVM_ARGUMENTS：Windows 加 heapdump 路径，Windows 10 及以上
+	// 再补 -Dos.name=Windows 10 与 -Dos.version=10.0（老版本据此识别系统版本）。
+	if c.arguments == nil {
+		args = appendLegacyPlatformArgs(args, jvmArgs, c)
+	}
+
 	// 4.1 版本 JSON 的 logging.client.argument：官方清单从 1.7 起写作
 	// -Dlog4j.configurationFile=${path}，指向 assets/log_configs/<id> 的日志配置文件。
 	if c.logConfigArg != "" && c.logConfigPath != "" {
 		args = appendDefaultArg(args, jvmArgs, substitute(c.logConfigArg, values))
 	}
 
-	// 4.2 日志输出编码：本项目的日志窗口按 UTF-8 解码进程输出，因此把游戏标准输出的
-	// 编码固定为 UTF-8（对齐 HMCL 用 -Dfile.encoding / -Dsun.stdout.encoding 统一输出
-	// 编码的做法）。Java 19 起用 stdout.encoding / stderr.encoding，更早的版本用
-	// sun.stdout.encoding / sun.stderr.encoding。
+	// 4.2 输出编码：本项目的日志窗口按 UTF-8 解码进程输出，因此把默认字符集与游戏
+	// 标准输出的编码固定为 UTF-8（对齐 HMCL 用 -Dfile.encoding / -Dsun.stdout.encoding
+	// 统一输出编码的做法）。Java 19 起用 stdout.encoding / stderr.encoding，更早的
+	// 版本用 sun.stdout.encoding / sun.stderr.encoding。
+	args = appendDefaultProp(args, jvmArgs, "-Dfile.encoding=", "-Dfile.encoding=UTF-8")
 	if c.javaMajor >= 19 {
 		args = appendDefaultProp(args, jvmArgs, "-Dstdout.encoding=", "-Dstdout.encoding=UTF-8")
 		args = appendDefaultProp(args, jvmArgs, "-Dstderr.encoding=", "-Dstderr.encoding=UTF-8")
@@ -161,6 +218,25 @@ func buildArguments(c *argsContext) []string {
 		args = appendDefaultProp(args, jvmArgs, "-Dsun.stdout.encoding=", "-Dsun.stdout.encoding=UTF-8")
 		args = appendDefaultProp(args, jvmArgs, "-Dsun.stderr.encoding=", "-Dsun.stderr.encoding=UTF-8")
 	}
+
+	// 4.2.1 log4j2 的 RCE 加固参数（对齐 HMCL DefaultLauncher 的三个 trustURLCodebase
+	// 与 formatMsgNoLookups 默认值）。
+	args = appendDefaultProp(args, jvmArgs, "-Djava.rmi.server.useCodebaseOnly=", "-Djava.rmi.server.useCodebaseOnly=true")
+	args = appendDefaultProp(args, jvmArgs, "-Dcom.sun.jndi.rmi.object.trustURLCodebase=", "-Dcom.sun.jndi.rmi.object.trustURLCodebase=false")
+	args = appendDefaultProp(args, jvmArgs, "-Dcom.sun.jndi.cosnaming.object.trustURLCodebase=", "-Dcom.sun.jndi.cosnaming.object.trustURLCodebase=false")
+	args = appendDefaultProp(args, jvmArgs, "-Dlog4j2.formatMsgNoLookups=", "-Dlog4j2.formatMsgNoLookups=true")
+
+	// 4.2.2 平台路径与 dock 参数：非 Windows 把 user.home 指到游戏目录的上级（避免在
+	// 用户主目录留下 .minecraft 之类的文件）；macOS 设置 dock 名称（对齐 HMCL）。
+	if c.env.OS != osWindows && c.rootDir != "" {
+		args = appendDefaultProp(args, jvmArgs, "-Duser.home=", "-Duser.home="+filepath.Dir(c.rootDir))
+	}
+	if c.env.OS == osOSX {
+		args = appendDefaultProp(args, jvmArgs, "-Xdock:name=", "-Xdock:name=Minecraft "+c.displayName())
+	}
+
+	// 4.2.3 代理参数：把启动器自身的代理设置传给游戏（对齐 HMCL DefaultLauncher）。
+	args = appendProxyArgs(args, jvmArgs, c.proxyMode, c.proxyURL)
 
 	// 4.3 崩溃日志保真：HMCL 默认关闭 OmitStackTraceInFastThrow，避免 HotSpot 把反复
 	// 抛出的异常优化成没有堆栈的异常（日志与崩溃报告里看不到出错位置）。
@@ -174,6 +250,11 @@ func buildArguments(c *argsContext) []string {
 	// 同名参数时不重复追加。
 	args = appendDefaultProp(args, jvmArgs, "-Dfml.ignoreInvalidMinecraftCertificates=", "-Dfml.ignoreInvalidMinecraftCertificates=true")
 	args = appendDefaultProp(args, jvmArgs, "-Dfml.ignorePatchDiscrepancies=", "-Dfml.ignorePatchDiscrepancies=true")
+
+	// 4.5 启动参数调优（默认开启，Settings.Launch.Tuning 可关闭）。
+	if c.tuning {
+		args = appendTuningArgs(args, jvmArgs, c)
+	}
 
 	// 5. 版本 JSON 的 jvm 参数。Forge / NeoForge 的 BootstrapLauncher 需要修正
 	// -DignoreList（见 repairIgnoreList）。
@@ -199,7 +280,11 @@ func buildArguments(c *argsContext) []string {
 	if c.arguments != nil {
 		gameArgs = append(gameArgs, resolveArguments(c.arguments.Game, values, c.env)...)
 	}
-	args = append(args, repairOptiFineTweaker(gameArgs, c.optiFine, c.forge)...)
+	gameArgs = repairOptiFineTweaker(gameArgs, c.optiFine, c.forge)
+	// 快速进入：现代版本 JSON 自带带特性的 --quickPlaySingleplayer / --quickPlayMultiplayer
+	// 参数，设置特性后由上面的 resolveArguments 生成；版本 JSON 没有这些参数时在这里补。
+	gameArgs = appendQuickPlayArgs(gameArgs, c)
+	args = append(args, gameArgs...)
 	// 自定义分辨率：版本 JSON 里带 has_custom_resolution 规则的参数已经给出
 	// --width / --height（老版本没有这段参数），参数里没有时在这里补上。
 	if c.windowWidth > 0 && c.windowHeight > 0 && !containsArg(args, "--width") {
@@ -219,6 +304,299 @@ func buildArguments(c *argsContext) []string {
 	}
 
 	return args
+}
+
+// displayName 返回实例的展示名：优先版本 JSON 目录名之外的实例名，没有时用实例 id。
+func (c *argsContext) displayName() string {
+	if name := strings.TrimSpace(c.instanceName); name != "" {
+		return name
+	}
+	return c.instanceID
+}
+
+// appendLegacyPlatformArgs 追加 legacy 版本（没有 arguments 段）的默认平台参数。
+//
+// 对齐 HMCL Arguments.DEFAULT_JVM_ARGUMENTS：Windows 关闭 Intel 驱动下的
+// heapdump 路径技巧（MojangTricksIntelDriversForPerformance），Windows 10 及以上
+// 再把 -Dos.name / -Dos.version 固定成 10（老版本据此选择系统相关的行为）。
+func appendLegacyPlatformArgs(args, jvmArgs []string, c *argsContext) []string {
+	if c.env.OS != osWindows {
+		return args
+	}
+	args = appendDefaultArg(args, jvmArgs, "-XX:HeapDumpPath=MojangTricksIntelDriversForPerformance_javaw.exe_minecraft.exe.heapdump")
+	if strings.HasPrefix(c.env.OSVersion, "10.") {
+		args = appendDefaultProp(args, jvmArgs, "-Dos.name=", "-Dos.name=Windows 10")
+		args = appendDefaultProp(args, jvmArgs, "-Dos.version=", "-Dos.version=10.0")
+	}
+	return args
+}
+
+// appendQuickPlayArgs 在版本 JSON 没有生成快速进入参数时把它们补在游戏参数末尾。
+//
+// 现代版本（1.20 起）的版本 JSON 自带带特性的 --quickPlaySingleplayer /
+// --quickPlayMultiplayer，设置特性后已经出现在 gameArgs 里；老版本没有这段参数，
+// 这里直接追加。版本不支持快速进入时不追加（Prepare 会给出提示）。
+func appendQuickPlayArgs(gameArgs []string, c *argsContext) []string {
+	if !c.quickPlaySupported || strings.TrimSpace(c.quickPlayType) == "" || strings.TrimSpace(c.quickPlayTarget) == "" {
+		return gameArgs
+	}
+	switch c.quickPlayType {
+	case quickPlaySingleplayer:
+		if !containsArg(gameArgs, "--quickPlaySingleplayer") {
+			gameArgs = append(gameArgs, "--quickPlaySingleplayer", strings.TrimSpace(c.quickPlayTarget))
+		}
+	case quickPlayMultiplayer:
+		if !containsArg(gameArgs, "--quickPlayMultiplayer") {
+			gameArgs = append(gameArgs, "--quickPlayMultiplayer", strings.TrimSpace(c.quickPlayTarget))
+		}
+	}
+	return gameArgs
+}
+
+// appendTuningArgs 追加 HMCL 的 JVM 调优参数（对齐 DefaultLauncher 的优化组）。
+//
+// 全部走「已有同名选项就不追加」的默认值语义：用户 JVM 参数或版本 JSON 里已经指定
+// 过的选项一律保留原值。
+func appendTuningArgs(args, jvmArgs []string, c *argsContext) []string {
+	javaMajor := c.javaMajor
+
+	args = appendUnstableBoolDefault(args, jvmArgs, "UnlockExperimentalVMOptions", true)
+	args = appendUnstableBoolDefault(args, jvmArgs, "UnlockDiagnosticVMOptions", true)
+
+	// G1GC 一组：Java 8 起，且用户 / 版本 JSON 没有显式选过垃圾回收器。
+	if javaMajor >= 8 && !hasGCChoice(args, jvmArgs) {
+		args = appendUnstableBoolDefault(args, jvmArgs, "UseG1GC", true)
+		args = appendUnstableValueDefault(args, jvmArgs, "G1MixedGCCountTarget", "5")
+		args = appendUnstableValueDefault(args, jvmArgs, "G1NewSizePercent", "20")
+		args = appendUnstableValueDefault(args, jvmArgs, "G1ReservePercent", "20")
+		args = appendUnstableValueDefault(args, jvmArgs, "MaxGCPauseMillis", "50")
+		args = appendUnstableValueDefault(args, jvmArgs, "G1HeapRegionSize", "32m")
+	}
+
+	// JIT 一组：老版本方法内联上限放宽；64 位且物理内存大于 4 GiB 时再放宽编译与
+	// 代码缓存限制（代码缓存默认太小会引起频繁的反优化与重新编译）。
+	if javaMajor > 0 && javaMajor <= 8 {
+		args = appendUnstableValueDefault(args, jvmArgs, "MaxInlineLevel", "15")
+	}
+	if c.java64 && c.physicalMemory > 4<<30 {
+		args = appendUnstableBoolDefault(args, jvmArgs, "DontCompileHugeMethods", false)
+		args = appendUnstableValueDefault(args, jvmArgs, "MaxNodeLimit", "240000")
+		args = appendUnstableValueDefault(args, jvmArgs, "NodeLimitFudgeFactor", "8000")
+		args = appendUnstableValueDefault(args, jvmArgs, "TieredCompileTaskTimeout", "10000")
+		args = appendUnstableValueDefault(args, jvmArgs, "ReservedCodeCacheSize", "400M")
+		if javaMajor >= 9 {
+			args = appendUnstableValueDefault(args, jvmArgs, "NonNMethodCodeHeapSize", "12M")
+			args = appendUnstableValueDefault(args, jvmArgs, "ProfiledCodeHeapSize", "194M")
+		}
+		if javaMajor >= 8 {
+			args = appendUnstableValueDefault(args, jvmArgs, "NmethodSweepActivity", "1")
+		}
+	}
+
+	if c.java64 && javaMajor >= 25 && javaMajor <= 26 {
+		args = appendUnstableBoolDefault(args, jvmArgs, "UseCompactObjectHeaders", true)
+	}
+
+	if shouldDisableBase64Intrinsics(c.javaArch, javaMajor, c.javaVersion) {
+		args = appendUnstableBoolDefault(args, jvmArgs, "UseBASE64Intrinsics", false)
+	}
+
+	// 32 位 JVM 的默认线程栈只有 320KB（64 位为 1MB），1.13 之后会因此 StackOverflow。
+	if !c.java64 {
+		args = appendDefaultPrefixed(args, jvmArgs, "-Xss", "1m")
+	}
+
+	if javaMajor == 16 {
+		args = appendDefaultProp(args, jvmArgs, "--illegal-access=", "--illegal-access=permit")
+	}
+	if javaMajor == 24 || javaMajor == 25 {
+		args = appendDefaultProp(args, jvmArgs, "--sun-misc-unsafe-memory-access=", "--sun-misc-unsafe-memory-access=allow")
+	}
+	return args
+}
+
+// shouldDisableBase64Intrinsics 判断是否要关闭 Base64 内联（对齐 HMCL
+// Base64Utils.shouldDisableBase64Intrinsics 的版本区间）。
+//
+// 只影响 x86_64 的 Java，且只覆盖受影响的版本区间；版本号解析不出来时按不关闭处理。
+func shouldDisableBase64Intrinsics(arch string, javaMajor int, javaVersion string) bool {
+	if normalizeArchName(arch) != "x86_64" {
+		return false
+	}
+	before := func(limit string) bool {
+		if strings.TrimSpace(javaVersion) == "" {
+			return false
+		}
+		return java.CompareVersions(javaVersion, limit) < 0
+	}
+	switch javaMajor {
+	case 18, 19, 20, 22, 23, 24, 26:
+		return true
+	case 17:
+		return java.CompareVersions(javaVersion, "17.0.6") >= 0 && before("17.0.21.1")
+	case 21:
+		return before("21.0.13.1")
+	case 25:
+		return before("25.0.5.1")
+	case 27:
+		return before("27.0.1.1")
+	default:
+		return false
+	}
+}
+
+// hasGCChoice 判断参数里是否已经显式选过垃圾回收器（-XX:-UseG1GC 或任意 -XX:+Use*GC）。
+func hasGCChoice(args, jvmArgs []string) bool {
+	for _, group := range [][]string{args, jvmArgs} {
+		for _, a := range group {
+			if a == "-XX:-UseG1GC" {
+				return true
+			}
+			if strings.HasPrefix(a, "-XX:+Use") && strings.HasSuffix(a, "GC") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// proxyAuto / proxyOff / proxyManual 与配置里的代理模式取值一致。
+const (
+	proxyAuto   = "auto"
+	proxyOff    = "off"
+	proxyManual = "manual"
+)
+
+// appendProxyArgs 按网络代理设置追加 JVM 代理参数（对齐 HMCL DefaultLauncher）。
+//
+// 参数里已经有代理相关的开关时不追加；manual 模式下 http(s) 代理写
+// -Dhttp.proxyHost / -Dhttps.proxyHost 一组，socks 代理写 -DsocksProxyHost 一组；
+// auto 模式交给 JVM 读系统代理设置。
+func appendProxyArgs(args, jvmArgs []string, mode, rawURL string) []string {
+	if hasProxyArg(args) || hasProxyArg(jvmArgs) {
+		return args
+	}
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case proxyOff:
+		return args
+	case proxyManual:
+		parsed, err := url.Parse(strings.TrimSpace(rawURL))
+		if err != nil || parsed.Host == "" {
+			return args
+		}
+		host := parsed.Hostname()
+		port := parsed.Port()
+		scheme := strings.ToLower(parsed.Scheme)
+		switch {
+		case scheme == "socks" || scheme == "socks5" || scheme == "socks5h":
+			if port == "" {
+				port = "1080"
+			}
+			args = append(args, "-DsocksProxyHost="+host, "-DsocksProxyPort="+port)
+			if parsed.User != nil {
+				password, _ := parsed.User.Password()
+				args = append(args,
+					"-Djava.net.socks.username="+parsed.User.Username(),
+					"-Djava.net.socks.password="+password)
+			}
+		case scheme == "http" || scheme == "https":
+			if port == "" {
+				if scheme == "https" {
+					port = "443"
+				} else {
+					port = "80"
+				}
+			}
+			args = append(args,
+				"-Dhttp.proxyHost="+host, "-Dhttp.proxyPort="+port,
+				"-Dhttps.proxyHost="+host, "-Dhttps.proxyPort="+port)
+			if parsed.User != nil {
+				password, _ := parsed.User.Password()
+				args = append(args,
+					"-Dhttp.proxyUser="+parsed.User.Username(),
+					"-Dhttp.proxyPassword="+password,
+					"-Dhttps.proxyUser="+parsed.User.Username(),
+					"-Dhttps.proxyPassword="+password)
+			}
+		}
+		return args
+	default:
+		return append(args, "-Djava.net.useSystemProxies=true")
+	}
+}
+
+// hasProxyArg 判断参数里是否已经有代理相关的开关。
+func hasProxyArg(args []string) bool {
+	for _, a := range args {
+		switch {
+		case strings.HasPrefix(a, "-Djava.net.useSystemProxies="),
+			strings.HasPrefix(a, "-Dhttp.proxy"),
+			strings.HasPrefix(a, "-Dhttps.proxy"),
+			strings.HasPrefix(a, "-DsocksProxy"),
+			strings.HasPrefix(a, "-Djava.net.socks."):
+			return true
+		}
+	}
+	return false
+}
+
+// appendUnstableBoolDefault 追加 -XX:+<key> / -XX:-<key>：已有同名选项时不追加
+// （对齐 HMCL CommandBuilder.addUnstableDefault）。
+func appendUnstableBoolDefault(args, jvmArgs []string, key string, value bool) []string {
+	if hasUnstableOption(args, jvmArgs, key) {
+		return args
+	}
+	if value {
+		return append(args, "-XX:+"+key)
+	}
+	return append(args, "-XX:-"+key)
+}
+
+// appendUnstableValueDefault 追加 -XX:<key>=<value>：已有同名选项时不追加。
+func appendUnstableValueDefault(args, jvmArgs []string, key, value string) []string {
+	if hasUnstableOption(args, jvmArgs, key) {
+		return args
+	}
+	return append(args, "-XX:"+key+"="+value)
+}
+
+// hasUnstableOption 判断参数里是否已有某个 -XX 选项（-XX:key=值 / -XX:+key / -XX:-key）。
+func hasUnstableOption(args, jvmArgs []string, key string) bool {
+	prefix := "-XX:" + key
+	for _, a := range args {
+		if isUnstableOption(a, prefix) {
+			return true
+		}
+	}
+	for _, a := range jvmArgs {
+		if isUnstableOption(a, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// isUnstableOption 判断参数 arg 是否就是 -XX:<prefix> 形式的选项。
+func isUnstableOption(arg, prefix string) bool {
+	if !strings.HasPrefix(arg, prefix) {
+		return false
+	}
+	rest := arg[len(prefix):]
+	return rest == "" || strings.HasPrefix(rest, "=") || strings.HasPrefix(rest, "+") || strings.HasPrefix(rest, "-")
+}
+
+// appendDefaultPrefixed 追加「前缀 + 取值」形式的默认参数（如 -Xms1024m、-Xss1m）：
+// 参数里已有同前缀的选项时不重复追加（对齐 HMCL CommandBuilder.addDefault 的写法：
+// 选项与其取值拼成一个参数）。
+func appendDefaultPrefixed(args, existing []string, prefix, value string) []string {
+	for _, group := range [][]string{args, existing} {
+		for _, a := range group {
+			if strings.HasPrefix(a, prefix) {
+				return args
+			}
+		}
+	}
+	return append(args, prefix+value)
 }
 
 // OptiFine 的 tweakClass 取值。
@@ -446,7 +824,7 @@ func placeholderValues(c *argsContext) map[string]string {
 		"${primary_jar}":         c.clientJar,
 		"${primary_jar_name}":    filepath.Base(c.clientJar),
 		"${natives_directory}":   c.nativesDir,
-		"${language}":            defaultLanguage,
+		"${language}":            c.languageValue(),
 
 		// HMCL 自定义的占位符（旧式写法，模组包的 arguments 可能用到）。
 		"${libraries_directory}": c.librariesDir,
@@ -454,10 +832,13 @@ func placeholderValues(c *argsContext) map[string]string {
 		"${launcher_name}":       c.launcherName,
 		"${launcher_version}":    c.launcherVersion,
 
-		// 快速进入（quick play）尚未实现，占位符取空串而非保留 ${...} 原文。
-		"${quickPlaySingleplayer}": "",
-		"${quickPlayMultiplayer}":  "",
+		// 快速进入：目标取实例设置里的值，未启用时取空串（而非保留 ${...} 原文）。
+		// 快速进入的日志文件固定落在工作目录的 logs/ 下（1.20 起版本 JSON 会在
+		// has_quick_plays_support 生效时追加 --quickPlayPath ${quickPlayPath}）。
+		"${quickPlaySingleplayer}": c.quickPlayValue(quickPlaySingleplayer),
+		"${quickPlayMultiplayer}":  c.quickPlayValue(quickPlayMultiplayer),
 		"${quickPlayRealms}":       "",
+		"${quickPlayPath}":         filepath.Join(c.gameDir, "logs", "quickplay.log"),
 	}
 	// 微软登录才有的字段：账号没给出时保持 ${...} 原文。
 	if c.accountClientID != "" {
@@ -467,6 +848,23 @@ func placeholderValues(c *argsContext) map[string]string {
 		values["${auth_xuid}"] = c.accountXUID
 	}
 	return values
+}
+
+// languageValue 返回 ${language} 的取值：设置里的界面语言，缺省 zh-CN。
+func (c *argsContext) languageValue() string {
+	if v := strings.TrimSpace(c.language); v != "" {
+		return v
+	}
+	return defaultLanguage
+}
+
+// quickPlayValue 返回指定快速进入类型的占位符取值：类型匹配且版本支持时取目标值，
+// 其余情况为空串。
+func (c *argsContext) quickPlayValue(kind string) string {
+	if !c.quickPlaySupported || c.quickPlayType != kind {
+		return ""
+	}
+	return strings.TrimSpace(c.quickPlayTarget)
 }
 
 // substitute 把字符串里的 ${...} 占位符替换成取值表里的值。

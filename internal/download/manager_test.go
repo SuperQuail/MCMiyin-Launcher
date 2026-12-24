@@ -53,7 +53,7 @@ func TestExportedAPIMatchesContract(t *testing.T) {
 // TestSettingsNormalized 验证默认值与越界纠正。
 func TestSettingsNormalized(t *testing.T) {
 	def := DefaultSettings()
-	if !def.Enabled || def.Threads != 8 || def.ChunkSize != 2<<20 || def.Retries != 3 {
+	if !def.Enabled || def.Threads != 8 || def.ChunkSize != 2<<20 || def.Retries != 5 {
 		t.Fatalf("默认设置不对: %+v", def)
 	}
 	if got := def.Normalized(); got != def {
@@ -84,7 +84,7 @@ func TestSettingsNormalized(t *testing.T) {
 		{
 			name: "负的重试次数回默认值",
 			in:   Settings{Enabled: true, Threads: 1, ChunkSize: 8 << 20, Retries: -5},
-			want: Settings{Enabled: true, Threads: 1, ChunkSize: 8 << 20, Retries: 3},
+			want: Settings{Enabled: true, Threads: 1, ChunkSize: 8 << 20, Retries: 5},
 		},
 	}
 	for _, c := range cases {

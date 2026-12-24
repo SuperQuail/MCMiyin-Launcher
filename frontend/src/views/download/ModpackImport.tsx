@@ -7,6 +7,7 @@ import {
   validateModpackInstanceName,
 } from "../../api/modpack";
 import type { ModpackPreview } from "../../api/types";
+import { useI18n } from "../../i18n";
 import { errorText, useAppState } from "../../state/AppState";
 import { Button, Field, Sheet } from "../../ui";
 
@@ -35,6 +36,7 @@ function ModpackImportSheet({
   onClose: () => void;
 }) {
   const app = useAppState();
+  const { t } = useI18n();
   const [name, setName] = useState(state.name);
   const [busy, setBusy] = useState(false);
   const installing = app.install?.status === "running";
@@ -42,7 +44,7 @@ function ModpackImportSheet({
   const trimmed = name.trim();
   const formatError = validateModpackInstanceName(trimmed);
   const taken = !formatError && isInstanceNameTaken(trimmed, existing);
-  const error = formatError || (taken ? "实例名称已存在" : "");
+  const error = formatError || (taken ? t("common.instanceNameTaken") : "");
   const rows = modpackInfoRows(state.preview);
 
   async function submit(): Promise<void> {
@@ -56,18 +58,18 @@ function ModpackImportSheet({
   return (
     <Sheet
       className="modpack-sheet"
-      title="导入整合包"
+      title={t("download.importModpack")}
       onClose={onClose}
       actions={
         <>
-          <Button onClick={onClose}>取消</Button>
+          <Button onClick={onClose}>{t("common.cancel")}</Button>
           <Button
             variant="primary"
             loading={busy}
             disabled={Boolean(error) || installing}
             onClick={() => void submit()}
           >
-            开始安装
+            {t("install.dialog.start")}
           </Button>
         </>
       }
@@ -87,7 +89,7 @@ function ModpackImportSheet({
         <p className="modpack-desc">{state.preview.description}</p>
       )}
 
-      <Field label="实例名称" error={error || undefined} wide>
+      <Field label={t("common.instanceName")} error={error || undefined} wide>
         <input
           type="text"
           value={name}
@@ -109,6 +111,7 @@ function ModpackImportSheet({
  */
 export function useModpackImport(): { start: () => Promise<void>; sheet: ReactNode; busy: boolean } {
   const app = useAppState();
+  const { t } = useI18n();
   const [state, setState] = useState<ModpackImportState | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -122,11 +125,11 @@ export function useModpackImport(): { start: () => Promise<void>; sheet: ReactNo
       const preview = await app.previewModpack(path);
       setState({ path, preview, name: modpackInstanceName(preview) });
     } catch (error) {
-      app.notify("error", "读取整合包失败：" + errorText(error));
+      app.notify("error", t("modpack.import.readFailed", { error: errorText(error) }));
     } finally {
       setBusy(false);
     }
-  }, [app, busy]);
+  }, [app, busy, t]);
 
   const sheet = state ? (
     <ModpackImportSheet

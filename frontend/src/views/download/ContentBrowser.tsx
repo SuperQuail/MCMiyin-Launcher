@@ -2,9 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { formatBytes, formatDate } from "../../api/art";
 import {
-  CONTENT_LOADER_OPTIONS,
+  contentLoaderOptions,
   CONTENT_PAGE_SIZE,
-  CONTENT_SORT_OPTIONS,
+  contentSortOptions,
   buildContentSearch,
   contentKindLabel,
   contentProjectMeta,
@@ -21,6 +21,7 @@ import type {
   ContentVersion,
 } from "../../api/types";
 import { errorText, useAppState } from "../../state/AppState";
+import { useI18n } from "../../i18n";
 import { Button, Field, Progress, Select, Sheet } from "../../ui";
 import { Icon, type IconName } from "../../app/icons";
 
@@ -42,6 +43,7 @@ function ContentDetailSheet({
   onClose: () => void;
 }) {
   const app = useAppState();
+  const { t } = useI18n();
   const { listContentVersions, installContent, selectedInstance } = app;
   const [versions, setVersions] = useState<ContentVersion[]>([]);
   const [loading, setLoading] = useState(false);
@@ -101,7 +103,7 @@ function ContentDetailSheet({
       className="cb-detail-sheet"
       title={project.title}
       onClose={onClose}
-      actions={<Button onClick={onClose}>关闭</Button>}
+      actions={<Button onClick={onClose}>{t("common.close")}</Button>}
     >
       <div className="cb-detail">
         <div className="cb-detail__head">
@@ -127,7 +129,7 @@ function ContentDetailSheet({
           </div>
         </div>
 
-        {!selectedInstance && <p className="cb-detail__hint">未选择实例</p>}
+        {!selectedInstance && <p className="cb-detail__hint">{t("common.noInstance")}</p>}
 
         {loading && versions.length === 0 ? (
           <div className="cb-detail__loading">
@@ -137,11 +139,11 @@ function ContentDetailSheet({
           <div className="cb-detail__error">
             <p className="cb-detail__error-text">{error}</p>
             <Button variant="tonal" onClick={() => void load()}>
-              重试
+              {t("common.retry")}
             </Button>
           </div>
         ) : versions.length === 0 ? (
-          <p className="cb-detail__empty">暂无内容</p>
+          <p className="cb-detail__empty">{t("common.empty")}</p>
         ) : (
           <ul className="cb-vers">
             {versions.map((version) => {
@@ -163,10 +165,10 @@ function ContentDetailSheet({
                     variant="primary"
                     loading={busy}
                     disabled={!selectedInstance || Boolean(busyId && !busy)}
-                    title={selectedInstance ? "安装" : "未选择实例"}
+                    title={selectedInstance ? t("common.install") : t("common.noInstance")}
                     onClick={() => void install(version)}
                   >
-                    安装
+                    {t("common.install")}
                   </Button>
                 </li>
               );
@@ -198,6 +200,7 @@ export function ContentBrowser({
   art: string;
 }) {
   const app = useAppState();
+  const { t } = useI18n();
   const { searchContent, selectedInstance, notify } = app;
 
   const sources = contentSourceOptions(kind);
@@ -265,7 +268,7 @@ export function ContentBrowser({
         setHasMore(result.has_more);
       } catch (failure) {
         if (append) {
-          notify("error", "加载更多失败：" + errorText(failure));
+          notify("error", t("content.loadMoreFailed", { error: errorText(failure) }));
         } else {
           setError(errorText(failure));
           setItems([]);
@@ -275,7 +278,7 @@ export function ContentBrowser({
         setLoadingMore(false);
       }
     },
-    [debounced, gameVersion, kind, loader, notify, searchContent, sort, source],
+    [debounced, gameVersion, kind, loader, notify, searchContent, sort, source, t],
   );
 
   useEffect(() => {
@@ -302,30 +305,30 @@ export function ContentBrowser({
           <Field>
             <input
               type="text"
-              placeholder={"搜索" + kindLabel}
+              placeholder={t("content.searchPlaceholder", { kind: kindLabel })}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
           </Field>
           <Button variant="tonal" loading={loading} onClick={() => void load(0, false)}>
-            刷新
+            {t("common.refresh")}
           </Button>
         </div>
 
         <div className="cb-toolbar__row cb-toolbar__row--filters">
-          <span className="cb-label">来源</span>
+          <span className="cb-label">{t("content.source")}</span>
           <Select
             value={source}
             options={sources}
-            ariaLabel="内容源"
+            ariaLabel={t("content.sourceLabel")}
             onChange={(value) => setSource(value as ContentSource)}
           />
 
-          <span className="cb-label">游戏版本</span>
+          <span className="cb-label">{t("content.gameVersion")}</span>
           <Field>
             <input
               type="text"
-              placeholder="不限制"
+              placeholder={t("content.loader.any")}
               value={versionDraft}
               onChange={(event) => setVersionDraft(event.target.value)}
               onBlur={commitVersion}
@@ -337,11 +340,11 @@ export function ContentBrowser({
 
           {kind === "mod" && (
             <>
-              <span className="cb-label">加载器</span>
+              <span className="cb-label">{t("content.loader")}</span>
               <Select
                 value={loader}
-                options={CONTENT_LOADER_OPTIONS}
-                ariaLabel="加载器"
+                options={contentLoaderOptions()}
+                ariaLabel={t("content.loader")}
                 onChange={(value) => {
                   setLoaderEdited(true);
                   setLoader(value);
@@ -350,11 +353,11 @@ export function ContentBrowser({
             </>
           )}
 
-          <span className="cb-label">排序</span>
+          <span className="cb-label">{t("content.sort")}</span>
           <Select
             value={sort}
-            options={CONTENT_SORT_OPTIONS}
-            ariaLabel="排序"
+            options={contentSortOptions()}
+            ariaLabel={t("content.sort")}
             onChange={(value) => setSort(value as ContentSort)}
           />
         </div>
@@ -367,15 +370,17 @@ export function ContentBrowser({
       ) : error ? (
         <div className="dl-list__empty">
           <img className="dl-list__art" src={art} alt="" aria-hidden="true" />
-          <p className="dl-list__empty-title">加载数据失败</p>
+          <p className="dl-list__empty-title">{t("common.loadDataFailed")}</p>
           <Button variant="tonal" onClick={() => void load(0, false)}>
-            重试
+            {t("common.retry")}
           </Button>
         </div>
       ) : items.length === 0 ? (
         <div className="dl-list__empty">
           <img className="dl-list__art" src={art} alt="" aria-hidden="true" />
-          <p className="dl-list__empty-title">{debounced.trim() ? "搜索无结果" : "暂无内容"}</p>
+          <p className="dl-list__empty-title">
+            {debounced.trim() ? t("common.searchEmpty") : t("common.empty")}
+          </p>
         </div>
       ) : (
         <>
@@ -421,7 +426,7 @@ export function ContentBrowser({
                 loading={loadingMore}
                 onClick={() => void load(items.length, true)}
               >
-                加载更多
+                {t("common.loadMore")}
               </Button>
             </div>
           )}

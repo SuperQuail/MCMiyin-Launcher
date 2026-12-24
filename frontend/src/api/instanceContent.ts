@@ -6,6 +6,7 @@
  * 是否支持启用 / 禁用与删除也在这里声明，视图只按配置渲染。
  */
 
+import { t, type MessageKey } from "../i18n";
 import { formatBytes, formatDate } from "./art";
 import type { ContentItem, ContentKind, InstanceContent } from "./types";
 
@@ -37,11 +38,12 @@ export interface ContentTabConfig {
   removable: boolean;
 }
 
-const TAB_CONFIG: Record<ContentTab, ContentTabConfig> = {
+/** 页签的结构配置（标题与条目名另取字典）。 */
+type ContentTabShape = Omit<ContentTabConfig, "title" | "itemLabel">;
+
+const TAB_CONFIG: Record<ContentTab, ContentTabShape> = {
   mods: {
     tab: "mods",
-    title: "模组管理",
-    itemLabel: "模组",
     field: "mods",
     kind: "mods",
     folder: "mods",
@@ -50,8 +52,6 @@ const TAB_CONFIG: Record<ContentTab, ContentTabConfig> = {
   },
   resourcepacks: {
     tab: "resourcepacks",
-    title: "资源包管理",
-    itemLabel: "资源包",
     field: "resource_packs",
     kind: "resourcepacks",
     folder: "resourcepacks",
@@ -60,8 +60,6 @@ const TAB_CONFIG: Record<ContentTab, ContentTabConfig> = {
   },
   saves: {
     tab: "saves",
-    title: "世界管理",
-    itemLabel: "世界",
     field: "worlds",
     kind: "worlds",
     folder: "saves",
@@ -70,8 +68,6 @@ const TAB_CONFIG: Record<ContentTab, ContentTabConfig> = {
   },
   screenshots: {
     tab: "screenshots",
-    title: "截图",
-    itemLabel: "截图",
     field: "screenshots",
     kind: "screenshots",
     folder: "screenshots",
@@ -80,8 +76,6 @@ const TAB_CONFIG: Record<ContentTab, ContentTabConfig> = {
   },
   servers: {
     tab: "servers",
-    title: "服务器",
-    itemLabel: "服务器",
     field: "servers",
     kind: null,
     folder: "",
@@ -90,8 +84,6 @@ const TAB_CONFIG: Record<ContentTab, ContentTabConfig> = {
   },
   schematics: {
     tab: "schematics",
-    title: "原理图管理",
-    itemLabel: "原理图",
     field: null,
     kind: null,
     folder: "",
@@ -100,9 +92,29 @@ const TAB_CONFIG: Record<ContentTab, ContentTabConfig> = {
   },
 };
 
+/** 页签的标题与条目名文案键。 */
+const TAB_LABEL_KEYS: Record<ContentTab, { title: MessageKey; item: MessageKey }> = {
+  mods: { title: "instanceContent.tab.mods", item: "instanceContent.item.mods" },
+  resourcepacks: {
+    title: "instanceContent.tab.resourcepacks",
+    item: "instanceContent.item.resourcepacks",
+  },
+  saves: { title: "instanceContent.tab.saves", item: "instanceContent.item.saves" },
+  screenshots: {
+    title: "instanceContent.tab.screenshots",
+    item: "instanceContent.item.screenshots",
+  },
+  servers: { title: "instanceContent.tab.servers", item: "instanceContent.item.servers" },
+  schematics: {
+    title: "instanceContent.tab.schematics",
+    item: "instanceContent.item.schematics",
+  },
+};
+
 /** 某个页签的配置。 */
 export function contentTabConfig(tab: ContentTab): ContentTabConfig {
-  return TAB_CONFIG[tab];
+  const keys = TAB_LABEL_KEYS[tab];
+  return { ...TAB_CONFIG[tab], title: t(keys.title), itemLabel: t(keys.item) };
 }
 
 /** 从内容清单里取出某个页签的条目；没有数据源或未加载时返回空列表。 */

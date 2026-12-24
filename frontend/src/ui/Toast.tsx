@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 
+import { t } from "../i18n";
 import "./toast.css";
 
 /** 提示的语气。和外壳里的 `Notify` 是同一套词。 */
@@ -91,7 +92,7 @@ export function Toast({ toasts, onClose, onPause, onResume }: ToastProps) {
             <button
               className="toast__close"
               type="button"
-              aria-label="关闭提示"
+              aria-label={t("ui.toast.close")}
               onClick={() => onClose(toast.id)}
             >
               <svg viewBox="0 0 24 24" aria-hidden="true">

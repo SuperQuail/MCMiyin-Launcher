@@ -2,6 +2,7 @@ import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 
 import { TITLE_ICON } from "../api/art";
 import { api } from "../api/bridge";
+import { useI18n } from "../i18n";
 import { useAppState } from "../state/AppState";
 import { Button } from "../ui";
 
@@ -42,6 +43,7 @@ function WinButton({
  */
 export function TitleBar({ title }: { title: string }) {
   const app = useAppState();
+  const { t } = useI18n();
   const [maximised, setMaximised] = useState(false);
 
   useEffect(() => {
@@ -69,13 +71,13 @@ export function TitleBar({ title }: { title: string }) {
     progress && progress.total > 0 ? Math.min(100, Math.round((progress.done / progress.total) * 100)) : null;
   /** 按钮文案：未下载「更新 x.y.z」→ 下载中「下载中 42%」→ 已下载「重启安装」。 */
   const updateLabel = staged
-    ? "重启安装"
+    ? t("app.titlebar.restart")
     : downloading
       ? percent !== null
-        ? "下载中 " + percent + "%"
-        : "下载中"
+        ? t("app.titlebar.downloading", { percent })
+        : t("app.titlebar.downloadingPlain")
       : latest
-        ? "更新 " + latest.version
+        ? t("app.titlebar.update", { version: latest.version })
         : "";
 
   function runUpdate(): void {
@@ -98,7 +100,7 @@ export function TitleBar({ title }: { title: string }) {
       }}
     >
       <img className="titlebar__icon" src={TITLE_ICON} alt="" aria-hidden="true" />
-      <span className="titlebar__name">弥音启动器</span>
+      <span className="titlebar__name">{t("app.title")}</span>
       <span className="titlebar__sep" aria-hidden="true">
         /
       </span>
@@ -111,7 +113,7 @@ export function TitleBar({ title }: { title: string }) {
             <Button
               variant="text"
               disabled={downloading}
-              title={staged ? "重启安装" : "下载更新"}
+              title={staged ? t("app.titlebar.restart") : t("app.titlebar.download")}
               onClick={runUpdate}
             >
               {updateLabel}
@@ -121,12 +123,15 @@ export function TitleBar({ title }: { title: string }) {
       </div>
 
       <div className="winctl" style={noDrag}>
-        <WinButton title="最小化" onClick={() => api.windowMinimise()}>
+        <WinButton title={t("app.titlebar.minimise")} onClick={() => api.windowMinimise()}>
           <svg viewBox="0 0 12 12" aria-hidden="true">
             <path d="M2.5 6h7" />
           </svg>
         </WinButton>
-        <WinButton title={maximised ? "还原" : "最大化"} onClick={toggleMaximise}>
+        <WinButton
+          title={maximised ? t("app.titlebar.restore") : t("app.titlebar.maximise")}
+          onClick={toggleMaximise}
+        >
           {maximised ? (
             <svg viewBox="0 0 12 12" aria-hidden="true">
               <rect x="2.5" y="4.5" width="5" height="5" rx="1" />
@@ -138,7 +143,7 @@ export function TitleBar({ title }: { title: string }) {
             </svg>
           )}
         </WinButton>
-        <WinButton title="关闭" close onClick={() => api.windowQuit()}>
+        <WinButton title={t("app.titlebar.close")} close onClick={() => api.windowQuit()}>
           <svg viewBox="0 0 12 12" aria-hidden="true">
             <path d="M3 3l6 6" />
             <path d="M9 3l-6 6" />

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 
+import { t } from "../i18n";
 import "./select.css";
 
 export interface SelectOption {
@@ -23,7 +24,7 @@ export interface SelectOption {
 export function Select({
   value,
   options,
-  placeholder = "请选择",
+  placeholder = t("ui.select.placeholder"),
   disabled = false,
   onChange,
   ariaLabel,
@@ -104,7 +105,7 @@ export function Select({
           }}
           className="sel__popup"
         >
-          {options.length === 0 && <li className="sel__empty">没有可选项</li>}
+          {options.length === 0 && <li className="sel__empty">{t("ui.select.empty")}</li>}
           {options.map((option, index) => {
             const selected = option.value === value;
             return (

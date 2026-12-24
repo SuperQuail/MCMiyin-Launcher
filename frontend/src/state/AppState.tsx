@@ -42,6 +42,8 @@ import {
   type InstallContentRequest,
   type InstallGameRequest,
   type Instance,
+  type JavaImageType,
+  type JavaRuntime,
   type LaunchDone,
   type MicrosoftLogin,
   type ModpackPreview,
@@ -50,6 +52,7 @@ import {
   type UpdateCheck,
   type UpdateProgress,
 } from "../api/types";
+import { setLanguage, t, type MessageKey } from "../i18n";
 import { useNotify, type Notify, type NotifyApi } from "./useNotify";
 
 /** 页面标识。 */
@@ -82,12 +85,27 @@ export interface LaunchErrorData {
   error: string;
 }
 
+/** 一次 Java 下载的状态（同一主版本同时只允许一个）。 */
+export interface JavaInstallState {
+  major: number;
+  imageType: JavaImageType;
+  /** `query` / `download` / `extract` / `verify`。 */
+  phase: string;
+  message: string;
+  done: number;
+  total: number;
+  status: "running" | "failed";
+  error?: string;
+}
+
 /** 安装弹窗对着哪个游戏版本（`kind` 用于在向导里显示版本类型）。 */
 export interface InstallDialogState {
   versionId: string;
   kind?: GameVersionKind;
   /** 弹窗标题里显示的版本；缺省时用 `versionId`（整合包导入用实例名称）。 */
   label?: string;
+  /** 进度弹窗的标题；缺省时是「正在安装 <label>」。 */
+  title?: string;
 }
 
 /** 当前要画的背景（由设置 + 随机结果 + 自定义图片一起决定）。 */
@@ -177,6 +195,28 @@ export interface AppStateValue {
   openGameDir: () => Promise<void>;
   /** 移除实例上已安装的加载器。 */
   removeLoader: (instanceId: string) => Promise<void>;
+
+  /** 按导入记录更新实例的整合包（走全局安装弹窗与 `install:*` 事件）。 */
+  updateModpack: (instanceId: string) => Promise<void>;
+
+  /** 可用的 Java 运行时列表。 */
+  javaRuntimes: JavaRuntime[];
+  /** 运行时列表是否正在读取。 */
+  javaLoading: boolean;
+  /** 正在进行的 Java 下载；`null` 表示没有。 */
+  javaInstall: JavaInstallState | null;
+  /** 重新读取 Java 运行时列表。 */
+  refreshJavaRuntimes: () => Promise<void>;
+  /** 后台下载指定主版本的 Java。 */
+  installJava: (major: number, imageType: JavaImageType) => Promise<void>;
+  /** 取消正在进行的 Java 下载。 */
+  cancelJavaInstall: () => Promise<void>;
+  /** 把手动选择的 java 可执行文件加入列表；失败返回 `false`。 */
+  addJavaPath: (path: string) => Promise<boolean>;
+  /** 移除一个 Java 条目；失败弹提示。 */
+  removeJava: (path: string) => Promise<void>;
+  /** 打开 Java 管理目录。 */
+  openJavaFolder: () => Promise<void>;
 
   /** 下载任务（多线程下载器），后端推 `download:update` 时逐条更新。 */
   downloads: DownloadTask[];
@@ -345,6 +385,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const [installDialog, setInstallDialog] = useState<InstallDialogState | null>(null);
   /** 这次安装完成后要自动选中的实例（`launch` 为真时再启动它）。 */
   const autoSelectRef = useRef<{ version: string; launch: boolean } | null>(null);
+  /** 这次安装完成时的提示文案；空串表示用默认的「安装成功」。 */
+  const installToastRef = useRef("");
 
   /** 各实例的启动会话（按 instanceId 记）；ref 是为了事件回调里读到最新值。 */
   const [launches, setLaunchesState] = useState<Record<string, LaunchState>>({});
@@ -375,7 +417,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       try {
         await api.saveSettings(next);
       } catch (error) {
-        notify("error", "保存设置失败：" + errorText(error));
+        notify("error", t("notify.saveSettingsFailed", { error: errorText(error) }));
       }
     },
     [applySettings, notify],
@@ -389,6 +431,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         ...patch,
         // 界面固定夜间：不管谁改设置，写回去的永远是 dark
         theme: FIXED_THEME,
+        launch: { ...current.launch, ...(patch.launch ?? {}) },
         network: { ...current.network, ...(patch.network ?? {}) },
         download: { ...current.download, ...(patch.download ?? {}) },
       };
@@ -411,9 +454,9 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       setCustomImage(url);
       // 后端已经把 background / custom_background 写进配置，读回来对齐（同时保留路径）
       applySettings(await api.getSettings());
-      notify("success", "已设置自定义背景");
+      notify("success", t("notify.customBackgroundSet"));
     } catch (error) {
-      notify("error", "选择自定义背景失败：" + errorText(error));
+      notify("error", t("notify.customBackgroundFailed", { error: errorText(error) }));
     }
   }, [applySettings, notify]);
 
@@ -432,7 +475,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       setInstances(nextInstances ?? []);
       setAccounts(nextAccounts ?? []);
     } catch (error) {
-      notify("error", "读取实例 / 账号失败：" + errorText(error));
+      notify("error", t("notify.loadInstancesFailed", { error: errorText(error) }));
     }
   }, [notify]);
 
@@ -447,7 +490,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         await patchSettings({ selected_instance: target.id });
         return target.id;
       } catch (error) {
-        notify("error", "读取实例列表失败：" + errorText(error));
+        notify("error", t("notify.loadInstanceListFailed", { error: errorText(error) }));
         return "";
       }
     },
@@ -465,7 +508,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         }
         return true;
       } catch (error) {
-        notify("error", "重命名实例失败：" + errorText(error));
+        notify("error", t("notify.renameFailed", { error: errorText(error) }));
         return false;
       }
     },
@@ -479,7 +522,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         await refresh();
         return true;
       } catch (error) {
-        notify("error", "复制实例失败：" + errorText(error));
+        notify("error", t("notify.duplicateFailed", { error: errorText(error) }));
         return false;
       }
     },
@@ -494,10 +537,10 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         if (settingsRef.current.selected_instance === id) {
           await patchSettings({ selected_instance: "" });
         }
-        notify("info", "实例已删除");
+        notify("info", t("notify.instanceDeleted"));
         return true;
       } catch (error) {
-        notify("error", "删除实例失败：" + errorText(error));
+        notify("error", t("notify.deleteFailed", { error: errorText(error) }));
         return false;
       }
     },
@@ -509,7 +552,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       try {
         await api.openInstanceFolder(id, sub);
       } catch (error) {
-        notify("error", "打开文件夹失败：" + errorText(error));
+        notify("error", t("notify.openFolderFailed", { error: errorText(error) }));
       }
     },
     [notify],
@@ -519,18 +562,169 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     try {
       await api.openGameDir();
     } catch (error) {
-      notify("error", "打开游戏目录失败：" + errorText(error));
+      notify("error", t("notify.openGameDirFailed", { error: errorText(error) }));
     }
   }, [notify]);
+
+  /** Java 运行时列表（首次进入设置页时读取）。 */
+  const [javaRuntimes, setJavaRuntimes] = useState<JavaRuntime[]>([]);
+  const [javaLoading, setJavaLoading] = useState(false);
+  /** 正在进行的 Java 下载；ref 供事件回调读到最新值。 */
+  const [javaInstall, setJavaInstallState] = useState<JavaInstallState | null>(null);
+  const javaInstallRef = useRef<JavaInstallState | null>(null);
+  const setJavaInstall = useCallback((next: JavaInstallState | null) => {
+    javaInstallRef.current = next;
+    setJavaInstallState(next);
+  }, []);
+
+  const refreshJavaRuntimes = useCallback(async () => {
+    setJavaLoading(true);
+    try {
+      setJavaRuntimes(await api.listJavaRuntimes());
+    } catch (error) {
+      notify("error", t("notify.loadJavaFailed", { error: errorText(error) }));
+    } finally {
+      setJavaLoading(false);
+    }
+  }, [notify]);
+
+  const installJava = useCallback(
+    async (major: number, imageType: JavaImageType) => {
+      if (javaInstallRef.current?.status === "running") return;
+      setJavaInstall({
+        major,
+        imageType,
+        phase: "query",
+        message: "",
+        done: 0,
+        total: 0,
+        status: "running",
+      });
+      try {
+        await api.installJava({ major, image_type: imageType });
+      } catch (error) {
+        const message = errorText(error);
+        setJavaInstall({
+          major,
+          imageType,
+          phase: "",
+          message: "",
+          done: 0,
+          total: 0,
+          status: "failed",
+          error: message,
+        });
+        notify("error", t("notify.javaDownloadFailed", { error: message }));
+      }
+    },
+    [notify, setJavaInstall],
+  );
+
+  const cancelJavaInstall = useCallback(async () => {
+    const current = javaInstallRef.current;
+    if (!current || current.status !== "running") return;
+    try {
+      await api.cancelJavaInstall(current.major);
+      setJavaInstall(null);
+      notify("info", t("notify.javaCanceled"));
+    } catch (error) {
+      notify("error", t("notify.javaCancelFailed", { error: errorText(error) }));
+    }
+  }, [notify, setJavaInstall]);
+
+  const addJavaPath = useCallback(
+    async (path: string): Promise<boolean> => {
+      try {
+        await api.addJavaPath(path);
+        await refreshJavaRuntimes();
+        notify("success", t("notify.javaAdded"));
+        return true;
+      } catch (error) {
+        notify("error", t("notify.javaAddFailed", { error: errorText(error) }));
+        return false;
+      }
+    },
+    [notify, refreshJavaRuntimes],
+  );
+
+  const removeJava = useCallback(
+    async (path: string) => {
+      try {
+        await api.removeJava(path);
+        await refreshJavaRuntimes();
+        notify("info", t("notify.javaRemoved"));
+      } catch (error) {
+        notify("error", t("notify.javaRemoveFailed", { error: errorText(error) }));
+      }
+    },
+    [notify, refreshJavaRuntimes],
+  );
+
+  const openJavaFolder = useCallback(async () => {
+    try {
+      await api.openJavaFolder();
+    } catch (error) {
+      notify("error", t("notify.openJavaFolderFailed", { error: errorText(error) }));
+    }
+  }, [notify]);
+
+  // Java 下载事件：进度 / 完成 / 失败都由后端推送，切页后仍持续监听
+  useEffect(() => {
+    const offProgress = api.onJavaProgress((event) => {
+      const prev = javaInstallRef.current;
+      const base: JavaInstallState = prev ?? {
+        major: event.major,
+        imageType: "jre",
+        phase: event.phase,
+        message: event.message,
+        done: event.done,
+        total: event.total,
+        status: "running",
+      };
+      setJavaInstall({
+        ...base,
+        major: event.major,
+        phase: event.phase,
+        message: event.message,
+        done: event.done,
+        total: event.total,
+        status: "running",
+      });
+    });
+    const offDone = api.onJavaDone((event) => {
+      // 完成只留 toast：进度区收起，列表刷新后能看到新运行时
+      setJavaInstall(null);
+      notify("success", t("notify.javaDone", { label: event.runtime.label || "Java " + event.major }));
+      void refreshJavaRuntimes();
+    });
+    const offError = api.onJavaError((event) => {
+      setJavaInstall({
+        major: event.major,
+        imageType: javaInstallRef.current?.imageType ?? "jre",
+        phase: "",
+        message: "",
+        done: 0,
+        total: 0,
+        status: "failed",
+        error: event.error,
+      });
+      notify("error", t("notify.javaDownloadFailed", { error: event.error }));
+    });
+    return () => {
+      offProgress();
+      offDone();
+      offError();
+    };
+  }, [notify, refreshJavaRuntimes, setJavaInstall]);
 
   const removeLoader = useCallback(
     async (instanceId: string) => {
       try {
         await api.removeLoader(instanceId);
         await refresh();
-        notify("info", "已移除加载器");
+        notify("info", t("notify.loaderRemoved"));
       } catch (error) {
-        notify("error", "移除加载器失败：" + errorText(error));
+        notify("error", t("notify.removeLoaderFailed", { error: errorText(error) }));
       }
     },
     [notify, refresh],
@@ -593,7 +787,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       try {
         await api.stopLaunch(instanceId);
       } catch (error) {
-        notify("error", "结束游戏进程失败：" + errorText(error));
+        notify("error", t("notify.stopLaunchFailed", { error: errorText(error) }));
       }
     },
     [notify],
@@ -607,7 +801,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         if (!path) return;
         notify("success", launchScriptToast(path));
       } catch (error) {
-        notify("error", "生成启动脚本失败：" + errorText(error));
+        notify("error", t("notify.scriptFailed", { error: errorText(error) }));
       }
     },
     [notify],
@@ -708,8 +902,9 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       if (!prev || prev.status !== "running") return;
       if (version && prev.version !== version) return;
       autoSelectRef.current = null;
+      installToastRef.current = "";
       applyInstall({ ...prev, speed: 0, status: "canceled" });
-      notify("info", "已取消安装");
+      notify("info", t("notify.installCanceled"));
     },
     [applyInstall, notify],
   );
@@ -739,7 +934,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         const list = await api.listDownloads();
         if (alive) setDownloads(list ?? []);
       } catch (error) {
-        if (alive) notify("warning", "读取下载任务失败：" + errorText(error));
+        if (alive) notify("warning", t("notify.loadDownloadsFailed", { error: errorText(error) }));
       }
     })();
     const off = api.onDownloadUpdate((task) => upsertDownload(task));
@@ -749,13 +944,13 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     };
   }, [notify, upsertDownload]);
 
-  /** 下载任务操作的统一兜底：失败弹一句「XX失败：原因」。 */
+  /** 下载任务操作的统一兜底：失败弹一句「XX 失败：原因」。 */
   const taskAction = useCallback(
-    async (label: string, run: () => Promise<void>) => {
+    async (key: MessageKey, run: () => Promise<void>) => {
       try {
         await run();
       } catch (error) {
-        notify("error", label + "：" + errorText(error));
+        notify("error", t(key, { error: errorText(error) }));
       }
     },
     [notify],
@@ -768,29 +963,29 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       try {
         upsertDownload(await api.addCustomDownload(url, dest));
       } catch (error) {
-        notify("error", "添加下载失败：" + errorText(error));
+        notify("error", t("notify.addDownloadFailed", { error: errorText(error) }));
       }
     },
     [notify, upsertDownload],
   );
 
   const pauseDownload = useCallback(
-    (id: string) => taskAction("暂停下载失败", () => api.pauseDownload(id)),
+    (id: string) => taskAction("notify.pauseDownloadFailed", () => api.pauseDownload(id)),
     [taskAction],
   );
 
   const resumeDownload = useCallback(
-    (id: string) => taskAction("继续下载失败", () => api.resumeDownload(id)),
+    (id: string) => taskAction("notify.resumeDownloadFailed", () => api.resumeDownload(id)),
     [taskAction],
   );
 
   const redownloadDownload = useCallback(
-    (id: string) => taskAction("重新下载失败", () => api.redownloadDownload(id)),
+    (id: string) => taskAction("notify.redownloadFailed", () => api.redownloadDownload(id)),
     [taskAction],
   );
 
   const cancelDownload = useCallback(
-    (id: string) => taskAction("取消下载失败", () => api.cancelDownload(id)),
+    (id: string) => taskAction("notify.cancelDownloadFailed", () => api.cancelDownload(id)),
     [taskAction],
   );
 
@@ -808,7 +1003,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
           return next;
         });
       } catch (error) {
-        notify("error", "移除下载任务失败：" + errorText(error));
+        notify("error", t("notify.removeDownloadFailed", { error: errorText(error) }));
       }
     },
     [notify],
@@ -842,7 +1037,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         version: event.version,
         versionId: base?.versionId ?? event.version,
         stage: "done",
-        message: "安装完成",
+        message: t("install.completed"),
         done: 0,
         total: 0,
         bytesDone: base?.bytesDone ?? 0,
@@ -855,7 +1050,9 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       const pending = autoSelectRef.current;
       autoSelectRef.current = null;
       const match = pending && pending.version === event.version ? pending : null;
-      notify("success", match?.launch ? "已安装 " + event.version : "安装成功");
+      const doneToast = installToastRef.current || t("notify.installSuccess");
+      installToastRef.current = "";
+      notify("success", match?.launch ? t("notify.installed", { name: event.version }) : doneToast);
       // 安装完成后刷新实例与账号列表
       void refresh();
       if (match) {
@@ -883,6 +1080,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         error: event.error,
       });
       autoSelectRef.current = null;
+      installToastRef.current = "";
       notify("error", installErrorText(event.error));
     });
     const offCanceled = api.onInstallCanceled((event) => markInstallCanceled(event.version));
@@ -898,6 +1096,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     async (versionId: string, options?: { select?: boolean; launch?: boolean }) => {
       // 同一时间只允许一个安装任务运行
       if (installRef.current?.status === "running") return;
+      installToastRef.current = "";
       autoSelectRef.current =
         options?.select || options?.launch
           ? { version: versionId, launch: options?.launch === true }
@@ -923,6 +1122,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         request.instance_name?.trim() ||
         defaultInstallName(request.version, request.loader, request.optifine_version ?? "");
       autoSelectRef.current = { version: instanceName, launch: false };
+      installToastRef.current = "";
       applyInstall(freshInstall(instanceName, request.version));
       try {
         await api.installGame(request);
@@ -940,12 +1140,36 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     try {
       await api.cancelInstall();
     } catch (error) {
-      notify("error", "取消安装失败：" + errorText(error));
+      notify("error", t("notify.cancelInstallFailed", { error: errorText(error) }));
       return;
     }
     // 后端推 `install:canceled` 之前先落到「已取消」（同一份记录，不重复提示）
     markInstallCanceled(installRef.current?.version ?? "");
   }, [markInstallCanceled, notify]);
+
+  const updateModpack = useCallback(
+    async (instanceId: string) => {
+      if (installRef.current?.status === "running") return;
+      // 更新沿用实例本身：事件里的 `version` 就是实例 id，装完不切换选中项
+      autoSelectRef.current = null;
+      applyInstall(freshInstall(instanceId, instanceId));
+      installToastRef.current = t("notify.modpackUpdated");
+      setInstallDialog({
+        versionId: instanceId,
+        label: instanceId,
+        title: t("notify.updatingModpack", { instance: instanceId }),
+      });
+      try {
+        await api.updateModpack(instanceId);
+      } catch (error) {
+        const message = errorText(error);
+        installToastRef.current = "";
+        applyInstall({ ...freshInstall(instanceId, instanceId), status: "failed", error: message });
+        notify("error", installErrorText(message));
+      }
+    },
+    [applyInstall, notify],
+  );
 
   const acknowledgeInstall = useCallback(() => applyInstall(null), [applyInstall]);
 
@@ -973,7 +1197,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         // 后端存的偏好优先于本机缓存：重装 / 换配置后界面要跟着走
         setCustomCursorEnabled(loadedSettings.custom_cursor);
       } catch (error) {
-        if (alive) notify("error", "读取启动器设置失败：" + errorText(error));
+        if (alive) notify("error", t("notify.loadSettingsFailed", { error: errorText(error) }));
       }
       if (!alive) return;
       await refresh();
@@ -995,13 +1219,18 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         const url = await api.loadCustomBackground();
         if (alive) setCustomImage(url || null);
       } catch (error) {
-        if (alive) notify("warning", "读取自定义背景失败：" + errorText(error));
+        if (alive) notify("warning", t("notify.loadCustomBackgroundFailed", { error: errorText(error) }));
       }
     })();
     return () => {
       alive = false;
     };
   }, [ready, settings.background, customImage, notify]);
+
+  // 界面语言：设置变化时立即切换（首帧按缺省中文渲染，设置到达后生效）
+  useEffect(() => {
+    setLanguage(settings.language);
+  }, [settings.language]);
 
   // 更新事件：日志与下载进度都由后端推过来
   useEffect(() => {
@@ -1033,8 +1262,9 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
           }
           return;
         }
-        if (result.available && result.latest) notify("success", "发现新版本 " + result.latest.version);
-        else notify("info", "已是最新版本");
+        if (result.available && result.latest) {
+          notify("success", t("notify.updateFound", { version: result.latest.version }));
+        } else notify("info", t("notify.upToDate"));
       } catch (error) {
         const message = errorText(error);
         setCheck({
@@ -1043,7 +1273,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
           available: false,
           error: message,
         });
-        if (!silent) notify("error", "检查更新失败：" + message);
+        if (!silent) notify("error", t("notify.checkUpdateFailed", { error: message }));
       } finally {
         setChecking(false);
       }
@@ -1056,7 +1286,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       const release = check?.latest ?? null;
       const target = targetVersion ?? release?.version;
       if (!target) {
-        notify("warning", "没有可下载的版本");
+        notify("warning", t("notify.noVersionToDownload"));
         return;
       }
       setDownloading(true);
@@ -1066,9 +1296,9 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         setStaged(result);
         // 下载完成：弹 Sheet 提示「重启安装」（用户中途点了「稍后」也再弹一次）
         setUpdatePrompt(true);
-        notify("success", "更新 " + result.version + " 下载完成");
+        notify("success", t("notify.updateDownloaded", { version: result.version }));
       } catch (error) {
-        notify("error", "下载更新失败：" + errorText(error));
+        notify("error", t("notify.downloadUpdateFailed", { error: errorText(error) }));
       } finally {
         setDownloading(false);
       }
@@ -1079,14 +1309,26 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const applyUpdate = useCallback(async () => {
     try {
       await api.applyUpdate();
-      notify("info", "正在重启安装");
+      notify("info", t("notify.restarting"));
     } catch (error) {
-      notify("error", "安装更新失败：" + errorText(error));
+      notify("error", t("notify.applyUpdateFailed", { error: errorText(error) }));
     }
   }, [notify]);
 
   const openUpdatePrompt = useCallback(() => setUpdatePrompt(true), []);
   const closeUpdatePrompt = useCallback(() => setUpdatePrompt(false), []);
+
+  // 语言切换后重新读取展示数据：实例名、Java 标签与更新说明由后端按语言生成，
+  // 已缓存的那一份仍是切换前的语言
+  const languageRef = useRef(settings.language);
+  useEffect(() => {
+    if (languageRef.current === settings.language) return;
+    languageRef.current = settings.language;
+    if (!ready) return;
+    void refresh();
+    void refreshJavaRuntimes();
+    void checkUpdate(true);
+  }, [checkUpdate, ready, refresh, refreshJavaRuntimes, settings.language]);
 
   // 启动时静默检查一次更新；发现新版本时自动弹一次提示（由 `promptedRef` 保证本次运行只弹一次）
   useEffect(() => {
@@ -1110,7 +1352,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         setAccounts(await api.listAccounts());
         await patchSettings({ selected_account: id });
       } catch (error) {
-        notify("error", "切换账号失败：" + errorText(error));
+        notify("error", t("notify.selectAccountFailed", { error: errorText(error) }));
       }
     },
     [notify, patchSettings],
@@ -1121,10 +1363,10 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       try {
         const account = await api.addOfflineAccount(name);
         setAccounts(await api.listAccounts());
-        notify("success", "已创建离线账号 " + account.name);
+        notify("success", t("notify.offlineAccountCreated", { name: account.name }));
         if (!settingsRef.current.selected_account) await selectAccount(account.id);
       } catch (error) {
-        notify("error", "创建账号失败：" + errorText(error));
+        notify("error", t("notify.createAccountFailed", { error: errorText(error) }));
       }
     },
     [notify, selectAccount],
@@ -1138,9 +1380,9 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         if (settingsRef.current.selected_account === id) {
           await patchSettings({ selected_account: "" });
         }
-        notify("info", "账号已删除");
+        notify("info", t("notify.accountDeleted"));
       } catch (error) {
-        notify("error", "删除账号失败：" + errorText(error));
+        notify("error", t("notify.deleteAccountFailed", { error: errorText(error) }));
       }
     },
     [notify, patchSettings],
@@ -1152,7 +1394,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     try {
       await api.cancelMicrosoftLogin();
     } catch (error) {
-      notify("error", "取消微软登录失败：" + errorText(error));
+      notify("error", t("notify.cancelMicrosoftFailed", { error: errorText(error) }));
     }
   }, [notify]);
 
@@ -1161,7 +1403,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       try {
         await api.openUrl(url);
       } catch (error) {
-        notify("error", "打开链接失败：" + errorText(error));
+        notify("error", t("notify.openUrlFailed", { error: errorText(error) }));
       }
     },
     [notify],
@@ -1176,7 +1418,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       const account = await api.addAuthlibAccount(serverUrl, username, password);
       setAccounts(await api.listAccounts());
       await selectAccount(account.id);
-      notify("success", "已添加外置账号：" + account.name);
+      notify("success", t("notify.authlibAdded", { name: account.name }));
       return account;
     },
     [notify, selectAccount],
@@ -1187,13 +1429,13 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     const off = api.onMicrosoftLogin((event) => {
       if (!event.ok) return;
       const name = event.account?.name ?? "";
-      notify("success", "已添加微软账号：" + name);
+      notify("success", t("notify.microsoftAdded", { name }));
       void (async () => {
         try {
           setAccounts(await api.listAccounts());
           if (event.account?.id) await selectAccount(event.account.id);
         } catch (error) {
-          notify("error", "读取账号列表失败：" + errorText(error));
+          notify("error", t("notify.loadAccountsFailed", { error: errorText(error) }));
         }
       })();
     });
@@ -1209,6 +1451,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       if (installRef.current?.status === "running") return;
       const versionId = gameVersion.trim() || instanceName;
       autoSelectRef.current = { version: instanceName, launch: false };
+      installToastRef.current = "";
       applyInstall(freshInstall(instanceName, versionId));
       setInstallDialog({ versionId, label: instanceName });
       try {
@@ -1229,9 +1472,9 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         const path = await api.exportModpack(instanceId);
         // 空串表示用户在保存对话框里取消，不提示
         if (!path) return;
-        notify("success", "整合包已导出：" + path);
+        notify("success", t("notify.modpackExported", { path }));
       } catch (error) {
-        notify("error", "导出整合包失败：" + errorText(error));
+        notify("error", t("notify.exportModpackFailed", { error: errorText(error) }));
       }
     },
     [notify],
@@ -1250,7 +1493,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const installContent = useCallback(
     async (request: InstallContentRequest, title: string) => {
       await api.installContent(request);
-      notify("success", "已安装 " + title);
+      notify("success", t("notify.installedContent", { title }));
     },
     [notify],
   );
@@ -1339,6 +1582,16 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       openInstanceFolder,
       openGameDir,
       removeLoader,
+      updateModpack,
+      javaRuntimes,
+      javaLoading,
+      javaInstall,
+      refreshJavaRuntimes,
+      installJava,
+      cancelJavaInstall,
+      addJavaPath,
+      removeJava,
+      openJavaFolder,
       downloads,
       downloadSpeeds,
       pickDownloadFile,
@@ -1419,6 +1672,16 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       openInstanceFolder,
       openGameDir,
       removeLoader,
+      updateModpack,
+      javaRuntimes,
+      javaLoading,
+      javaInstall,
+      refreshJavaRuntimes,
+      installJava,
+      cancelJavaInstall,
+      addJavaPath,
+      removeJava,
+      openJavaFolder,
       downloads,
       downloadSpeeds,
       pickDownloadFile,

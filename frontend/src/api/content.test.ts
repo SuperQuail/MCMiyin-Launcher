@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  CONTENT_LOADER_OPTIONS,
   CONTENT_PAGE_SIZE,
-  CONTENT_SORT_OPTIONS,
   buildContentSearch,
   contentKindLabel,
+  contentLoaderOptions,
   contentProjectMeta,
   contentProjectTags,
+  contentSortOptions,
   contentSourceLabel,
   contentSourceOptions,
   contentSourcesFor,
@@ -72,10 +72,10 @@ describe("远程内容展示口径", () => {
   });
 
   it("排序与加载器下拉的取值", () => {
-    expect(CONTENT_SORT_OPTIONS.map((item) => item.value)).toEqual(["relevance", "downloads", "updated"]);
+    expect(contentSortOptions().map((item) => item.value)).toEqual(["relevance", "downloads", "updated"]);
     // 空串表示不限制
-    expect(CONTENT_LOADER_OPTIONS[0].value).toBe("");
-    expect(CONTENT_LOADER_OPTIONS.map((item) => item.value)).toContain("neoforge");
+    expect(contentLoaderOptions()[0].value).toBe("");
+    expect(contentLoaderOptions().map((item) => item.value)).toContain("neoforge");
   });
 
   it("下载量按万 / 亿简写，去掉多余的 .0", () => {

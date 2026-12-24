@@ -50,13 +50,14 @@ var openableSubDirs = map[string]string{
 // Manager 组合游戏目录与实例设置存储，提供实例管理的全部操作。
 type Manager struct {
 	gameDir string
+	dataDir string
 	store   *Store
 }
 
 // NewManager 创建实例管理器：gameDir 是游戏根目录（.minecraft），
-// dataDir 是启动器数据目录（.miyin，实例设置存在其中）。
+// dataDir 是启动器数据目录（.miyin，实例设置与存档备份都存在其中）。
 func NewManager(gameDir, dataDir string) *Manager {
-	return &Manager{gameDir: gameDir, store: NewStore(dataDir)}
+	return &Manager{gameDir: gameDir, dataDir: dataDir, store: NewStore(dataDir)}
 }
 
 // Store 返回实例设置存储。

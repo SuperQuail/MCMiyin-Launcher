@@ -5,6 +5,7 @@
  * 安装完成后的实例选择规则都集中在此。
  */
 
+import { t } from "../i18n";
 import { loaderLabel } from "./art";
 import type { Account, GameManifest, Instance } from "./types";
 
@@ -31,9 +32,9 @@ export function defaultInstanceName(version: string, loader: string): string {
  */
 export function validateInstanceName(name: string): string {
   const value = name.trim();
-  if (!value) return "请输入实例名称";
-  if (/[\\/]/.test(value)) return "名称不能包含路径分隔符";
-  if (!INSTANCE_NAME_PATTERN.test(value)) return "仅支持字母、数字与 . _ -";
+  if (!value) return t("instances.error.empty");
+  if (/[\\/]/.test(value)) return t("instances.error.separator");
+  if (!INSTANCE_NAME_PATTERN.test(value)) return t("instances.error.charset");
   return "";
 }
 

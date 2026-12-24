@@ -27,6 +27,11 @@
 | 13 | `internal/launch` | 生成的 `.bat` 结尾没有 `pause`，双击运行时窗口一闪而过 | 结尾加 `pause` | HMCL `DefaultLauncher.makeLaunchScript` |
 | 14 | `internal/download` | 408（请求超时）不重试；忽略 `Retry-After` | 408 与 429 一样按可重试处理；`Retry-After`（秒数或 HTTP 日期）夹在 `[200ms, 30s]` 内生效 | HMCL `FetchTask` 的重试策略（408 与 `Retry-After` 为加强项） |
 | 15 | `internal/auth` | 离线账号玩家名只校验非空与长度，任意字符都能建 | 玩家名只能由字母、数字与下划线组成（`^[A-Za-z0-9_]+$`，最长 16 个字符） | HMCL `CreateAccountPane` 的离线账号名校验 |
+| 16 | `internal/launch` | 没有 JVM 调优参数、内存上下限、元空间、log4j 加固参数、代理参数与 `-Dfile.encoding` | 新增「启动参数调优」（`settings.launch.tuning`，默认开启）按 HMCL 的优化组追加 G1GC / JIT / 代码缓存 / 版本兼容参数；另有 `-Xms`、`-XX:MetaspaceSize`（Java 8 之前 `-XX:PermSize`）、log4j2 四个加固参数、`-Dfile.encoding=UTF-8`、`-Duser.home`（非 Windows）、`-Xdock:name`（macOS）、代理参数与 legacy 版本的 `-Dos.name=Windows 10 -Dos.version=10.0` | HMCL `DefaultLauncher.generateCommandLine`、`Arguments.DEFAULT_JVM_ARGUMENTS` |
+| 17 | `internal/launch` | 没有快速进入（quick play） | 实例设置 `quick_play_type` / `quick_play_target` 生效：打开 `has_quick_plays_support` 与对应 `is_quick_play_*` 特性，版本 JSON 没有参数时直接补 `--quickPlaySingleplayer` / `--quickPlayMultiplayer`；1.20（23w14a）之前忽略并给提示 | HMCL `DefaultLauncher` 的 quick play 参数、`World.supportQuickPlay` |
+| 18 | `internal/launch` | 没有前置 / 后置命令、没有 `INST_*` 环境变量、没有进程优先级、没有 `javaw` 开关 | 新增 `PreCommand` / `PostCommand`（系统 shell 执行，占位符按环境变量替换，前置失败即启动失败、后置失败只记日志）、`INST_NAME` / `INST_ID` / `INST_DIR` / `INST_MC_DIR` / `INST_JAVA` / `INST_CLASSPATH` 与加载器标记、`ProcessPriority`（Windows `SetPriorityClass`，其它平台 `nice -n`）、`UseJavaw`（关闭时用 `java.exe` + `CREATE_NO_WINDOW`） | HMCL `DefaultLauncher.generateEnvVars` / `generateCommandLine`、`ProcessPriority` |
+| 19 | `internal/launch`、`internal/game` | `os.version` 规则拿不到系统版本；实例 `lastPlayed` 用目录 mtime 近似 | 平台探测系统版本（Windows 注册表、Linux `/proc/sys/kernel/osrelease`）供 `os.version` 规则求值；启动成功后在实例目录写 `.lastplayed`（Unix 毫秒），实例扫描优先读它 | HMCL `OSVersion`、实例的启动时间记录 |
+| 20 | `internal/instance` | 没有世界备份、整合包无法更新 | 新增世界备份（打包 / 列出 / 恢复 / 删除，含路径与 zip-slip 校验）与整合包更新（按记录核对文件、清理过期受管文件，不重装原版与加载器） | HMCL 的存档备份与整合包更新入口 |
 
 ---
 
@@ -40,19 +45,22 @@
 | `${auth_access_token}` / `${auth_session}` | 每次登录生成的随机紧凑 UUID | 离线账号固定 `"0"`；账号提供 `AccessToken` 时 `${auth_session}` 取 `token:<令牌>:<UUID>` | 离线账号不联网校验；固定值让启动脚本与日志可复现 |
 | `${user_type}` | `msa` | 离线账号 `legacy`；账号提供 `UserType` 时取该值 | `legacy` 不触发客户端向 Mojang 用户 API 发请求，离线更干净 |
 | `${clientid}` / `${auth_xuid}` | 未提供（占位符原样保留） | 账号提供 `ClientID` / `XUID` 时取值，否则保持占位符原样 | 账号记录不保存这两个字段（`docs/M5.md` §6.1） |
-| G1GC / JIT 调优参数、log4j 加固参数、代理参数、`-Dfile.encoding`、`-Duser.home`、`-Dos.name=Windows 10 -Dos.version=10.0` | 默认追加 | 不追加 | 只保留影响运行与崩溃日志的项；`os.version` 类规则需要系统版本探测，本项目暂不采集 |
-| 内存上下限（`-Xms`、Metaspace、32 位 `-Xss`） | 可配置 | 只设置 `-Xmx`（`<=0` 用 2048） | 设置界面当前只提供最大内存 |
+| 调优参数开关 | 只有整组开关（`noGeneratedOptimizingJVMArgs`） | 同样整组开关，但默认**开启**，设置里可关闭（`settings.launch.tuning`） | 默认开启对齐 HMCL；保留开关便于排查启动问题 |
+| `-Xss` 写法 | `addDefault("-Xss","1m")` → 拼成 `-Xss1m` | 同左（单个参数） | 与 HMCL 一致；拆成两个参数会让 JVM 把 `1m` 当成主类 |
+| `--illegal-access=permit` / `--sun-misc-unsafe-memory-access=allow` | 与调优开关无关，总是按 Java 版本追加 | 归入调优开关（关闭时不追加） | 只影响少数 Java 版本，跟调优开关一起更简单 |
+| `${language}` | 系统默认语言标签 | 设置里的界面语言（`zh-CN` / `en-US`），缺省 `zh-CN` | 与界面语言保持一致 |
+| `${quickPlayPath}` | 官方启动器传入 | `<工作目录>/logs/quickplay.log` | 1.20 起的版本 JSON 会追加该参数，给一个固定可写路径 |
 | 版本隔离（`--gameDir` 指向 `versions/<id>`） | 默认隔离 | 默认隔离，可在实例独立设置里关闭（见 `docs/M5.md` §3） | 与 HMCL 一致 |
-| 自定义分辨率 / 快速进入（quick play） | 支持 | 自定义分辨率在实例设置里给出宽高后启用；快速进入未实现，`has_quick_plays_support` 等特性恒为 false | 快速进入还没有入口 |
-| 前置 / 后置命令、`INST_NAME` 等环境变量、进程优先级、`javaw` 开关、渲染后端 | 支持 | 未实现，游戏进程继承启动器环境 | 功能范围内暂无需求 |
-| macOS 非 ASCII natives 路径的临时符号链接、`-Xdock:*` | 支持 | 未实现 | 本项目当前只发布 Windows 版 |
+| 自定义分辨率 / 快速进入（quick play） | 支持 | 自定义分辨率在实例设置里给出宽高后启用；快速进入支持存档与服务器（不支持领域），1.20 之前忽略 | 后端已支持，前端入口待补 |
+| 前置 / 后置命令、`INST_NAME` 等环境变量、进程优先级、`javaw` 开关、渲染后端 | 支持（命令直接切分后创建进程） | 前三项与 `javaw` 开关已实现（命令走系统 shell）；渲染后端未实现 | 渲染后端需要额外下载与校验 Mesa / Vulkan 运行时 |
+| macOS 非 ASCII natives 路径的临时符号链接、`-Xdock:icon` | 支持 | `-Xdock:name` 已实现；临时符号链接与 `-Xdock:icon` 未实现 | 本项目当前只发布 Windows 版 |
 
 ### 2.2 安装与下载
 
 | 项 | HMCL | 本项目 | 保留原因 |
 | --- | --- | --- | --- |
 | 传输编码 | 请求 `accept-encoding: gzip` 并自行解压 | `Accept-Encoding: identity` | 避免压缩后长度与 `Range` 偏移不一致 |
-| 重试次数 | 每个候选源固定 5 次 | 可配置（默认 3 次，0–10） | AGENTS 的多线程下载器设置 |
+| 重试次数 | 每个候选源固定 5 次 | 可配置（默认 5 次，0–10，与 HMCL 一致） | AGENTS 的多线程下载器设置 |
 | 退避策略 | 固定间隔 | 固定间隔 + `Retry-After` | `Retry-After` 是加强项，其余保持一致 |
 | 分片并发 | 单连接流式下载（`FileDownloadTask`） | 大文件（≥ 2×分片）多连接分片，默认开启 | AGENTS 的特定要求 |
 | ETag 缓存仓库（`DefaultCacheRepository`） | 有本地缓存仓库，支持 304 复用 | 无独立缓存仓库；已存在的目标文件按 sha1 直接跳过 | 缓存命中收益主要在重复安装，sha1 跳过已覆盖 |
@@ -66,7 +74,7 @@
 | --- | --- | --- | --- |
 | 最大内存 | 可空（自动建议），界面约束范围 | 配置层只做「`<=0` 回默认 2048」，范围由界面约束 | 配置是纯 JSON，避免读盘时静默改小用户设置 |
 | 离线账号 UUID | `UUID.nameUUIDFromBytes`（与官方离线 UUID 相同） | 同左（`MD5("OfflinePlayer:"+name)`，版本位 3、variant 10xx） | 与官方离线 UUID 规则一致，避免进服被当成新玩家 |
-| 实例 `lastPlayed` | 记录启动时间 | 用实例目录 mtime 近似 | 尚未在实例目录写入游玩记录 |
+| 实例 `lastPlayed` | 记录启动时间 | 启动成功后在实例目录写 `.lastplayed`（Unix 毫秒），缺失时退回目录 mtime | 与 HMCL 的语义一致，且兼容旧实例目录 |
 | 实例图标 | 支持自定义图标集 | `icon.png` | 现有实例页只需一张图标 |
 | 实例继承链深度上限 | 递归解析 | 16 层（`game` / `install` / `launch` 一致） | 防止环形继承挂死 |
 

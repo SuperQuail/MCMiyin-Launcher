@@ -438,7 +438,7 @@ sidecar 落盘都不划算。
 | 响应头超时 | 10s（`responseHeaderTimeout`） | 同上（`setReadTimeout` 覆盖取响应头） |
 | 响应体读取空闲超时 | 10s（`readIdleTimeout`，`idleTimeoutBody`） | 同上（`setReadTimeout`） |
 | 重试间隔 | 固定 200ms（`retryDelay`） | `FetchTask` 的 `Thread.sleep(200)`（固定值，不是指数退避） |
-| 每个源的重试次数 | `Settings.Retries`（默认 3）→ 尝试 `Retries+1` 次 | `DEFAULT_RETRY = 5`（`attemptsLimit = retry + 1`）；本项目按 AGENTS 把它做成可配置项 |
+| 每个源的重试次数 | `Settings.Retries`（默认 5，与 HMCL 一致）→ 尝试 `Retries+1` 次 | `DEFAULT_RETRY = 5`（`attemptsLimit = retry + 1`）；本项目按 AGENTS 把它做成可配置项 |
 | 多文件并发度 | `min(NumCPU*4, 64)`（`install.downloadWorkers`） | `FetchTask.DEFAULT_CONCURRENCY` |
 | 4xx | 不重试（永久错误） | `FileNotFoundException`，「we will not try this URL again」 |
 | 5xx / 429 | 重试 | `ResponseCodeException` 走重试分支 |

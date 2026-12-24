@@ -7,6 +7,7 @@
  * （切换页面或关闭窗口后仍然保留）。
  */
 
+import { t } from "../i18n";
 import { formatSpeed } from "./art";
 import { installBytesText, installStageTitle, stageDetail } from "./installProgress";
 import type { LaunchDone, LaunchProgress } from "./types";
@@ -64,16 +65,16 @@ export function launchStatusLabel(state: LaunchState | null | undefined): string
   if (!state) return "";
   switch (state.status) {
     case "starting":
-      return "准备启动";
+      return t("launch.status.starting");
     case "running":
-      return "运行中";
+      return t("launch.status.running");
     case "crashed":
-      return "已崩溃";
+      return t("launch.status.crashed");
     case "failed":
-      return "启动失败";
+      return t("launch.status.failed");
     default:
-      if (state.done?.user_stopped) return "已结束进程";
-      return "已退出（退出码 " + (state.exitCode ?? 0) + "）";
+      if (state.done?.user_stopped) return t("launch.status.stopped");
+      return t("launch.status.exited", { code: state.exitCode ?? 0 });
   }
 }
 
@@ -92,7 +93,7 @@ export function showLaunchPrepare(state: LaunchState | null | undefined): boolea
 /** 日志区还没有内容时的占位文字。 */
 export function launchEmptyHint(state: LaunchState | null | undefined): string {
   if (!state) return "";
-  return isLaunching(state) ? "正在启动…" : "暂无日志";
+  return isLaunching(state) ? t("launch.empty.starting") : t("launch.empty.none");
 }
 
 /** 准备进度行要显示的内容。 */
@@ -119,7 +120,7 @@ export function launchPrepareView(
     parts.push(installBytesText(progress.bytes_done, progress.bytes_total));
   }
   return {
-    message: progress.message || installStageTitle(progress.stage) || "准备启动",
+    message: progress.message || installStageTitle(progress.stage) || t("launch.status.starting"),
     percent:
       progress.total > 0 ? Math.min(100, Math.round((progress.done / progress.total) * 100)) : null,
     meta: parts.join(" · "),
@@ -136,7 +137,7 @@ export function shouldOpenCrash(done: LaunchDone): boolean {
 
 /** 生成启动脚本成功后的提示（HMCL `instance.launch_script.success`）。 */
 export function launchScriptToast(path: string): string {
-  return "启动脚本已生成完毕：" + path;
+  return t("launch.scriptToast", { path });
 }
 
 /** 崩溃窗口里「游戏信息」那几行（对齐 HMCL `game.crash.info` 的键值对）。 */
@@ -146,9 +147,9 @@ export function crashInfoRows(
   exitCode: number | null,
   path?: string,
 ): { label: string; value: string }[] {
-  const rows = [{ label: "实例", value: instanceName }];
-  if (version) rows.push({ label: "游戏版本", value: version });
-  if (exitCode !== null) rows.push({ label: "退出码", value: String(exitCode) });
-  if (path) rows.push({ label: "实例路径", value: path });
+  const rows = [{ label: t("launch.info.instance"), value: instanceName }];
+  if (version) rows.push({ label: t("launch.info.version"), value: version });
+  if (exitCode !== null) rows.push({ label: t("launch.info.exitCode"), value: String(exitCode) });
+  if (path) rows.push({ label: t("launch.info.path"), value: path });
   return rows;
 }

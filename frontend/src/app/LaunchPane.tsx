@@ -4,6 +4,7 @@ import { DECOR, loaderIcon } from "../api/art";
 import { api } from "../api/bridge";
 import { cycleInstanceId, instanceSubtitle, pickLatestReleaseVersion } from "../api/instances";
 import { isLaunching } from "../api/launch";
+import { useI18n } from "../i18n";
 import { errorText, useAppState } from "../state/AppState";
 import { Button } from "../ui";
 import { Icon } from "./icons";
@@ -21,6 +22,7 @@ import { Icon } from "./icons";
  */
 export function LaunchPane() {
   const app = useAppState();
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [picking, setPicking] = useState(false);
   const box = useRef<HTMLDivElement | null>(null);
@@ -78,27 +80,31 @@ export function LaunchPane() {
     try {
       const versionId = pickLatestReleaseVersion(await api.listGameVersions());
       if (!versionId) {
-        app.notify("warning", "没有可安装的版本");
+        app.notify("warning", t("app.launch.noVersion"));
         return;
       }
       // 先发起安装再打开弹窗：同一帧内两个状态同时更新，弹窗直接呈现进度
       void app.startInstall(versionId, { select: true, launch: true });
       app.openInstallDialog(versionId);
     } catch (error) {
-      app.notify("error", "读取版本清单失败：" + errorText(error));
+      app.notify("error", t("app.launch.manifestFailed", { error: errorText(error) }));
     } finally {
       setPicking(false);
     }
-  }, [app, instance, installing, picking]);
+  }, [app, instance, installing, picking, t]);
 
-  const title = instance ? "启动游戏" : installing ? "安装游戏" : "开始游戏";
+  const title = instance
+    ? t("app.launch.start")
+    : installing
+      ? t("app.launch.installing")
+      : t("app.launch.startEmpty");
 
   return (
     <div className="launch" ref={box}>
       {open && (
         <ul className="launch__menu" role="menu">
           {app.instances.length === 0 ? (
-            <li className="launch__menu-empty">没有游戏实例</li>
+            <li className="launch__menu-empty">{t("app.launch.noInstances")}</li>
           ) : (
             app.instances.map((item) => (
               <li key={item.id} className="launch__menu-item">
@@ -143,7 +149,7 @@ export function LaunchPane() {
             variant="primary"
             size="lg"
             loading={picking || launching}
-            title={instance ? undefined : "安装并启动最新正式版游戏"}
+            title={instance ? undefined : t("app.launch.startEmptyTip")}
             onClick={() => void launch()}
           >
             <span className="launch__go-text">
@@ -156,7 +162,7 @@ export function LaunchPane() {
         <div className={"launch__more" + (open ? " launch__more--on" : "")}>
           <Button
             variant="outline"
-            title="切换实例"
+            title={t("app.launch.switchInstance")}
             onClick={() => setOpen((value) => !value)}
           >
             <Icon name="caret" />

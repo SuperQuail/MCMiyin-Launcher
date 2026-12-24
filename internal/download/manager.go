@@ -32,6 +32,9 @@ type Manager struct {
 	proxy    func(*http.Request) (*url.URL, error)
 	events   Events
 	eng      *engine
+	// cache 是 <dataDir>/cache 的缓存仓库（dataDir 为空时为 nil）：
+	// 下载引擎用它复用 BMCLAPI 已缓存的对象，元数据客户端共用同一份索引。
+	cache *CacheRepository
 
 	tasks map[string]*taskState
 	order []string
@@ -56,15 +59,47 @@ type taskState struct {
 //
 // dataDir 为空时跳过持久化（内存态运行）。读取时把上次退出前未完成的
 // running/pending 任务恢复成 paused，不自动开始——是否续传由用户决定。
+// 缓存仓库固定在 <dataDir>/cache，与元数据客户端共用同一份索引。
 func NewManager(dataDir string, settings Settings) *Manager {
 	m := &Manager{
 		dataDir:  strings.TrimSpace(dataDir),
 		settings: settings.Normalized(),
 		tasks:    make(map[string]*taskState),
 	}
-	m.eng = newEngine(m.settings, m.proxy)
+	if m.dataDir != "" {
+		m.cache = NewCacheRepository(filepath.Join(m.dataDir, "cache"))
+	}
+	m.eng = newEngine(m.settings, m.proxy, m.cache)
 	m.load()
 	return m
+}
+
+// SetCache 设置缓存仓库（正在进行的下载继续由旧引擎完成），并重建内部下载引擎。
+func (m *Manager) SetCache(cache *CacheRepository) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	if m.cache == cache {
+		m.mu.Unlock()
+		return
+	}
+	old := m.eng
+	m.cache = cache
+	m.eng = newEngine(m.settings, m.proxy, cache)
+	m.mu.Unlock()
+
+	old.closeIdle()
+}
+
+// Cache 返回下载管理器使用的缓存仓库（未配置时为 nil）。
+func (m *Manager) Cache() *CacheRepository {
+	if m == nil {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.cache
 }
 
 // SetSettings 更新下载设置并重建内部下载引擎（正在进行的下载继续由旧引擎完成）。
@@ -81,7 +116,7 @@ func (m *Manager) SetSettings(s Settings) {
 	}
 	old := m.eng
 	m.settings = next
-	m.eng = newEngine(next, m.proxy)
+	m.eng = newEngine(next, m.proxy, m.cache)
 	m.mu.Unlock()
 
 	old.closeIdle()
@@ -115,7 +150,7 @@ func (m *Manager) SetProxy(proxy func(*http.Request) (*url.URL, error)) {
 	m.mu.Lock()
 	old := m.eng
 	m.proxy = proxy
-	m.eng = newEngine(m.settings, proxy)
+	m.eng = newEngine(m.settings, proxy, m.cache)
 	m.mu.Unlock()
 
 	old.closeIdle()
@@ -126,7 +161,7 @@ func (m *Manager) engine() *engine {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.eng == nil {
-		m.eng = newEngine(m.settings, m.proxy)
+		m.eng = newEngine(m.settings, m.proxy, m.cache)
 	}
 	return m.eng
 }
@@ -438,7 +473,7 @@ func (m *Manager) beginLocked(ts *taskState) {
 	// 引擎在这里取：m.engine() 会加 m.mu，调用方已经持锁，不能在 goroutine 里再取。
 	eng := m.eng
 	if eng == nil {
-		eng = newEngine(m.settings, m.proxy)
+		eng = newEngine(m.settings, m.proxy, m.cache)
 		m.eng = eng
 	}
 

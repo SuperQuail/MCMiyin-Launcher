@@ -48,6 +48,20 @@ const (
 	ProxyManual = "manual"
 )
 
+// 界面语言取值。
+const (
+	LanguageChinese = "zh-CN"
+	LanguageEnglish = "en-US"
+)
+
+// 进程优先级取值（对齐 HMCL 的 ProcessPriority，取 common 的四档）。
+const (
+	PriorityNormal      = "normal"
+	PriorityBelowNormal = "below_normal"
+	PriorityLow         = "low"
+	PriorityHigh        = "high"
+)
+
 // 下载页「游戏」版本类型筛选取值（对齐 HMCL VersionsPage 的 VersionTypeFilter）。
 //
 // all 不过滤；release / snapshot / april_fools / old 与安装后端
@@ -65,6 +79,8 @@ const (
 	defaultTheme           = ThemeDark
 	defaultBackground      = BackgroundRandom
 	defaultProxyMode       = ProxyAuto
+	defaultLanguage        = LanguageChinese
+	defaultProcessPriority = PriorityNormal
 	defaultMaxMemoryMB     = 2048
 	dataDirName            = ".miyin"
 	settingsFileName       = "settings.json"
@@ -75,9 +91,20 @@ const (
 	defaultChunkSize       = 2 << 20
 	minChunkSize           = 256 << 10
 	maxChunkSize           = 32 << 20
-	defaultRetries         = 3
-	maxRetries             = 10
-	defaultGameFilter      = GameFilterRelease
+	// defaultRetries 对齐 HMCL：下载任务每个候选源固定重试 5 次。
+	defaultRetries    = 5
+	maxRetries        = 10
+	defaultGameFilter = GameFilterRelease
+)
+
+// 启动设置里内存与元空间的取值范围（0 都表示不设置）。
+const (
+	minMinMemoryMB  = 128
+	maxMinMemoryMB  = 65536
+	minMetaspaceMB  = 16
+	maxMetaspaceMB  = 4096
+	defaultUseJavaw = true
+	defaultTuning   = true
 )
 
 // Network 是网络相关设置。
@@ -101,17 +128,42 @@ type Download struct {
 	Threads int `json:"threads"`
 	// ChunkSize 单个分片大小（字节），缺省 2 MiB，范围 256 KiB..32 MiB。
 	ChunkSize int64 `json:"chunk_size"`
-	// Retries 每个分片的重试次数，缺省 3，范围 0..10。
+	// Retries 每个分片的重试次数，缺省 5（对齐 HMCL），范围 0..10。
 	Retries int `json:"retries"`
 	// GameFilter 下载页「游戏」的版本类型筛选："all" | "release" | "snapshot" |
 	// "april_fools" | "old"，缺省 "release"（只看正式版）。
 	GameFilter string `json:"game_filter"`
 }
 
+// LaunchSettings 是全局启动设置（对应 settings.json 的 launch 段）。
+//
+// 布尔项缺省为 true，文件里没有对应字段时由 Default 保底（Load 先把默认值放进
+// 结构体再反序列化，缺字段不会把 true 覆盖成零值）。
+type LaunchSettings struct {
+	// Tuning 是否追加 JVM 调优参数（G1GC、JIT、堆外代码缓存等），缺省 true。
+	Tuning bool `json:"tuning"`
+	// MinMemoryMB 初始内存下限（-Xms，MB）；0 表示不设置。
+	MinMemoryMB int `json:"min_memory_mb"`
+	// MetaspaceMB 元空间 / 永久代大小（MB）；0 表示不设置。
+	MetaspaceMB int `json:"metaspace_mb"`
+	// PreCommand 启动前执行的命令；空表示不执行。
+	PreCommand string `json:"pre_command"`
+	// PostCommand 游戏退出后执行的命令；空表示不执行。
+	PostCommand string `json:"post_command"`
+	// ProcessPriority 进程优先级："normal" | "below_normal" | "low" | "high"，缺省 normal。
+	ProcessPriority string `json:"process_priority"`
+	// UseJavaw Windows 上优先使用 javaw.exe 启动，缺省 true。
+	UseJavaw bool `json:"use_javaw"`
+}
+
 // Settings 是启动器全局配置，对应 <dataDir>/settings.json。
 type Settings struct {
 	// Theme 界面主题："dark" | "light"，缺省 "dark"。
 	Theme string `json:"theme"`
+	// Language 界面语言："zh-CN" | "en-US"，缺省 "zh-CN"。
+	Language string `json:"language"`
+	// Launch 启动设置（调优、内存上下限、前后置命令、优先级、javaw）。
+	Launch LaunchSettings `json:"launch"`
 	// CustomCursor 是否在启动器内使用自定义鼠标指针，缺省 true。
 	CustomCursor bool `json:"custom_cursor"`
 	// Background 背景："random"（默认，随机背景池）| "miyin" | "miyin-snow" |
@@ -176,6 +228,7 @@ func SettingsPath(dataDir string) string {
 func Default(dataDir string) Settings {
 	return Settings{
 		Theme:            defaultTheme,
+		Language:         defaultLanguage,
 		CustomCursor:     true,
 		Background:       defaultBackground,
 		GameDir:          defaultGameDir(dataDir),
@@ -184,6 +237,15 @@ func Default(dataDir string) Settings {
 		JVMArgs:          []string{},
 		SelectedInstance: "",
 		SelectedAccount:  "",
+		Launch: LaunchSettings{
+			Tuning:          defaultTuning,
+			MinMemoryMB:     0,
+			MetaspaceMB:     0,
+			PreCommand:      "",
+			PostCommand:     "",
+			ProcessPriority: defaultProcessPriority,
+			UseJavaw:        defaultUseJavaw,
+		},
 		Network: Network{
 			ProxyMode:                defaultProxyMode,
 			ProxyURL:                 "",
@@ -216,6 +278,7 @@ func (s *Settings) Normalize(dataDir string) {
 	}
 
 	s.Theme = normalizeEnum(s.Theme, defaultTheme, ThemeDark, ThemeLight)
+	s.Language = normalizeLanguage(s.Language)
 
 	s.Background = normalizeBackground(s.Background)
 	s.CustomBackground = strings.TrimSpace(s.CustomBackground)
@@ -238,6 +301,8 @@ func (s *Settings) Normalize(dataDir string) {
 	s.SelectedInstance = strings.TrimSpace(s.SelectedInstance)
 	s.SelectedAccount = strings.TrimSpace(s.SelectedAccount)
 	s.MicrosoftClientID = strings.TrimSpace(s.MicrosoftClientID)
+
+	s.Launch.Normalize(s.MaxMemoryMB)
 
 	s.Network.ProxyMode = normalizeEnum(s.Network.ProxyMode, defaultProxyMode, ProxyAuto, ProxyOff, ProxyManual)
 	s.Network.ProxyURL = strings.TrimSpace(s.Network.ProxyURL)
@@ -267,6 +332,31 @@ func (s *Settings) Normalize(dataDir string) {
 		GameFilterAll, GameFilterRelease, GameFilterSnapshot, GameFilterAprilFools, GameFilterOld)
 }
 
+// Normalize 补全并纠正启动设置的取值。
+//
+// maxMemoryMB 是全局最大内存（MB），用于校验初始内存不超过上限：
+// MinMemoryMB 为 0（不设置）或 128–65536 且不超过最大内存；MetaspaceMB 为 0
+// 或 16–4096；优先级取值非法时回退 normal。Tuning / UseJavaw 的 false 是合法选择，
+// 缺省 true 由 Default 保底，这里不做纠正。
+func (l *LaunchSettings) Normalize(maxMemoryMB int) {
+	if l == nil {
+		return
+	}
+	if l.MinMemoryMB != 0 && (l.MinMemoryMB < minMinMemoryMB || l.MinMemoryMB > maxMinMemoryMB) {
+		l.MinMemoryMB = 0
+	}
+	if l.MinMemoryMB > 0 && maxMemoryMB > 0 && l.MinMemoryMB > maxMemoryMB {
+		l.MinMemoryMB = 0
+	}
+	if l.MetaspaceMB != 0 && (l.MetaspaceMB < minMetaspaceMB || l.MetaspaceMB > maxMetaspaceMB) {
+		l.MetaspaceMB = 0
+	}
+	l.PreCommand = strings.TrimSpace(l.PreCommand)
+	l.PostCommand = strings.TrimSpace(l.PostCommand)
+	l.ProcessPriority = normalizeEnum(l.ProcessPriority, defaultProcessPriority,
+		PriorityNormal, PriorityBelowNormal, PriorityLow, PriorityHigh)
+}
+
 // normalizeBackground 校验背景标识：内置固定值、带前缀的壁纸 / 旋律背景、
 // 以及 random / custom。无法识别时回退到默认（随机背景池）。
 func normalizeBackground(value string) string {
@@ -284,6 +374,19 @@ func normalizeBackground(value string) string {
 		}
 	}
 	return defaultBackground
+}
+
+// normalizeLanguage 校验界面语言：大小写不敏感匹配，返回规范写法（zh-CN / en-US）；
+// 无法识别时回退中文。
+func normalizeLanguage(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "en-us", "en":
+		return LanguageEnglish
+	case "zh-cn", "zh":
+		return LanguageChinese
+	default:
+		return LanguageChinese
+	}
 }
 
 // normalizeEnum 去掉首尾空白并转小写；不在 allowed 中则退回 def。

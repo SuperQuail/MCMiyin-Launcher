@@ -3,6 +3,7 @@ import { useState } from "react";
 import { MIYIN } from "../../api/art";
 import type { Account } from "../../api/types";
 import { accountTypeTag } from "../../app/Sidebar";
+import { useI18n } from "../../i18n";
 import { useAppState } from "../../state/AppState";
 import { Button, Field, Sheet } from "../../ui";
 import { AuthlibLoginSheet } from "./AuthlibLoginSheet";
@@ -20,6 +21,7 @@ type LoginSheet = "microsoft" | "authlib" | null;
  */
 export function AccountsView() {
   const app = useAppState();
+  const { t } = useI18n();
   const [name, setName] = useState("");
   const [pendingDelete, setPendingDelete] = useState<Account | null>(null);
   const [busy, setBusy] = useState(false);
@@ -32,10 +34,10 @@ export function AccountsView() {
   /** 名字里出现字母、数字、下划线以外的字符（对齐 HMCL 的用户名建议，不阻止创建）。 */
   const specialChars = trimmed.length > 0 && !/^[A-Za-z0-9_]+$/.test(trimmed);
   const nameHint = duplicated
-    ? "账号名已存在"
+    ? t("accounts.hint.exists")
     : specialChars
-      ? "建议仅使用英文字母、数字与下划线"
-      : "不超过 16 个字符";
+      ? t("accounts.hint.charset")
+      : t("accounts.hint.length");
 
   async function create(): Promise<void> {
     if (!trimmed || duplicated) return;
@@ -48,13 +50,13 @@ export function AccountsView() {
   return (
     <div className="page accounts">
       <header className="accounts__head">
-        <h2 className="accounts__title">账号</h2>
-        <p className="accounts__sub">支持离线账号、微软账号与外置登录。</p>
+        <h2 className="accounts__title">{t("app.view.accounts")}</h2>
+        <p className="accounts__sub">{t("accounts.sub")}</p>
       </header>
 
       <section className="card accounts__new">
         <div className="accounts__row">
-          <Field label="新建离线账号" hint={nameHint} invalid={duplicated} wide>
+          <Field label={t("accounts.new")} hint={nameHint} invalid={duplicated} wide>
             <input
               type="text"
               placeholder="Miyin"
@@ -72,25 +74,25 @@ export function AccountsView() {
             loading={busy}
             onClick={() => void create()}
           >
-            创建账号
+            {t("accounts.create")}
           </Button>
         </div>
 
         <div className="accounts__row accounts__row--methods">
           <Button variant="tonal" onClick={() => setLogin("microsoft")}>
-            微软登录
+            {t("accounts.microsoft.title")}
           </Button>
           <Button variant="tonal" onClick={() => setLogin("authlib")}>
-            外置登录
+            {t("accounts.authlib.title")}
           </Button>
         </div>
       </section>
 
       {app.accounts.length === 0 ? (
         <div className="empty card">
-          <img className="empty__art" src={MIYIN.cry} alt="弥音" />
-          <h3 className="empty__title">暂无账号</h3>
-          <p className="empty__text">在上方添加账号。</p>
+          <img className="empty__art" src={MIYIN.cry} alt={t("settings.about.artAlt")} />
+          <h3 className="empty__title">{t("accounts.empty")}</h3>
+          <p className="empty__text">{t("accounts.emptyHint")}</p>
         </div>
       ) : (
         <ul className="accounts__list">
@@ -102,7 +104,7 @@ export function AccountsView() {
                 <span className="account__text">
                   <span className="account__name">
                     {account.name}
-                    {selected && <span className="tag tag--accent">当前</span>}
+                    {selected && <span className="tag tag--accent">{t("accounts.current")}</span>}
                     <span className="tag">{accountTypeTag(account.type)}</span>
                   </span>
                   <span className="account__meta">{account.uuid}</span>
@@ -113,10 +115,10 @@ export function AccountsView() {
                     disabled={selected}
                     onClick={() => void app.selectAccount(account.id)}
                   >
-                    {selected ? "已选中" : "切换"}
+                    {selected ? t("accounts.selected") : t("accounts.switch")}
                   </Button>
                   <Button variant="danger" onClick={() => setPendingDelete(account)}>
-                    删除
+                    {t("common.delete")}
                   </Button>
                 </span>
               </li>
@@ -130,11 +132,11 @@ export function AccountsView() {
 
       {pendingDelete && (
         <Sheet
-          title="删除账号"
+          title={t("accounts.deleteTitle")}
           onClose={() => setPendingDelete(null)}
           actions={
             <>
-              <Button onClick={() => setPendingDelete(null)}>取消</Button>
+              <Button onClick={() => setPendingDelete(null)}>{t("common.cancel")}</Button>
               <Button
                 variant="danger"
                 onClick={() => {
@@ -143,13 +145,13 @@ export function AccountsView() {
                   void app.removeAccount(target.id);
                 }}
               >
-                删除
+                {t("common.delete")}
               </Button>
             </>
           }
         >
           <p className="sheet__text">
-            删除账号 <strong>{pendingDelete.name}</strong>？存档不受影响，重新创建后 UUID 会变化。
+            {t("accounts.deleteConfirm", { name: pendingDelete.name })}
           </p>
         </Sheet>
       )}

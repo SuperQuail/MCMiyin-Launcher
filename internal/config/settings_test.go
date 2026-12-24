@@ -54,8 +54,14 @@ func TestDefault(t *testing.T) {
 	if s.Download.GameFilter != GameFilterRelease {
 		t.Errorf("Download.GameFilter = %q，期望 %q（默认只看正式版）", s.Download.GameFilter, GameFilterRelease)
 	}
-	if !s.Download.Enabled || s.Download.Threads != 8 || s.Download.Retries != 3 {
+	if !s.Download.Enabled || s.Download.Threads != 8 || s.Download.Retries != 5 {
 		t.Errorf("Download 缺省值不符: %+v", s.Download)
+	}
+	if s.Language != LanguageChinese {
+		t.Errorf("Language = %q，期望 %q", s.Language, LanguageChinese)
+	}
+	if !s.Launch.Tuning || !s.Launch.UseJavaw || s.Launch.ProcessPriority != PriorityNormal {
+		t.Errorf("Launch 缺省值不符: %+v", s.Launch)
 	}
 }
 
@@ -227,6 +233,7 @@ func TestSaveRoundTrip(t *testing.T) {
 
 	want := Settings{
 		Theme:            "light",
+		Language:         LanguageEnglish,
 		CustomCursor:     false,
 		Background:       "wallpaper-2021",
 		GameDir:          filepath.Join(dir, "custom-game"),
@@ -235,6 +242,15 @@ func TestSaveRoundTrip(t *testing.T) {
 		JVMArgs:          []string{"-XX:+UseG1GC", "-Dsun.java2d.dpiaware=true"},
 		SelectedInstance: "1.20.1-forge-47.2.0",
 		SelectedAccount:  "b50ad385-829d-3141-a216-7e7d7539ba7f",
+		Launch: LaunchSettings{
+			Tuning:          true,
+			MinMemoryMB:     512,
+			MetaspaceMB:     128,
+			PreCommand:      "echo pre",
+			PostCommand:     "echo post",
+			ProcessPriority: PriorityBelowNormal,
+			UseJavaw:        false,
+		},
 		Network: Network{
 			ProxyMode:                "manual",
 			ProxyURL:                 "http://127.0.0.1:7890",
@@ -725,5 +741,95 @@ func writeRaw(t *testing.T, dir, content string) {
 	t.Helper()
 	if err := os.WriteFile(SettingsPath(dir), []byte(content), 0o644); err != nil {
 		t.Fatalf("写测试配置失败: %v", err)
+	}
+}
+
+// 旧配置文件里没有 language 与 launch 段时应补齐默认值，且显式写的 false 要保住。
+func TestLoadLaunchDefaultsWhenAbsent(t *testing.T) {
+	dir := t.TempDir()
+	writeRaw(t, dir, `{"theme":"dark","max_memory_mb":4096}`)
+
+	got, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load 出错: %v", err)
+	}
+	if got.Language != LanguageChinese {
+		t.Errorf("Language = %q，期望缺省 zh-CN", got.Language)
+	}
+	if !got.Launch.Tuning || !got.Launch.UseJavaw {
+		t.Errorf("Tuning / UseJavaw 缺字段时应为 true: %+v", got.Launch)
+	}
+	if got.Launch.ProcessPriority != PriorityNormal {
+		t.Errorf("ProcessPriority = %q，期望 normal", got.Launch.ProcessPriority)
+	}
+	if got.Launch.MinMemoryMB != 0 || got.Launch.MetaspaceMB != 0 {
+		t.Errorf("内存上下限缺字段时应为 0: %+v", got.Launch)
+	}
+
+	// launch 段只写了部分字段时，其余字段仍保留默认 true。
+	writeRaw(t, dir, `{"launch":{"min_memory_mb":512,"tuning":false}}`)
+	got, err = Load(dir)
+	if err != nil {
+		t.Fatalf("Load 出错: %v", err)
+	}
+	if got.Launch.Tuning {
+		t.Error("显式 tuning=false 应被保留")
+	}
+	if !got.Launch.UseJavaw {
+		t.Error("launch 段缺少 use_javaw 时应保留默认 true")
+	}
+	if got.Launch.MinMemoryMB != 512 {
+		t.Errorf("MinMemoryMB = %d，期望 512", got.Launch.MinMemoryMB)
+	}
+}
+
+func TestNormalizeLaunchRanges(t *testing.T) {
+	dir := t.TempDir()
+	cases := []struct {
+		name            string
+		language        string
+		maxMemoryMB     int
+		minMemoryMB     int
+		metaspaceMB     int
+		priority        string
+		wantLanguage    string
+		wantMinMemory   int
+		wantMetaspaceMB int
+		wantProcessPrio string
+	}{
+		{"非法语言回退中文", "fr-FR", 2048, 0, 0, "normal", LanguageChinese, 0, 0, PriorityNormal},
+		{"英文保留", "en-US", 2048, 0, 0, "low", LanguageEnglish, 0, 0, PriorityLow},
+		{"初始内存过小归零", "zh-CN", 2048, 64, 0, "normal", LanguageChinese, 0, 0, PriorityNormal},
+		{"初始内存超过上限归零", "zh-CN", 2048, 4096, 0, "normal", LanguageChinese, 0, 0, PriorityNormal},
+		{"初始内存合法保留", "zh-CN", 4096, 2048, 0, "normal", LanguageChinese, 2048, 0, PriorityNormal},
+		{"元空间过小归零", "zh-CN", 2048, 0, 8, "normal", LanguageChinese, 0, 0, PriorityNormal},
+		{"元空间过大归零", "zh-CN", 2048, 0, 8192, "normal", LanguageChinese, 0, 0, PriorityNormal},
+		{"元空间合法保留", "zh-CN", 2048, 0, 512, "normal", LanguageChinese, 0, 512, PriorityNormal},
+		{"优先级非法回退", "zh-CN", 2048, 0, 0, "realtime", LanguageChinese, 0, 0, PriorityNormal},
+		{"优先级 high 保留", "zh-CN", 2048, 0, 0, "high", LanguageChinese, 0, 0, PriorityHigh},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			s := Default(dir)
+			s.Language = c.language
+			s.MaxMemoryMB = c.maxMemoryMB
+			s.Launch.MinMemoryMB = c.minMemoryMB
+			s.Launch.MetaspaceMB = c.metaspaceMB
+			s.Launch.ProcessPriority = c.priority
+			s.Normalize(dir)
+
+			if s.Language != c.wantLanguage {
+				t.Errorf("Language = %q，期望 %q", s.Language, c.wantLanguage)
+			}
+			if s.Launch.MinMemoryMB != c.wantMinMemory {
+				t.Errorf("MinMemoryMB = %d，期望 %d", s.Launch.MinMemoryMB, c.wantMinMemory)
+			}
+			if s.Launch.MetaspaceMB != c.wantMetaspaceMB {
+				t.Errorf("MetaspaceMB = %d，期望 %d", s.Launch.MetaspaceMB, c.wantMetaspaceMB)
+			}
+			if s.Launch.ProcessPriority != c.wantProcessPrio {
+				t.Errorf("ProcessPriority = %q，期望 %q", s.Launch.ProcessPriority, c.wantProcessPrio)
+			}
+		})
 	}
 }

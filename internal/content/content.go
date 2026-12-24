@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/SuperQuail/MCMiyin-Launcher/internal/download"
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/version"
 )
 
@@ -203,6 +204,10 @@ type Client struct {
 	Fetcher Fetcher
 	// Timeout 是单次接口请求的超时，<= 0 时用 defaultTimeout。
 	Timeout time.Duration
+	// Cache 是磁盘缓存仓库（按 URL 记录 ETag / Last-Modified 并复用缓存内容）。
+	// 为 nil 时使用 download 包的缺省缓存仓库；缺省也没有时不做磁盘缓存。
+	// 搜索与版本列表的查询串参与缓存键，参数不同的请求各自缓存。
+	Cache *download.CacheRepository
 }
 
 // NewClient 创建使用官方接口地址的客户端。
@@ -381,7 +386,8 @@ func (c *Client) doJSON(ctx context.Context, rawURL string, headers map[string]s
 		req.Header.Set(k, v)
 	}
 
-	resp, err := c.httpClient().Do(req)
+	// 带缓存仓库时发条件请求：命中新鲜缓存或 304 时直接用缓存内容。
+	resp, err := download.DoWithCache(c.cacheRepository(), c.httpClient(), req)
 	if err != nil {
 		if cerr := ctx.Err(); cerr != nil {
 			return cerr
@@ -444,6 +450,15 @@ func (c *Client) httpClient() *http.Client {
 		return c.HTTP
 	}
 	return &http.Client{}
+}
+
+// cacheRepository 返回使用的磁盘缓存仓库：优先用客户端显式设置的，
+// 否则用 download 包的缺省缓存仓库；都没有时返回 nil（不做磁盘缓存）。
+func (c *Client) cacheRepository() *download.CacheRepository {
+	if c.Cache != nil {
+		return c.Cache
+	}
+	return download.DefaultCache()
 }
 
 // baseURL 返回去掉结尾斜杠的接口根地址。

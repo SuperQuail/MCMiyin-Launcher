@@ -1,6 +1,7 @@
 import { splitInstallError } from "../../api/installError";
 import { deriveInstallStages, type InstallState } from "../../api/installProgress";
 import { Icon } from "../../app/icons";
+import { useI18n } from "../../i18n";
 import { Button, Sheet } from "../../ui";
 import { InstallStages } from "./InstallStages";
 import "./installError.css";
@@ -23,6 +24,7 @@ export function InstallErrorSheet({
   task?: InstallState | null;
   onClose: () => void;
 }) {
+  const { t } = useI18n();
   const { summary, detail } = splitInstallError(error);
   const rows = task ? deriveInstallStages(task) : [];
   const failed = rows.some((row) => row.status === "failed");
@@ -30,11 +32,11 @@ export function InstallErrorSheet({
   return (
     <Sheet
       className="err-sheet"
-      title="安装失败"
+      title={t("installError.title")}
       onClose={onClose}
       actions={
         <Button variant="primary" onClick={onClose}>
-          关闭
+          {t("common.close")}
         </Button>
       }
     >
@@ -46,12 +48,12 @@ export function InstallErrorSheet({
 
       <p className="err__summary">
         <Icon name="warn" />
-        <span>{summary || "未知错误"}</span>
+        <span>{summary || t("common.unknownError")}</span>
       </p>
 
       {detail && (
         <details className="err__detail" open>
-          <summary className="err__detail-title">详细信息</summary>
+          <summary className="err__detail-title">{t("launch.detail")}</summary>
           <pre className="err__detail-text">{detail}</pre>
         </details>
       )}

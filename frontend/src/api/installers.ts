@@ -5,6 +5,7 @@
  * 实例名称的默认值与校验口径见 `instances.ts`。
  */
 
+import { t } from "../i18n";
 import { loaderLabel } from "./art";
 import { VANILLA_LOADER, defaultInstanceName } from "./instances";
 import type { InstallGameRequest, LoaderOption } from "./types";
@@ -81,7 +82,7 @@ export function optifineVersions(options: LoaderOption[]): string[] {
 /** OptiFine 下拉的可选项：首项「不安装」，其余按清单顺序。 */
 export function optifineOptions(options: LoaderOption[]): { value: string; label: string }[] {
   return [
-    { value: "", label: "不安装" },
+    { value: "", label: t("installers.optifine.none") },
     ...optifineVersions(options).map((item) => ({ value: item, label: item })),
   ];
 }

@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import { DECOR, loaderIcon, loaderLabel } from "../../api/art";
 import type { InstalledLoader } from "../../api/types";
+import { useI18n } from "../../i18n";
 import { useAppState } from "../../state/AppState";
 import { Button, Sheet } from "../../ui";
 
@@ -20,6 +21,7 @@ export function InstallersPanel({
   onChanged: () => void;
 }) {
   const app = useAppState();
+  const { t } = useI18n();
   const [pending, setPending] = useState<InstalledLoader | null>(null);
   const [removing, setRemoving] = useState(false);
 
@@ -35,12 +37,12 @@ export function InstallersPanel({
   return (
     <section className="panel card inst-installers">
       <header className="inst-installers__head">
-        <h4 className="panel__title">自动安装</h4>
+        <h4 className="panel__title">{t("instance.tab.installers")}</h4>
       </header>
 
       {loaders.length === 0 ? (
         <div className="inst-content__empty">
-          <p className="inst-content__empty-title">该实例没有安装加载器</p>
+          <p className="inst-content__empty-title">{t("instance.installers.empty")}</p>
         </div>
       ) : (
         <ul className="inst-installers__list">
@@ -58,7 +60,7 @@ export function InstallersPanel({
                 {item.version && <span className="inst-installers__sub">{item.version}</span>}
               </span>
               <Button variant="text" onClick={() => setPending(item)}>
-                删除
+                {t("common.delete")}
               </Button>
             </li>
           ))}
@@ -67,19 +69,19 @@ export function InstallersPanel({
 
       {pending && (
         <Sheet
-          title="删除加载器"
+          title={t("instance.installers.removeTitle")}
           onClose={() => setPending(null)}
           actions={
             <>
-              <Button onClick={() => setPending(null)}>取消</Button>
+              <Button onClick={() => setPending(null)}>{t("common.cancel")}</Button>
               <Button variant="danger" loading={removing} onClick={() => void confirmRemove()}>
-                删除
+                {t("common.delete")}
               </Button>
             </>
           }
         >
           <p className="sheet__note">
-            确定要删除加载器「{loaderLabel(pending.kind)}」吗？此操作无法撤销。
+            {t("instance.installers.removeConfirm", { name: loaderLabel(pending.kind) })}
           </p>
         </Sheet>
       )}

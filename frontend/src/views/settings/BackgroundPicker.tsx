@@ -1,12 +1,13 @@
 import type { ReactNode } from "react";
 
-import { BACKGROUND_POOL, MIYIN } from "../../api/art";
+import { BACKGROUND_POOL, MIYIN, backgroundLabel } from "../../api/art";
 import {
   BACKGROUND_CUSTOM,
   BACKGROUND_MIYIN,
   BACKGROUND_RANDOM,
   type BackgroundPoolId,
 } from "../../api/types";
+import { useI18n } from "../../i18n";
 import { useAppState } from "../../state/AppState";
 import { Button } from "../../ui";
 
@@ -29,9 +30,14 @@ function Tile({
   onClick: () => void;
   children: ReactNode;
 }) {
+  const { t } = useI18n();
   return (
     <div className={"bgpick__tile" + (active ? " bgpick__tile--on" : "")}>
-      <Button variant="text" title={active ? label + "（当前）" : label} onClick={onClick}>
+      <Button
+        variant="text"
+        title={active ? t("settings.background.currentTitle", { label }) : label}
+        onClick={onClick}
+      >
         <span className="bgpick__shot">{children}</span>
         <span className="bgpick__label">{label}</span>
         {hint && <span className="bgpick__hint">{hint}</span>}
@@ -52,6 +58,7 @@ function Tile({
  */
 export function BackgroundPicker() {
   const app = useAppState();
+  const { t } = useI18n();
   const setting = app.settings.background;
   const custom = app.background.custom;
 
@@ -64,7 +71,7 @@ export function BackgroundPicker() {
       <div className="bgpick__grid">
         {/* 随机：以四张池图拼合作为缩略图 */}
         <Tile
-          label="随机"
+          label={t("settings.background.random")}
           active={setting === BACKGROUND_RANDOM}
           onClick={() => void app.patchSettings({ background: BACKGROUND_RANDOM })}
         >
@@ -77,7 +84,7 @@ export function BackgroundPicker() {
 
         {/* 弥音渐变：CSS 渐变 + 弥音立绘，不使用图片文件 */}
         <Tile
-          label="弥音渐变"
+          label={t("settings.background.miyin")}
           active={setting === BACKGROUND_MIYIN}
           onClick={() => void app.patchSettings({ background: BACKGROUND_MIYIN })}
         >
@@ -90,7 +97,7 @@ export function BackgroundPicker() {
         {BACKGROUND_POOL.map((item) => (
           <Tile
             key={item.id}
-            label={item.label}
+            label={backgroundLabel(item.id)}
             active={setting === item.id}
             onClick={() => choose(item.id)}
           >
@@ -104,8 +111,8 @@ export function BackgroundPicker() {
 
         {/* 自定义：已选择时显示该图片，否则显示加号 */}
         <Tile
-          label="自定义…"
-          hint={custom ? "更换图片" : "选择图片"}
+          label={t("settings.background.custom")}
+          hint={custom ? t("settings.background.change") : t("settings.background.choose")}
           active={setting === BACKGROUND_CUSTOM}
           onClick={() => void app.pickCustomBackground()}
         >
@@ -129,7 +136,7 @@ export function BackgroundPicker() {
           disabled={setting !== BACKGROUND_RANDOM}
           onClick={() => app.rerollBackground()}
         >
-          换一张
+          {t("settings.background.reroll")}
         </Button>
       </div>
     </div>

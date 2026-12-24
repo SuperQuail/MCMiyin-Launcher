@@ -6,13 +6,17 @@
  * 因此这里不访问网络、不写磁盘。
  */
 
+import { t, type MessageKey } from "../i18n";
 import { fileNameFromPath, fileNameFromUrl } from "./download";
+import { installStageTitle } from "./installProgress";
 import { defaultInstallName, supportsOptifine } from "./installers";
 import { validateInstanceName } from "./instances";
 import {
   BACKGROUND_CUSTOM,
   DEFAULT_INSTANCE_SETTINGS,
+  JAVA_MAJOR_RANGE,
   defaultSettings,
+  javaPhaseLabel,
   normalizeGameManifest,
   type Account,
   type AuthServer,
@@ -37,6 +41,10 @@ import {
   type InstanceContent,
   type InstanceDetail,
   type InstanceSettings,
+  type JavaDone,
+  type JavaErrorEvent,
+  type JavaProgress,
+  type JavaRuntime,
   type LauncherApi,
   type LaunchDone,
   type LaunchErrorEvent,
@@ -46,11 +54,14 @@ import {
   type MicrosoftLogin,
   type MicrosoftLoginEvent,
   type ModpackPreview,
+  type NBTFileEntry,
+  type NBTNode,
   type ReleaseInfo,
   type Settings,
   type Staged,
   type UpdateCheck,
   type UpdateProgress,
+  type WorldBackup,
 } from "./types";
 
 /** 演示用的当前版本号，低于演示中的发行版本，便于展示更新流程。 */
@@ -67,44 +78,46 @@ export const DEMO_CUSTOM_BACKGROUND = "/backgrounds/miyin-smile.jpg";
 const DEMO_CUSTOM_BACKGROUND_PATH = "C:\\Users\\demo\\AppData\\Roaming\\miyin\\data\\backgrounds\\custom.jpg";
 
 /** 演示用的发行列表：一个正式版 + 一个预发行版，用来验证「默认只收正式版」。 */
-export const DEMO_RELEASES: ReleaseInfo[] = [
-  {
-    version: "0.2.0",
-    tag: "v0.2.0",
-    published_at: "2026-08-26T10:00:00Z",
-    html_url: "https://github.com/SuperQuail/MCMiyin-Launcher/releases/tag/v0.2.0",
-    notes: "## 新增\n- 实例管理与下载页\n- 更新检查与自动更新\n\n## 修复\n- 自定义指针在标题栏按钮上的热点偏移",
-    prerelease: false,
-    assets: [
-      {
-        name: "MCMiyin-Launcher-0.2.0-windows-amd64.zip",
-        size: 12 * 1024 * 1024,
-        download_url: "https://example.invalid/MCMiyin-Launcher-0.2.0-windows-amd64.zip",
-      },
-    ],
-  },
-  {
-    version: "0.3.0-beta.1",
-    tag: "v0.3.0-beta.1",
-    published_at: "2026-09-30T10:00:00Z",
-    html_url: "https://github.com/SuperQuail/MCMiyin-Launcher/releases/tag/v0.3.0-beta.1",
-    notes: "## 预览\n- 下载与安装引擎（原版）\n- 启动流程（实验）",
-    prerelease: true,
-    assets: [
-      {
-        name: "MCMiyin-Launcher-0.3.0-beta.1-windows-amd64.zip",
-        size: 13 * 1024 * 1024,
-        download_url: "https://example.invalid/MCMiyin-Launcher-0.3.0-beta.1-windows-amd64.zip",
-      },
-    ],
-  },
-];
+export function demoReleases(): ReleaseInfo[] {
+  return [
+    {
+      version: "0.2.0",
+      tag: "v0.2.0",
+      published_at: "2026-08-26T10:00:00Z",
+      html_url: "https://github.com/SuperQuail/MCMiyin-Launcher/releases/tag/v0.2.0",
+      notes: t("demo.release.notes"),
+      prerelease: false,
+      assets: [
+        {
+          name: "MCMiyin-Launcher-0.2.0-windows-amd64.zip",
+          size: 12 * 1024 * 1024,
+          download_url: "https://example.invalid/MCMiyin-Launcher-0.2.0-windows-amd64.zip",
+        },
+      ],
+    },
+    {
+      version: "0.3.0-beta.1",
+      tag: "v0.3.0-beta.1",
+      published_at: "2026-09-30T10:00:00Z",
+      html_url: "https://github.com/SuperQuail/MCMiyin-Launcher/releases/tag/v0.3.0-beta.1",
+      notes: t("demo.release.previewNotes"),
+      prerelease: true,
+      assets: [
+        {
+          name: "MCMiyin-Launcher-0.3.0-beta.1-windows-amd64.zip",
+          size: 13 * 1024 * 1024,
+          download_url: "https://example.invalid/MCMiyin-Launcher-0.3.0-beta.1-windows-amd64.zip",
+        },
+      ],
+    },
+  ];
+}
 
-/** 演示用的实例列表。 */
+/** 演示用的实例列表（`name` 由 {@link localizeInstance} 按当前语言覆盖）。 */
 const DEMO_INSTANCES: Instance[] = [
   {
     id: "1.20.1-fabric",
-    name: "1.20.1 · 弥音生存",
+    name: "1.20.1 · Miyin Survival",
     version: "1.20.1",
     loader: "fabric",
     path: "C:\\Users\\demo\\AppData\\Roaming\\.minecraft\\versions\\1.20.1-fabric",
@@ -113,7 +126,7 @@ const DEMO_INSTANCES: Instance[] = [
   },
   {
     id: "1.19.2-forge",
-    name: "1.19.2 · 暮色森林",
+    name: "1.19.2 · Twilight Forest",
     version: "1.19.2",
     loader: "forge",
     path: "C:\\Users\\demo\\AppData\\Roaming\\.minecraft\\versions\\1.19.2-forge",
@@ -122,7 +135,7 @@ const DEMO_INSTANCES: Instance[] = [
   },
   {
     id: "1.21-neoforge",
-    name: "1.21 · 机械动力",
+    name: "1.21 · Create",
     version: "1.21",
     loader: "neoforge",
     path: "C:\\Users\\demo\\AppData\\Roaming\\.minecraft\\versions\\1.21-neoforge",
@@ -130,7 +143,7 @@ const DEMO_INSTANCES: Instance[] = [
   },
   {
     id: "1.20.4-vanilla",
-    name: "1.20.4 · 原版",
+    name: "1.20.4 · Vanilla",
     version: "1.20.4",
     loader: "vanilla",
     path: "C:\\Users\\demo\\AppData\\Roaming\\.minecraft\\versions\\1.20.4",
@@ -138,6 +151,20 @@ const DEMO_INSTANCES: Instance[] = [
     java_major: 17,
   },
 ];
+
+/** 演示实例的显示名文案键（重命名后的实例 id 不在表里，保留用户填写的名字）。 */
+const DEMO_INSTANCE_NAME_KEYS: Record<string, MessageKey> = {
+  "1.20.1-fabric": "demo.instance.survival",
+  "1.19.2-forge": "demo.instance.twilight",
+  "1.21-neoforge": "demo.instance.create",
+  "1.20.4-vanilla": "demo.instance.vanilla",
+};
+
+/** 按当前语言取演示实例的显示名。 */
+function localizeInstance(item: Instance): Instance {
+  const key = DEMO_INSTANCE_NAME_KEYS[item.id];
+  return key ? { ...item, name: t(key) } : item;
+}
 
 /**
  * 演示用的版本清单：正式版 / 快照 / 愚人节 / 旧版（beta、alpha）都有。
@@ -233,18 +260,32 @@ const DEMO_LOADER_VERSION: Record<string, string> = {
 };
 
 /** 演示用的外置登录认证服务器（`ListAuthServers`）。 */
-export const DEMO_AUTH_SERVERS: AuthServer[] = [
-  {
-    url: "https://littleskin.example/api/yggdrasil",
-    name: "示例皮肤站",
-    register_url: "https://littleskin.example/register",
-  },
-  {
-    url: "https://auth.example.org/api/yggdrasil",
-    name: "社区认证服务器",
-    register_url: "https://auth.example.org/register",
-  },
-];
+export function demoAuthServers(): AuthServer[] {
+  return [
+    {
+      url: "https://littleskin.example/api/yggdrasil",
+      name: t("demo.auth.littleskin"),
+      register_url: "https://littleskin.example/register",
+    },
+    {
+      url: "https://auth.example.org/api/yggdrasil",
+      name: t("demo.auth.community"),
+      register_url: "https://auth.example.org/register",
+    },
+  ];
+}
+
+/** 演示认证服务器的显示名文案键（用户添加的服务器保留主机名，不翻译）。 */
+const DEMO_AUTH_SERVER_KEYS: Record<string, MessageKey> = {
+  "https://littleskin.example/api/yggdrasil": "demo.auth.littleskin",
+  "https://auth.example.org/api/yggdrasil": "demo.auth.community",
+};
+
+/** 按当前语言取认证服务器的显示名。 */
+function localizeAuthServer(item: AuthServer): AuthServer {
+  const key = DEMO_AUTH_SERVER_KEYS[item.url];
+  return key ? { ...item, name: t(key) } : { ...item };
+}
 
 /** 演示用的微软设备码登录会话（`StartMicrosoftLogin`）。 */
 export const DEMO_MICROSOFT_LOGIN: MicrosoftLogin = {
@@ -262,19 +303,92 @@ export const DEMO_MICROSOFT_LOGIN_MS = 3000;
 export const DEMO_MICROSOFT_ACCOUNT_NAME = "MiyinMC";
 
 /** 演示用的整合包预览（`PreviewModpack`）。 */
-export const DEMO_MODPACK_PREVIEW: ModpackPreview = {
-  name: "弥音整合包",
-  version: "1.2.0",
-  format: "mrpack",
-  minecraft_version: "1.20.1",
-  loader: "fabric",
-  loader_version: "0.16.10",
-  file_count: 24,
-  description: "演示用的整合包信息。",
-};
+export function demoModpackPreview(): ModpackPreview {
+  return {
+    name: t("demo.modpack.name"),
+    version: "1.2.0",
+    format: "mrpack",
+    minecraft_version: "1.20.1",
+    loader: "fabric",
+    loader_version: "0.16.10",
+    file_count: 24,
+    description: t("demo.modpack.description"),
+  };
+}
 
 /** 演示里选中的整合包文件路径。 */
 export const DEMO_MODPACK_PATH = "C:\\Users\\demo\\Downloads\\miyin-pack.mrpack";
+
+/**
+ * 演示用的 Java 运行时（`ListJavaRuntimes`）。
+ *
+ * 来源三种各一条：手动添加的不可下载目录、启动器下载的管理目录、系统探测到的。
+ * 系统探测到的条目在界面上不能移除（与 Go 侧 `RemoveJava` 的规则一致）。
+ */
+export function demoJavaRuntimes(): JavaRuntime[] {
+  const entries: Omit<JavaRuntime, "label">[] = [
+    {
+      path: "C:\\Program Files\\Java\\jdk-21\\bin\\javaw.exe",
+      version: "21.0.4",
+      major: 21,
+      vendor: "Oracle",
+      arch: "x86_64",
+      source: "custom",
+    },
+    {
+      path: "C:\\Users\\demo\\AppData\\Roaming\\miyin\\data\\java\\17\\bin\\javaw.exe",
+      version: "17.0.11",
+      major: 17,
+      vendor: "Eclipse Temurin",
+      arch: "x86_64",
+      source: "downloaded",
+    },
+    {
+      path: "C:\\Program Files\\Java\\jre1.8.0_392\\bin\\javaw.exe",
+      version: "1.8.0_392",
+      major: 8,
+      vendor: "Oracle",
+      arch: "x86",
+      source: "detected",
+    },
+  ];
+  return entries.map((item) => ({
+    ...item,
+    label: t("demo.java.label", { major: item.major, version: item.version }),
+  }));
+}
+
+/** 演示里自动下载 Java 走过的阶段；`total` 为 0 的阶段走不确定态。 */
+export function demoJavaPhases(): { phase: string; message: string; total: number }[] {
+  return [
+    { phase: "query", message: javaPhaseLabel("query"), total: 0 },
+    { phase: "download", message: javaPhaseLabel("download"), total: 45 * 1024 * 1024 },
+    { phase: "extract", message: javaPhaseLabel("extract"), total: 180 },
+    { phase: "verify", message: javaPhaseLabel("verify"), total: 12 },
+  ];
+}
+
+/** 演示里每个 Java 下载阶段切成几帧。 */
+const JAVA_STEPS_PER_PHASE = 3;
+/** 演示里 Java 下载每帧的间隔（毫秒）。 */
+const DEMO_JAVA_TICK_MS = 120;
+/** 演示里提供下载的 Java 主版本上限；更高的版本用 `java:error` 演示失败提示。 */
+export const DEMO_JAVA_MAX_AVAILABLE = 25;
+
+/** 演示用的存档备份条目（按实例生成，恢复与删除都只改内存）。 */
+export function demoWorldBackups(instanceId: string, world: string): WorldBackup {
+  return {
+    path:
+      "C:\\Users\\demo\\AppData\\Roaming\\miyin\\data\\backups\\" +
+      instanceId +
+      "\\" +
+      world +
+      "-20261220-201100.zip",
+    world,
+    size: 24 * 1024 * 1024,
+    created: "2026-12-20T20:11:00Z",
+  };
+}
 
 /**
  * 演示用的远程内容项目（`SearchContent` 的数据源）。
@@ -282,177 +396,179 @@ export const DEMO_MODPACK_PATH = "C:\\Users\\demo\\Downloads\\miyin-pack.mrpack"
  * `source` 与 `kind` 决定它出现在哪个分类下：「世界」只有 CurseForge 的条目。
  * 演示数据不按游戏版本与加载器过滤（同一批项目对所有版本都可见）。
  */
-export const DEMO_CONTENT_PROJECTS: ContentProject[] = [
-  {
-    id: "sodium",
-    source: "modrinth",
-    kind: "mod",
-    slug: "sodium",
-    title: "Sodium",
-    description: "渲染优化模组，大幅提升帧率。",
-    author: "CaffeineMC",
-    icon_url: "",
-    downloads: 42_000_000,
-    updated: "2026-11-02T12:00:00Z",
-    categories: ["优化", "渲染"],
-  },
-  {
-    id: "lithium",
-    source: "modrinth",
-    kind: "mod",
-    slug: "lithium",
-    title: "Lithium",
-    description: "优化游戏逻辑与服务端性能。",
-    author: "CaffeineMC",
-    icon_url: "",
-    downloads: 28_500_000,
-    updated: "2026-10-21T08:30:00Z",
-    categories: ["优化"],
-  },
-  {
-    id: "iris",
-    source: "modrinth",
-    kind: "mod",
-    slug: "iris",
-    title: "Iris Shaders",
-    description: "在 Fabric 上加载光影包。",
-    author: "CaffeineMC",
-    icon_url: "",
-    downloads: 21_300_000,
-    updated: "2026-09-18T16:10:00Z",
-    categories: ["光影"],
-  },
-  {
-    id: "jei",
-    source: "curseforge",
-    kind: "mod",
-    slug: "jei",
-    title: "Just Enough Items",
-    description: "查看物品与配方的辅助模组。",
-    author: "mezz",
-    icon_url: "",
-    downloads: 210_000_000,
-    updated: "2026-11-08T10:20:00Z",
-    categories: ["工具"],
-  },
-  {
-    id: "twilight",
-    source: "curseforge",
-    kind: "mod",
-    slug: "twilight",
-    title: "暮色森林",
-    description: "新增一个探索维度的冒险模组。",
-    author: "Benimatic",
-    icon_url: "",
-    downloads: 38_000_000,
-    updated: "2026-08-30T14:00:00Z",
-    categories: ["冒险"],
-  },
-  {
-    id: "fresh-animations",
-    source: "modrinth",
-    kind: "resourcepack",
-    slug: "fresh-animations",
-    title: "Fresh Animations",
-    description: "为生物增加动画的资源包。",
-    author: "FreshLX",
-    icon_url: "",
-    downloads: 18_000_000,
-    updated: "2026-10-05T09:15:00Z",
-    categories: ["动画"],
-  },
-  {
-    id: "miyin-pack",
-    source: "modrinth",
-    kind: "resourcepack",
-    slug: "miyin-pack",
-    title: "弥音材质包",
-    description: "演示用的主题材质包。",
-    author: "Miyin",
-    icon_url: "",
-    downloads: 96_000,
-    updated: "2026-09-21T15:20:00Z",
-    categories: ["主题"],
-  },
-  {
-    id: "faithful",
-    source: "curseforge",
-    kind: "resourcepack",
-    slug: "faithful",
-    title: "Faithful 32x",
-    description: "原版风格的高清材质包。",
-    author: "Faithful Team",
-    icon_url: "",
-    downloads: 54_000_000,
-    updated: "2026-07-12T11:00:00Z",
-    categories: ["高清"],
-  },
-  {
-    id: "complementary",
-    source: "modrinth",
-    kind: "shader",
-    slug: "complementary",
-    title: "Complementary Shaders",
-    description: "兼顾画面与性能的光影包。",
-    author: "EminGT",
-    icon_url: "",
-    downloads: 16_000_000,
-    updated: "2026-09-01T08:00:00Z",
-    categories: ["光影"],
-  },
-  {
-    id: "bsl",
-    source: "modrinth",
-    kind: "shader",
-    slug: "bsl",
-    title: "BSL Shaders",
-    description: "柔和光照风格的光影包。",
-    author: "capttatsu",
-    icon_url: "",
-    downloads: 11_000_000,
-    updated: "2026-06-24T19:40:00Z",
-    categories: ["光影"],
-  },
-  {
-    id: "skyblock",
-    source: "curseforge",
-    kind: "world",
-    slug: "skyblock",
-    title: "SkyBlock 空岛",
-    description: "从空岛开始的生存地图。",
-    author: "DemoStudio",
-    icon_url: "",
-    downloads: 2_400_000,
-    updated: "2026-05-16T13:00:00Z",
-    categories: ["空岛"],
-  },
-  {
-    id: "lucky-block",
-    source: "curseforge",
-    kind: "world",
-    slug: "lucky-block",
-    title: "幸运方块大冒险",
-    description: "以幸运方块为核心的冒险地图。",
-    author: "DemoStudio",
-    icon_url: "",
-    downloads: 860_000,
-    updated: "2026-04-02T17:30:00Z",
-    categories: ["冒险"],
-  },
-  {
-    id: "better-mc",
-    source: "modrinth",
-    kind: "modpack",
-    slug: "better-mc",
-    title: "Better MC",
-    description: "整合了常用模组的整合包。",
-    author: "LunaPixel",
-    icon_url: "",
-    downloads: 3_200_000,
-    updated: "2026-10-28T07:45:00Z",
-    categories: ["整合包"],
-  },
-];
+export function demoContentProjects(): ContentProject[] {
+  return [
+    {
+      id: "sodium",
+      source: "modrinth",
+      kind: "mod",
+      slug: "sodium",
+      title: "Sodium",
+      description: t("demo.content.sodiumDesc"),
+      author: "CaffeineMC",
+      icon_url: "",
+      downloads: 42_000_000,
+      updated: "2026-11-02T12:00:00Z",
+      categories: [t("demo.category.optimize"), t("demo.category.render")],
+    },
+    {
+      id: "lithium",
+      source: "modrinth",
+      kind: "mod",
+      slug: "lithium",
+      title: "Lithium",
+      description: t("demo.content.lithiumDesc"),
+      author: "CaffeineMC",
+      icon_url: "",
+      downloads: 28_500_000,
+      updated: "2026-10-21T08:30:00Z",
+      categories: [t("demo.category.optimize")],
+    },
+    {
+      id: "iris",
+      source: "modrinth",
+      kind: "mod",
+      slug: "iris",
+      title: "Iris Shaders",
+      description: t("demo.content.irisDesc"),
+      author: "CaffeineMC",
+      icon_url: "",
+      downloads: 21_300_000,
+      updated: "2026-09-18T16:10:00Z",
+      categories: [t("demo.category.shader")],
+    },
+    {
+      id: "jei",
+      source: "curseforge",
+      kind: "mod",
+      slug: "jei",
+      title: "Just Enough Items",
+      description: t("demo.content.jeiDesc"),
+      author: "mezz",
+      icon_url: "",
+      downloads: 210_000_000,
+      updated: "2026-11-08T10:20:00Z",
+      categories: [t("demo.category.tool")],
+    },
+    {
+      id: "twilight",
+      source: "curseforge",
+      kind: "mod",
+      slug: "twilight",
+      title: t("demo.content.twilightTitle"),
+      description: t("demo.content.twilightDesc"),
+      author: "Benimatic",
+      icon_url: "",
+      downloads: 38_000_000,
+      updated: "2026-08-30T14:00:00Z",
+      categories: [t("demo.category.adventure")],
+    },
+    {
+      id: "fresh-animations",
+      source: "modrinth",
+      kind: "resourcepack",
+      slug: "fresh-animations",
+      title: "Fresh Animations",
+      description: t("demo.content.freshDesc"),
+      author: "FreshLX",
+      icon_url: "",
+      downloads: 18_000_000,
+      updated: "2026-10-05T09:15:00Z",
+      categories: [t("demo.category.animation")],
+    },
+    {
+      id: "miyin-pack",
+      source: "modrinth",
+      kind: "resourcepack",
+      slug: "miyin-pack",
+      title: t("demo.content.miyinPackTitle"),
+      description: t("demo.content.miyinPackDesc"),
+      author: "Miyin",
+      icon_url: "",
+      downloads: 96_000,
+      updated: "2026-09-21T15:20:00Z",
+      categories: [t("demo.category.theme")],
+    },
+    {
+      id: "faithful",
+      source: "curseforge",
+      kind: "resourcepack",
+      slug: "faithful",
+      title: "Faithful 32x",
+      description: t("demo.content.faithfulDesc"),
+      author: "Faithful Team",
+      icon_url: "",
+      downloads: 54_000_000,
+      updated: "2026-07-12T11:00:00Z",
+      categories: [t("demo.category.hd")],
+    },
+    {
+      id: "complementary",
+      source: "modrinth",
+      kind: "shader",
+      slug: "complementary",
+      title: "Complementary Shaders",
+      description: t("demo.content.complementaryDesc"),
+      author: "EminGT",
+      icon_url: "",
+      downloads: 16_000_000,
+      updated: "2026-09-01T08:00:00Z",
+      categories: [t("demo.category.shader")],
+    },
+    {
+      id: "bsl",
+      source: "modrinth",
+      kind: "shader",
+      slug: "bsl",
+      title: "BSL Shaders",
+      description: t("demo.content.bslDesc"),
+      author: "capttatsu",
+      icon_url: "",
+      downloads: 11_000_000,
+      updated: "2026-06-24T19:40:00Z",
+      categories: [t("demo.category.shader")],
+    },
+    {
+      id: "skyblock",
+      source: "curseforge",
+      kind: "world",
+      slug: "skyblock",
+      title: t("demo.content.skyblockTitle"),
+      description: t("demo.content.skyblockDesc"),
+      author: "DemoStudio",
+      icon_url: "",
+      downloads: 2_400_000,
+      updated: "2026-05-16T13:00:00Z",
+      categories: [t("demo.category.skyblock")],
+    },
+    {
+      id: "lucky-block",
+      source: "curseforge",
+      kind: "world",
+      slug: "lucky-block",
+      title: t("demo.content.luckyTitle"),
+      description: t("demo.content.luckyDesc"),
+      author: "DemoStudio",
+      icon_url: "",
+      downloads: 860_000,
+      updated: "2026-04-02T17:30:00Z",
+      categories: [t("demo.category.adventure")],
+    },
+    {
+      id: "better-mc",
+      source: "modrinth",
+      kind: "modpack",
+      slug: "better-mc",
+      title: "Better MC",
+      description: t("demo.content.betterDesc"),
+      author: "LunaPixel",
+      icon_url: "",
+      downloads: 3_200_000,
+      updated: "2026-10-28T07:45:00Z",
+      categories: [t("demo.category.modpack")],
+    },
+  ];
+}
 
 /** 演示里每个项目给出的版本数量。 */
 const DEMO_CONTENT_VERSION_COUNT = 4;
@@ -482,6 +598,28 @@ function demoItem(
   };
 }
 
+/** 演示内容的显示文案键（按稳定的 `file_name` 取，切换语言后仍取当前语言）。 */
+const DEMO_CONTENT_TEXT: Record<string, { name?: MessageKey; extra?: MessageKey }> = {
+  "miyin-pack.zip": { name: "demo.content.miyinPackTitle", extra: "demo.category.resourcePack" },
+  "vanilla-hd.zip": { name: "demo.content.vanillaHd", extra: "demo.category.resourcePack" },
+  "complementary.zip": { extra: "demo.category.shaderPack" },
+  新的世界: { name: "demo.content.newWorld", extra: "demo.category.survival" },
+  创造测试: { name: "demo.content.creativeTest", extra: "demo.category.creative" },
+  弥音服务器: { name: "demo.content.miyinServer" },
+  原版生存: { name: "demo.content.vanillaSurvival" },
+};
+
+/** 按当前语言取一条演示内容的显示名与补充信息。 */
+function localizeContentItem(item: ContentItem): ContentItem {
+  const keys = DEMO_CONTENT_TEXT[item.file_name];
+  if (!keys) return { ...item };
+  return {
+    ...item,
+    name: keys.name ? t(keys.name) : item.name,
+    extra: keys.extra ? t(keys.extra) : item.extra,
+  };
+}
+
 /** 演示里的实例内容：按加载器给几条例目，便于查看启禁用与删除。 */
 function demoContent(instance: Instance): InstanceContent {
   const modded = instance.loader !== "vanilla";
@@ -495,21 +633,23 @@ function demoContent(instance: Instance): InstanceContent {
         ]
       : [],
     resource_packs: [
-      demoItem("弥音材质包", "miyin-pack.zip", 8_400_000, "2026-09-21T15:20:00Z", "资源包"),
-      demoItem("原版高清", "vanilla-hd.zip", 12_800_000, "2026-08-30T10:10:00Z", "资源包", false),
+      demoItem(t("demo.content.miyinPackTitle"), "miyin-pack.zip", 8_400_000, "2026-09-21T15:20:00Z", t("demo.category.resourcePack")),
+      demoItem(t("demo.content.vanillaHd"), "vanilla-hd.zip", 12_800_000, "2026-08-30T10:10:00Z", t("demo.category.resourcePack"), false),
     ],
-    shader_packs: [demoItem("Complementary", "complementary.zip", 4_200_000, "2026-09-01T08:00:00Z", "光影包")],
+    shader_packs: [
+      demoItem("Complementary", "complementary.zip", 4_200_000, "2026-09-01T08:00:00Z", t("demo.category.shaderPack")),
+    ],
     worlds: [
-      demoItem("新的世界", "新的世界", 48_200_000, "2026-12-20T20:10:00Z", "生存模式"),
-      demoItem("创造测试", "创造测试", 12_400_000, "2026-11-11T19:40:00Z", "创造模式"),
+      demoItem(t("demo.content.newWorld"), "新的世界", 48_200_000, "2026-12-20T20:10:00Z", t("demo.category.survival")),
+      demoItem(t("demo.content.creativeTest"), "创造测试", 12_400_000, "2026-11-11T19:40:00Z", t("demo.category.creative")),
     ],
     screenshots: [
       demoItem("2026-12-20_20.11.03.png", "2026-12-20_20.11.03.png", 1_820_000, "2026-12-20T20:11:03Z", "1920×1080"),
       demoItem("2026-12-18_21.02.44.png", "2026-12-18_21.02.44.png", 1_640_000, "2026-12-18T21:02:44Z", "1920×1080"),
     ],
     servers: [
-      demoItem("弥音服务器", "弥音服务器", 0, "2026-11-20T13:00:00Z", "play.miyin.example"),
-      demoItem("原版生存", "原版生存", 0, "2026-10-05T18:00:00Z", "mc.example.org:25565"),
+      demoItem(t("demo.content.miyinServer"), "弥音服务器", 0, "2026-11-20T13:00:00Z", "play.miyin.example"),
+      demoItem(t("demo.content.vanillaSurvival"), "原版生存", 0, "2026-10-05T18:00:00Z", "mc.example.org:25565"),
     ],
   };
 }
@@ -523,16 +663,15 @@ function demoContent(instance: Instance): InstanceContent {
  */
 export const DEMO_INSTALL_STAGES: {
   stage: string;
-  message: string;
   total: number;
   bytes: number;
 }[] = [
-  { stage: "manifest", message: "获取版本信息", total: 0, bytes: 0 },
-  { stage: "version", message: "下载版本描述文件", total: 0, bytes: 0 },
-  { stage: "client", message: "下载客户端", total: 25 * 1024 * 1024, bytes: 25 * 1024 * 1024 },
-  { stage: "libraries", message: "下载依赖库", total: 42, bytes: 42 * 1024 * 1024 },
-  { stage: "natives", message: "解压本地库", total: 8, bytes: 0 },
-  { stage: "assets", message: "下载资源文件", total: 320, bytes: 96 * 1024 * 1024 },
+  { stage: "manifest", total: 0, bytes: 0 },
+  { stage: "version", total: 0, bytes: 0 },
+  { stage: "client", total: 25 * 1024 * 1024, bytes: 25 * 1024 * 1024 },
+  { stage: "libraries", total: 42, bytes: 42 * 1024 * 1024 },
+  { stage: "natives", total: 8, bytes: 0 },
+  { stage: "assets", total: 320, bytes: 96 * 1024 * 1024 },
 ];
 
 /** 每个阶段切成几帧推给前端。 */
@@ -545,67 +684,75 @@ const DEMO_LAUNCH_TICK_MS = 180;
  * 第一条在 `launchInstance` 里同步推送，其余按 {@link DEMO_LAUNCH_TICK_MS} 的间隔
  * 逐条推出，之后才进入日志行；`stage` 取值与安装阶段一致。
  */
-export const DEMO_LAUNCH_PREPARE: {
+export function demoLaunchPrepare(): {
   stage: string;
   message: string;
   done: number;
   total: number;
   bytes_done: number;
   bytes_total: number;
-}[] = [
-  {
-    stage: "libraries",
-    message: "补全依赖库 1/2",
-    done: 1,
-    total: 2,
-    bytes_done: 4 * 1024 * 1024,
-    bytes_total: 12 * 1024 * 1024,
-  },
-  {
-    stage: "libraries",
-    message: "补全依赖库 2/2",
-    done: 2,
-    total: 2,
-    bytes_done: 9 * 1024 * 1024,
-    bytes_total: 12 * 1024 * 1024,
-  },
-  {
-    stage: "done",
-    message: "游戏文件完整",
-    done: 1,
-    total: 1,
-    bytes_done: 12 * 1024 * 1024,
-    bytes_total: 12 * 1024 * 1024,
-  },
-];
+}[] {
+  return [
+    {
+      stage: "libraries",
+      message: t("demo.launch.completing", { done: 1, total: 2 }),
+      done: 1,
+      total: 2,
+      bytes_done: 4 * 1024 * 1024,
+      bytes_total: 12 * 1024 * 1024,
+    },
+    {
+      stage: "libraries",
+      message: t("demo.launch.completing", { done: 2, total: 2 }),
+      done: 2,
+      total: 2,
+      bytes_done: 9 * 1024 * 1024,
+      bytes_total: 12 * 1024 * 1024,
+    },
+    {
+      stage: "done",
+      message: t("demo.launch.complete"),
+      done: 1,
+      total: 1,
+      bytes_done: 12 * 1024 * 1024,
+      bytes_total: 12 * 1024 * 1024,
+    },
+  ];
+}
 /** 演示启动：正常启动会依次吐出来的日志行。 */
-export const DEMO_LAUNCH_LINES: string[] = [
-  "[MCMiyin-Launcher] 检测 Java 版本…",
-  "Java 版本 17.0.9",
-  "[MCMiyin-Launcher] 校验游戏文件…",
-  "LWJGL version 3.3.2",
-  "Setting user: {name}",
-  "Backend library: LWJGL version 3.3.2",
-  "Sound engine started",
-  "Created: 1024x512 textures-atlas",
-  "Started rendering",
-];
+export function demoLaunchLines(): string[] {
+  return [
+    t("demo.launch.lineJava"),
+    t("demo.launch.lineJavaVersion"),
+    t("demo.launch.lineVerify"),
+    "LWJGL version 3.3.2",
+    "Setting user: {name}",
+    "Backend library: LWJGL version 3.3.2",
+    "Sound engine started",
+    "Created: 1024x512 textures-atlas",
+    "Started rendering",
+  ];
+}
 /** 演示启动：以 `crash` 开头的实例会推的崩溃报告（方便看崩溃窗口）。 */
-export const DEMO_CRASH_REPORT = `---- Minecraft Crash Report ----
-// 弥音启动器演示数据
-
-Description: Rendering overlay
-
-java.lang.IllegalStateException: 演示崩溃（MCMiyin-Launcher demo）
-\tat net.minecraft.client.renderer.GameRenderer.render(GameRenderer.java:1024)
-\tat net.minecraft.client.Minecraft.runTick(Minecraft.java:1145)
-
--- System Details --
-Details:
-\tMinecraft Version: 1.21.4
-\tJava Version: 17.0.9, Microsoft
-\tOperating System: Windows 11, amd64
-`;
+export function demoCrashReport(): string {
+  return [
+    "---- Minecraft Crash Report ----",
+    t("demo.crash.comment"),
+    "",
+    "Description: Rendering overlay",
+    "",
+    t("demo.crash.exception"),
+    "\tat net.minecraft.client.renderer.GameRenderer.render(GameRenderer.java:1024)",
+    "\tat net.minecraft.client.Minecraft.runTick(Minecraft.java:1145)",
+    "",
+    "-- System Details --",
+    "Details:",
+    "\tMinecraft Version: 1.21.4",
+    "\tJava Version: 17.0.9, Microsoft",
+    "\tOperating System: Windows 11, amd64",
+    "",
+  ].join("\n");
+}
 /** 安装 / 下载的模拟速度（毫秒 / 帧）。 */
 const DEMO_INSTALL_TICK_MS = 90;
 const DEMO_DOWNLOAD_TICK_MS = 140;
@@ -729,9 +876,21 @@ export function createDemoApi(): LauncherApi {
   /** 各实例已安装的加载器（原版实例没有条目）。 */
   const instanceLoaders = new Map<string, InstalledLoader[]>();
 
+  /** 可用的 Java 运行时（下载完成会往里追加）。 */
+  let javaRuntimes: JavaRuntime[] = demoJavaRuntimes();
+  /** 正在下载的 Java（按主版本记）；取消时用来停计时器。 */
+  const javaTimers = new Map<number, ReturnType<typeof setInterval>>();
+
+  /** 各实例的存档备份（按实例 id 记，最新的在前）。 */
+  const worldBackupStore = new Map<string, WorldBackup[]>();
+  /** 由整合包导入生成的实例（可以「更新整合包」）。 */
+  const modpackInstances = new Set<string>();
+  /** NBT 文件内容（按 `实例 id|相对路径` 记）；写回后覆盖这里。 */
+  const nbtStore = new Map<string, NBTNode>();
+
   function demoInstance(id: string): Instance {
     const found = instances.find((item) => item.id === id);
-    if (!found) throw new Error("找不到实例：" + id);
+    if (!found) throw new Error(t("demo.error.instanceMissing", { id }));
     return found;
   }
 
@@ -766,8 +925,175 @@ export function createDemoApi(): LauncherApi {
 
   function contentList(id: string, kind: ContentKind): ContentItem[] {
     const field = CONTENT_FIELD[kind];
-    if (!field) throw new Error("不支持的内容类型：" + kind);
+    if (!field) throw new Error(t("demo.error.contentKind", { kind }));
     return contentOf(id)[field];
+  }
+
+  // ---------- Java 运行时：下载模拟与手动添加 ----------
+
+  function emitJavaProgress(event: JavaProgress): void {
+    for (const handler of javaProgressHandlers) handler(event);
+  }
+
+  function emitJavaDone(event: JavaDone): void {
+    for (const handler of javaDoneHandlers) handler(event);
+  }
+
+  function emitJavaError(event: JavaErrorEvent): void {
+    for (const handler of javaErrorHandlers) handler(event);
+  }
+
+  /** 一次 Java 下载的完整进度帧（阶段顺序与 Go 侧的阶段名一致）。 */
+  function buildJavaTicks(major: number): Omit<JavaProgress, "major">[] {
+    const ticks: Omit<JavaProgress, "major">[] = [];
+    for (const phase of demoJavaPhases()) {
+      for (let step = 1; step <= JAVA_STEPS_PER_PHASE; step += 1) {
+        const ratio = step / JAVA_STEPS_PER_PHASE;
+        ticks.push({
+          phase: phase.phase,
+          message: phase.message + " Java " + major,
+          done: phase.total > 0 ? Math.round(phase.total * ratio) : 0,
+          total: phase.total,
+        });
+      }
+    }
+    return ticks;
+  }
+
+  /** Java 下载收尾：把新运行时加入列表并推送 `java:done`。 */
+  function finishJavaInstall(major: number): void {
+    javaTimers.delete(major);
+    const runtime: JavaRuntime = {
+      path: settings.game_dir.replace(/\\[^\\]*$/, "") + "\\miyin\\data\\java\\" + major + "\\bin\\javaw.exe",
+      version: major + ".0.4",
+      major,
+      vendor: "Eclipse Temurin",
+      arch: "x86_64",
+      source: "downloaded",
+      label: t("demo.java.label", { major, version: major + ".0.4" }),
+    };
+    javaRuntimes = [...javaRuntimes.filter((item) => item.path !== runtime.path), runtime];
+    emitLog(t("demo.log.javaInstalled", { major }));
+    emitJavaDone({ major, runtime: { ...runtime } });
+  }
+
+  // ---------- NBT 文件：演示数据与读写 ----------
+
+  /** 演示里的 NBT 文件清单：每个存档的 level.dat、首个存档的玩家数据与 servers.dat。 */
+  function demoNbtEntries(instanceId: string): NBTFileEntry[] {
+    const instance = demoInstance(instanceId);
+    const content = contentOf(instanceId);
+    const entries: NBTFileEntry[] = [];
+    content.worlds.forEach((world, index) => {
+      entries.push({
+        path: "saves/" + world.file_name + "/level.dat",
+        name: world.file_name + "/level.dat",
+        kind: "world",
+        size: 4_096,
+        modified: world.modified,
+      });
+      if (index === 0) {
+        entries.push({
+          path: "saves/" + world.file_name + "/playerdata/00000000-0000-3000-8000-000000000000.dat",
+          name: world.file_name + "/playerdata/00000000-0000-3000-8000-000000000000.dat",
+          kind: "player",
+          size: 1_536,
+          modified: world.modified,
+        });
+      }
+    });
+    entries.push({
+      path: "servers.dat",
+      name: "servers.dat",
+      kind: "server",
+      size: 512,
+      modified: instance.last_played ?? "2026-11-20T13:00:00Z",
+    });
+    return entries;
+  }
+
+  /** 演示里的 NBT 内容：按文件类别给出示例树。 */
+  function defaultNbtTree(instanceId: string, entry: NBTFileEntry): NBTNode {
+    const worldName = entry.name.includes("/")
+      ? entry.name.split("/")[0]
+      : t("demo.content.newWorld");
+    if (entry.kind === "server") {
+      const content = contentOf(instanceId);
+      return {
+        name: "",
+        type: "compound",
+        children: [
+          {
+            name: "servers",
+            type: "list",
+            element_type: "compound",
+            children: content.servers.map((server) => ({
+              name: "",
+              type: "compound",
+              children: [
+                { name: "name", type: "string", value: server.name },
+                { name: "ip", type: "string", value: server.extra },
+              ],
+            })),
+          },
+        ],
+      };
+    }
+    if (entry.kind === "player") {
+      return {
+        name: "",
+        type: "compound",
+        children: [
+          { name: "Health", type: "float", value: "20.0" },
+          { name: "foodLevel", type: "int", value: "20" },
+          { name: "XpLevel", type: "int", value: "30" },
+          { name: "playerGameType", type: "int", value: "0" },
+          { name: "OnGround", type: "byte", value: "1" },
+          {
+            name: "Pos",
+            type: "list",
+            element_type: "double",
+            children: [
+              { name: "", type: "double", value: "128.5" },
+              { name: "", type: "double", value: "64.0" },
+              { name: "", type: "double", value: "-256.5" },
+            ],
+          },
+        ],
+      };
+    }
+    return {
+      name: "",
+      type: "compound",
+      children: [
+        {
+          name: "Data",
+          type: "compound",
+          children: [
+            { name: "LevelName", type: "string", value: worldName },
+            { name: "GameType", type: "int", value: "0" },
+            { name: "hardcore", type: "byte", value: "0" },
+            { name: "Difficulty", type: "byte", value: "2" },
+            { name: "allowCommands", type: "byte", value: "1" },
+            { name: "SpawnX", type: "int", value: "0" },
+            { name: "SpawnY", type: "int", value: "64" },
+            { name: "SpawnZ", type: "int", value: "0" },
+            { name: "DayTime", type: "long", value: "1200" },
+            { name: "RandomSeed", type: "long", value: "0" },
+            {
+              name: "GameRules",
+              type: "compound",
+              children: [{ name: "doDaylightCycle", type: "string", value: "true" }],
+            },
+            { name: "BiomeRange", type: "int_array", value: "-1,0,1" },
+          ],
+        },
+      ],
+    };
+  }
+
+  function nbtKey(instanceId: string, relativePath: string): string {
+    return instanceId + "|" + relativePath;
   }
 
   const logHandlers = new Set<(message: string) => void>();
@@ -781,6 +1107,9 @@ export function createDemoApi(): LauncherApi {
   const launchLogHandlers = new Set<(event: LaunchLogEvent) => void>();
   const launchDoneHandlers = new Set<(event: LaunchDone) => void>();
   const launchErrorHandlers = new Set<(event: LaunchErrorEvent) => void>();
+  const javaProgressHandlers = new Set<(event: JavaProgress) => void>();
+  const javaDoneHandlers = new Set<(event: JavaDone) => void>();
+  const javaErrorHandlers = new Set<(event: JavaErrorEvent) => void>();
 
   function emitLog(message: string): void {
     for (const handler of logHandlers) handler(message);
@@ -815,6 +1144,8 @@ export function createDemoApi(): LauncherApi {
     loaderVersion?: string;
     /** 与主加载器一起安装的 OptiFine 版本；空串表示不安装。 */
     optifineVersion?: string;
+    /** 更新既有实例内容：实例条目与加载器保持不变。 */
+    preserve?: boolean;
   }
 
   /** 整个安装的已知总字节（各阶段 `bytes` 之和）。 */
@@ -831,7 +1162,7 @@ export function createDemoApi(): LauncherApi {
         const drift = (step - 1) / (INSTALL_STEPS_PER_STAGE - 1);
         ticks.push({
           stage: stage.stage,
-          message: stage.message,
+          message: installStageTitle(stage.stage),
           done: stage.total > 0 ? Math.round(stage.total * ratio) : 0,
           total: stage.total,
           bytes_done: passedBytes + Math.round(stage.bytes * ratio),
@@ -849,7 +1180,7 @@ export function createDemoApi(): LauncherApi {
   function finishInstall(target: DemoInstallTarget): void {
     const id = target.id;
     const optifine = (target.optifineVersion ?? "").trim();
-    if (!instances.some((item) => item.id === id)) {
+    if (!target.preserve && !instances.some((item) => item.id === id)) {
       instances = [
         ...instances,
         {
@@ -870,18 +1201,18 @@ export function createDemoApi(): LauncherApi {
       });
     }
     if (optifine) installed.push({ kind: "optifine", version: optifine });
-    if (installed.length > 0) instanceLoaders.set(id, installed);
+    if (!target.preserve && installed.length > 0) instanceLoaders.set(id, installed);
     emitInstallProgress({
       version: target.eventVersion,
       stage: "done",
-      message: "安装完成",
+      message: t("install.completed"),
       done: 0,
       total: 0,
       bytes_done: installBytesTotal,
       bytes_total: installBytesTotal,
       speed: 0,
     });
-    emitLog("（演示模式）安装完成 " + id);
+    emitLog(t("demo.log.installDone", { name: id }));
     const event: InstallDone = { version: target.eventVersion };
     for (const handler of installDoneHandlers) handler(event);
   }
@@ -911,12 +1242,12 @@ export function createDemoApi(): LauncherApi {
 
   /** 取消正在进行的安装：停止定时器并推送 `install:canceled`（之后可以开始新的安装）。 */
   function cancelInstall(): void {
-    if (installTimer === null) throw new Error("没有进行中的安装任务");
+    if (installTimer === null) throw new Error(t("demo.log.noInstall"));
     clearInterval(installTimer);
     installTimer = null;
     const version = installingVersion;
     installingVersion = "";
-    emitLog("（演示模式）已取消安装 " + version);
+    emitLog(t("demo.log.installCanceled", { version }));
     const event: InstallCanceled = { version };
     for (const handler of installCanceledHandlers) handler(event);
   }
@@ -977,8 +1308,8 @@ export function createDemoApi(): LauncherApi {
         crashed: true,
         user_stopped: false,
         crash_report_path: "C:\\Users\\demo\\AppData\\Roaming\\.minecraft\\crash-reports\\crash-demo.txt",
-        crash_report: DEMO_CRASH_REPORT,
-        reason: "游戏异常退出（退出码 1）",
+        crash_report: demoCrashReport(),
+        reason: t("demo.crash.reason"),
       });
       return;
     }
@@ -997,13 +1328,15 @@ export function createDemoApi(): LauncherApi {
 
   function startLaunch(instanceId: string, test: boolean): void {
     const instance = instances.find((item) => item.id === instanceId);
-    if (!instance) throw new Error("找不到实例：" + instanceId);
-    if (launchTimers.has(instanceId)) throw new Error("该实例已经在运行中");
+    if (!instance) throw new Error(t("demo.error.instanceMissing", { id: instanceId }));
+    if (launchTimers.has(instanceId)) throw new Error(t("demo.log.alreadyRunning"));
 
     const name = accounts.find((account) => isSelected(account))?.name ?? "Player";
     const output = [
-      test ? "（演示模式）测试模式启动（--demo）" : "（演示模式）启动 " + instance.name,
-      ...DEMO_LAUNCH_LINES.map((line) => line.replace("{name}", name)),
+      test
+        ? t("demo.log.testLaunch")
+        : t("demo.log.launch", { name: localizeInstance(instance).name }),
+      ...demoLaunchLines().map((line) => line.replace("{name}", name)),
     ];
     const crash = shouldCrash(instance);
     launchLogs.set(instanceId, []);
@@ -1012,7 +1345,7 @@ export function createDemoApi(): LauncherApi {
     // 准备阶段：先推补全游戏文件的进度（对齐后端 launch:progress），再进入日志行
     let prepareIndex = 0;
     const emitPrepare = () => {
-      const step = DEMO_LAUNCH_PREPARE[prepareIndex];
+      const step = demoLaunchPrepare()[prepareIndex];
       prepareIndex += 1;
       emitLaunchProgress({
         instance_id: instanceId,
@@ -1026,7 +1359,7 @@ export function createDemoApi(): LauncherApi {
 
     let index = 0;
     const tick = () => {
-      if (prepareIndex < DEMO_LAUNCH_PREPARE.length) {
+      if (prepareIndex < demoLaunchPrepare().length) {
         emitPrepare();
         return;
       }
@@ -1037,7 +1370,7 @@ export function createDemoApi(): LauncherApi {
         return;
       }
       if (crash) {
-        pushLaunchLine(instanceId, "java.lang.IllegalStateException: 演示崩溃（MCMiyin-Launcher demo）");
+        pushLaunchLine(instanceId, t("demo.crash.exception"));
         pushLaunchLine(instanceId, "---- Minecraft Crash Report ----");
         finishLaunch(instanceId, "crashed");
         return;
@@ -1087,7 +1420,7 @@ export function createDemoApi(): LauncherApi {
     if (task.done >= total) {
       task.status = "completed";
       stopDownloadTimer(entry);
-      emitLog("（演示模式）下载完成 " + task.name);
+      emitLog(t("demo.log.downloadDone", { name: task.name }));
     }
     emitDownload(task);
   }
@@ -1099,7 +1432,7 @@ export function createDemoApi(): LauncherApi {
 
   function findDownload(id: string): DemoDownload {
     const entry = downloads.find((item) => item.task.id === id);
-    if (!entry) throw new Error("下载任务不存在");
+    if (!entry) throw new Error(t("demo.log.downloadMissing"));
     return entry;
   }
 
@@ -1108,7 +1441,7 @@ export function createDemoApi(): LauncherApi {
   const microsoftLoginHandlers = new Set<(event: MicrosoftLoginEvent) => void>();
   /** 等待中的微软登录定时器；`null` 表示没有会话。 */
   let microsoftLoginTimer: ReturnType<typeof setTimeout> | null = null;
-  let authServers: AuthServer[] = DEMO_AUTH_SERVERS.map((item) => ({ ...item }));
+  let authServers: AuthServer[] = demoAuthServers();
 
   function emitMicrosoftLogin(event: MicrosoftLoginEvent): void {
     for (const handler of microsoftLoginHandlers) handler(event);
@@ -1137,7 +1470,7 @@ export function createDemoApi(): LauncherApi {
     };
     accounts = [...accounts.filter((item) => item.id !== account.id), account];
     settings = { ...settings, selected_account: account.id };
-    emitLog("（演示模式）微软登录成功 " + name);
+    emitLog(t("demo.log.microsoftOk", { name }));
     emitMicrosoftLogin({ ok: true, account: { ...account, selected: true }, error: "" });
   }
 
@@ -1149,7 +1482,7 @@ export function createDemoApi(): LauncherApi {
     gameVersion: string,
     loader: string,
   ): ContentVersion[] {
-    const game = gameVersion.trim() || DEMO_MODPACK_PREVIEW.minecraft_version;
+    const game = gameVersion.trim() || demoModpackPreview().minecraft_version;
     const loaders =
       project.kind === "mod"
         ? loader
@@ -1201,25 +1534,28 @@ export function createDemoApi(): LauncherApi {
     },
 
     async checkUpdate(): Promise<UpdateCheck> {
-      emitLog("（演示模式）检查更新…");
-      const latest = selectLatestRelease(DEMO_RELEASES, settings.network.receive_prerelease_updates);
+      emitLog(t("demo.log.checkUpdate"));
+      const latest = selectLatestRelease(demoReleases(), settings.network.receive_prerelease_updates);
       const available = latest ? compareVersions(latest.version, version) > 0 : false;
       emitLog(
         latest
-          ? "（演示模式）发现 " + latest.version + (available ? "，可更新" : "，已是最新")
-          : "（演示模式）没有可用的版本",
+          ? t(available ? "demo.log.updateFound" : "demo.log.updateLatest", {
+              version: latest.version,
+            })
+          : t("demo.log.noVersion"),
       );
       return { current: version, latest, available, via: "demo" };
     },
 
     downloadUpdate(target: string): Promise<Staged> {
-      const release = DEMO_RELEASES.find((item) => item.version === target) ?? DEMO_RELEASES[0];
+      const releases = demoReleases();
+      const release = releases.find((item) => item.version === target) ?? releases[0];
       const total = release.assets[0]?.size ?? 8 * 1024 * 1024;
       const steps = 12;
 
       return new Promise((resolve) => {
         let step = 0;
-        emitLog("（演示模式）开始下载 " + release.version);
+        emitLog(t("demo.log.startDownload", { version: release.version }));
         emitProgress({ done: 0, total });
         const timer = setInterval(() => {
           step += 1;
@@ -1227,7 +1563,7 @@ export function createDemoApi(): LauncherApi {
           emitProgress({ done, total });
           if (step >= steps) {
             clearInterval(timer);
-            emitLog("（演示模式）下载完成");
+            emitLog(t("demo.log.downloaded"));
             resolve({
               version: release.version,
               archive: "C:\\Users\\demo\\AppData\\Local\\Temp\\Miyin\\update.zip",
@@ -1243,7 +1579,7 @@ export function createDemoApi(): LauncherApi {
     },
 
     async applyUpdate() {
-      emitLog("（演示模式）重启并安装更新");
+      emitLog(t("demo.log.applying"));
     },
 
     async getSettings() {
@@ -1256,7 +1592,7 @@ export function createDemoApi(): LauncherApi {
     },
 
     async pickCustomBackground() {
-      emitLog("（演示模式）已选择自定义背景");
+      emitLog(t("demo.log.customBackground"));
       customBackground = DEMO_CUSTOM_BACKGROUND;
       // 真实后端在这一步会把 background 设成 custom 并把复制后的路径写进配置
       settings = {
@@ -1272,7 +1608,7 @@ export function createDemoApi(): LauncherApi {
     },
 
     async listInstances() {
-      return instances.map((item) => ({ ...item }));
+      return instances.map((item) => localizeInstance(item));
     },
 
     async listAccounts() {
@@ -1281,9 +1617,9 @@ export function createDemoApi(): LauncherApi {
 
     async addOfflineAccount(name) {
       const trimmed = name.trim();
-      if (!trimmed) throw new Error("账号名不能为空");
+      if (!trimmed) throw new Error(t("demo.error.accountEmpty"));
       if (accounts.some((account) => account.type === "offline" && account.name === trimmed)) {
-        throw new Error("账号名已存在");
+        throw new Error(t("demo.error.accountExists"));
       }
       const account: Account = {
         id: "offline:" + trimmed.toLowerCase(),
@@ -1304,14 +1640,16 @@ export function createDemoApi(): LauncherApi {
     },
 
     async selectAccount(id) {
-      if (!accounts.some((account) => account.id === id)) throw new Error("账号不存在");
+      if (!accounts.some((account) => account.id === id)) {
+        throw new Error(t("demo.error.accountMissing"));
+      }
       settings = { ...settings, selected_account: id };
       accounts = accounts.map((account) => ({ ...account, selected: isSelected(account) }));
     },
 
     async startMicrosoftLogin(): Promise<MicrosoftLogin> {
       stopMicrosoftLogin();
-      emitLog("（演示模式）开始微软登录");
+      emitLog(t("demo.log.microsoftStart"));
       microsoftLoginTimer = setTimeout(finishMicrosoftLogin, DEMO_MICROSOFT_LOGIN_MS);
       return { ...DEMO_MICROSOFT_LOGIN };
     },
@@ -1319,23 +1657,23 @@ export function createDemoApi(): LauncherApi {
     async cancelMicrosoftLogin() {
       if (microsoftLoginTimer === null) return;
       stopMicrosoftLogin();
-      emitLog("（演示模式）已取消微软登录");
+      emitLog(t("demo.log.microsoftCancel"));
     },
 
     async openUrl(url: string) {
-      if (!/^https?:\/\//i.test(url)) throw new Error("链接必须以 http 或 https 开头");
-      emitLog("（演示模式）打开链接 " + url);
+      if (!/^https?:\/\//i.test(url)) throw new Error(t("demo.error.linkScheme"));
+      emitLog(t("demo.log.openUrl", { url }));
     },
 
     async listAuthServers(): Promise<AuthServer[]> {
-      return authServers.map((item) => ({ ...item }));
+      return authServers.map(localizeAuthServer);
     },
 
     async addAuthServer(url: string): Promise<AuthServer> {
       const target = url.trim();
-      if (!/^https?:\/\//i.test(target)) throw new Error("服务器地址必须以 http 或 https 开头");
+      if (!/^https?:\/\//i.test(target)) throw new Error(t("demo.error.urlScheme"));
       const existing = authServers.find((item) => item.url === target);
-      if (existing) throw new Error("该认证服务器已存在");
+      if (existing) throw new Error(t("demo.error.authServerExists"));
       const host = target.replace(/^https?:\/\//i, "").split("/")[0];
       const server: AuthServer = {
         url: target,
@@ -1343,23 +1681,23 @@ export function createDemoApi(): LauncherApi {
         register_url: target.replace(/\/api\/yggdrasil\/?$/i, "") + "/register",
       };
       authServers = [...authServers, server];
-      emitLog("（演示模式）已添加认证服务器 " + server.name);
+      emitLog(t("demo.log.authServerAdded", { name: server.name }));
       return { ...server };
     },
 
     async removeAuthServer(url: string) {
       const next = authServers.filter((item) => item.url !== url);
-      if (next.length === authServers.length) throw new Error("认证服务器不存在");
+      if (next.length === authServers.length) throw new Error(t("demo.error.authServerMissing"));
       authServers = next;
-      emitLog("（演示模式）已移除认证服务器 " + url);
+      emitLog(t("demo.log.authServerRemoved", { url }));
     },
 
     async addAuthlibAccount(serverUrl: string, username: string, password: string) {
       const server = authServers.find((item) => item.url === serverUrl);
-      if (!server) throw new Error("请选择认证服务器");
+      if (!server) throw new Error(t("demo.error.authServerRequired"));
       const name = username.trim();
-      if (!name) throw new Error("请输入用户名");
-      if (!password) throw new Error("请输入密码");
+      if (!name) throw new Error(t("demo.error.usernameRequired"));
+      if (!password) throw new Error(t("demo.error.passwordRequired"));
       const account: Account = {
         id: "authlib:" + name.toLowerCase(),
         type: "authlib",
@@ -1369,50 +1707,53 @@ export function createDemoApi(): LauncherApi {
         auth_server: server.url,
       };
       accounts = [...accounts.filter((item) => item.id !== account.id), account];
-      emitLog("（演示模式）外置登录成功 " + name);
+      emitLog(t("demo.log.authlibOk", { name }));
       return { ...account, selected: isSelected(account) };
     },
 
     async pickModpackFile(): Promise<string> {
-      emitLog("（演示模式）已选择整合包文件");
+      emitLog(t("demo.log.modpackPicked"));
       return DEMO_MODPACK_PATH;
     },
 
     async previewModpack(path: string): Promise<ModpackPreview> {
-      if (!path.trim()) throw new Error("没有选择整合包文件");
-      emitLog("（演示模式）读取整合包信息");
-      return { ...DEMO_MODPACK_PREVIEW };
+      if (!path.trim()) throw new Error(t("demo.error.modpackNotPicked"));
+      emitLog(t("demo.log.modpackPreview"));
+      return demoModpackPreview();
     },
 
     async importModpack(path: string, instanceName: string) {
-      if (installTimer !== null) throw new Error("已有安装任务进行中");
-      if (!path.trim()) throw new Error("没有选择整合包文件");
-      const name = instanceName.trim() || DEMO_MODPACK_PREVIEW.name;
+      if (installTimer !== null) throw new Error(t("demo.error.installBusy"));
+      if (!path.trim()) throw new Error(t("demo.error.modpackNotPicked"));
+      const preview = demoModpackPreview();
+      const name = instanceName.trim() || preview.name;
       const invalid = validateInstanceName(name);
       if (invalid) throw new Error(invalid);
       if (instances.some((item) => item.id === name)) {
-        throw new Error("实例名称已存在：" + name);
+        throw new Error(t("demo.error.instanceExists", { name }));
       }
-      emitLog("（演示模式）开始导入整合包 " + name);
+      emitLog(t("demo.log.modpackImport", { name }));
+      modpackInstances.add(name);
       startInstall({
         eventVersion: name,
         id: name,
         name,
-        version: DEMO_MODPACK_PREVIEW.minecraft_version,
-        loader: DEMO_MODPACK_PREVIEW.loader,
-        loaderVersion: DEMO_MODPACK_PREVIEW.loader_version,
+        version: preview.minecraft_version,
+        loader: preview.loader,
+        loaderVersion: preview.loader_version,
       });
     },
 
     async exportModpack(instanceId: string): Promise<string> {
       demoInstance(instanceId);
-      emitLog("（演示模式）已导出整合包 " + instanceId);
-      return settings.game_dir + "\\整合包-" + instanceId + ".mrpack";
+      const path = settings.game_dir + "\\整合包-" + instanceId + ".mrpack";
+      emitLog(t("demo.log.modpackExported", { path }));
+      return path;
     },
 
     async searchContent(request: ContentSearchRequest): Promise<ContentSearchResult> {
       const needle = request.query.trim().toLowerCase();
-      const matched = DEMO_CONTENT_PROJECTS.filter((item) => {
+      const matched = demoContentProjects().filter((item) => {
         if (item.source !== request.source || item.kind !== request.kind) return false;
         if (!needle) return true;
         return [item.title, item.slug, item.description, item.author].some((field) =>
@@ -1425,7 +1766,7 @@ export function createDemoApi(): LauncherApi {
       const offset = Math.max(0, Math.floor(request.offset || 0));
       const limit = Math.max(1, Math.floor(request.limit || 20));
       const page = sorted.slice(offset, offset + limit);
-      emitLog("（演示模式）搜索内容 " + request.kind + "：" + page.length + " 条");
+      emitLog(t("demo.log.searchContent", { kind: request.kind, count: page.length }));
       return {
         items: page.map((item) => ({ ...item, categories: [...item.categories] })),
         total: sorted.length,
@@ -1434,16 +1775,16 @@ export function createDemoApi(): LauncherApi {
     },
 
     async listContentVersions(request: ContentVersionRequest): Promise<ContentVersion[]> {
-      const project = DEMO_CONTENT_PROJECTS.find((item) => item.id === request.project_id);
-      if (!project) throw new Error("找不到内容：" + request.project_id);
+      const project = demoContentProjects().find((item) => item.id === request.project_id);
+      if (!project) throw new Error(t("demo.error.contentMissing", { name: request.project_id }));
       return contentVersionsOf(project, request.game_version, request.loader);
     },
 
     async installContent(request: InstallContentRequest): Promise<void> {
       const instance = demoInstance(request.instance_id);
-      const project = DEMO_CONTENT_PROJECTS.find((item) => item.id === request.project_id);
-      if (!project) throw new Error("找不到内容：" + request.project_id);
-      if (!request.version_id) throw new Error("缺少版本信息");
+      const project = demoContentProjects().find((item) => item.id === request.project_id);
+      if (!project) throw new Error(t("demo.error.contentMissing", { name: request.project_id }));
+      if (!request.version_id) throw new Error(t("demo.error.versionMissing"));
       await delay(DEMO_INSTALL_CONTENT_MS);
       const extension = request.kind === "mod" ? ".jar" : ".zip";
       const fileName = project.slug + "-" + request.version_id.split("-").pop() + extension;
@@ -1459,18 +1800,23 @@ export function createDemoApi(): LauncherApi {
       else if (request.kind === "resourcepack") content.resource_packs = [...content.resource_packs, item];
       else if (request.kind === "shader") content.shader_packs = [...content.shader_packs, item];
       else if (request.kind === "world") content.worlds = [...content.worlds, item];
-      else throw new Error("不支持的内容类型：" + request.kind);
-      emitLog("（演示模式）已安装 " + project.title + " 到 " + instance.name);
+      else throw new Error(t("demo.error.contentKind", { kind: request.kind }));
+      emitLog(
+        t("demo.log.contentInstalled", {
+          title: project.title,
+          instance: localizeInstance(instance).name,
+        }),
+      );
     },
 
     async listGameVersions(): Promise<GameManifest> {
-      emitLog("（演示模式）读取版本清单");
+      emitLog(t("demo.log.loadManifest"));
       return normalizeGameManifest(DEMO_GAME_MANIFEST);
     },
 
     async installVersion(versionId: string) {
-      if (installTimer !== null) throw new Error("已有安装任务进行中");
-      emitLog("（演示模式）开始安装 " + versionId);
+      if (installTimer !== null) throw new Error(t("demo.error.installBusy"));
+      emitLog(t("demo.log.installStart", { name: versionId }));
       startInstall({
         eventVersion: versionId,
         id: "vanilla-" + versionId,
@@ -1485,26 +1831,29 @@ export function createDemoApi(): LauncherApi {
     },
 
     async listLoaders(mcVersion: string): Promise<LoaderOption[]> {
-      emitLog("（演示模式）读取加载器列表 " + mcVersion);
+      emitLog(t("demo.log.loadLoaders", { version: mcVersion }));
       return DEMO_LOADERS.map((item) => ({ ...item, versions: [...item.versions] }));
     },
 
     async installGame(request: InstallGameRequest) {
-      if (installTimer !== null) throw new Error("已有安装任务进行中");
+      if (installTimer !== null) throw new Error(t("demo.error.installBusy"));
       const version = request.version.trim();
-      if (!version) throw new Error("缺少游戏版本");
+      if (!version) throw new Error(t("demo.error.gameVersionMissing"));
       const loader = request.loader || "vanilla";
       const optifine = (request.optifine_version ?? "").trim();
       if (optifine && !supportsOptifine(loader)) {
-        throw new Error("OptiFine 只能与原版、Forge 或 NeoForge 组合安装");
+        throw new Error(t("demo.error.optifineCombo"));
       }
       const instanceName =
         (request.instance_name ?? "").trim() || defaultInstallName(version, loader, optifine);
       if (instances.some((item) => item.id === instanceName)) {
-        throw new Error("实例名称已存在：" + instanceName);
+        throw new Error(t("demo.error.instanceExists", { name: instanceName }));
       }
       emitLog(
-        "（演示模式）开始安装 " + version + "（" + loader + (optifine ? " + OptiFine " + optifine : "") + "）",
+        t("demo.log.installStartLoader", {
+          version,
+          loader: loader + (optifine ? " + OptiFine " + optifine : ""),
+        }),
       );
       startInstall({
         eventVersion: instanceName,
@@ -1520,9 +1869,9 @@ export function createDemoApi(): LauncherApi {
     async renameInstance(id: string, newName: string) {
       demoInstance(id);
       const name = newName.trim();
-      if (!name) throw new Error("请输入实例名称");
+      if (!name) throw new Error(t("demo.error.instanceNameRequired"));
       if (name !== id && instances.some((item) => item.id === name)) {
-        throw new Error("实例名称已存在：" + name);
+        throw new Error(t("demo.error.instanceExists", { name }));
       }
       instances = instances.map((item) =>
         item.id === id ? { ...item, id: name, name, path: settings.game_dir + "\\versions\\" + name } : item,
@@ -1543,15 +1892,26 @@ export function createDemoApi(): LauncherApi {
         instanceLoaders.delete(id);
         instanceLoaders.set(name, movedLoaders);
       }
+      if (modpackInstances.has(id)) {
+        modpackInstances.delete(id);
+        modpackInstances.add(name);
+      }
+      const movedBackups = worldBackupStore.get(id);
+      if (movedBackups) {
+        worldBackupStore.delete(id);
+        worldBackupStore.set(name, movedBackups);
+      }
       if (settings.selected_instance === id) settings = { ...settings, selected_instance: name };
-      emitLog("（演示模式）已重命名实例 " + id + " → " + name);
+      emitLog(t("demo.log.instanceRenamed", { from: id, to: name }));
     },
 
     async duplicateInstance(id: string, newName: string) {
       const source = demoInstance(id);
       const name = newName.trim();
-      if (!name) throw new Error("请输入实例名称");
-      if (instances.some((item) => item.id === name)) throw new Error("实例名称已存在：" + name);
+      if (!name) throw new Error(t("demo.error.instanceNameRequired"));
+      if (instances.some((item) => item.id === name)) {
+        throw new Error(t("demo.error.instanceExists", { name }));
+      }
       instances = [
         ...instances,
         { ...source, id: name, name, path: settings.game_dir + "\\versions\\" + name },
@@ -1561,7 +1921,7 @@ export function createDemoApi(): LauncherApi {
       instanceContentStore.set(name, JSON.parse(JSON.stringify(contentOf(id))) as InstanceContent);
       const sourceLoaders = instanceLoaders.get(id);
       if (sourceLoaders) instanceLoaders.set(name, sourceLoaders.map((item) => ({ ...item })));
-      emitLog("（演示模式）已复制实例 " + id + " → " + name);
+      emitLog(t("demo.log.instanceCopied", { from: id, to: name }));
     },
 
     async deleteInstance(id: string) {
@@ -1570,35 +1930,37 @@ export function createDemoApi(): LauncherApi {
       instanceSettingsStore.delete(id);
       instanceContentStore.delete(id);
       instanceLoaders.delete(id);
+      modpackInstances.delete(id);
+      worldBackupStore.delete(id);
       if (settings.selected_instance === id) settings = { ...settings, selected_instance: "" };
-      emitLog("（演示模式）已删除实例 " + id);
+      emitLog(t("demo.log.instanceDeleted", { name: id }));
     },
 
     async openInstanceFolder(id: string, sub?: string) {
       demoInstance(id);
-      emitLog("（演示模式）打开实例文件夹 " + id + (sub ? "\\" + sub : ""));
+      emitLog(t("demo.log.openInstanceFolder", { path: id + (sub ? "\\" + sub : "") }));
     },
 
     async openGameDir() {
-      emitLog("（演示模式）打开游戏目录");
+      emitLog(t("demo.log.openGameDir"));
     },
 
     async removeLoader(instanceId: string) {
       const target = demoInstance(instanceId);
       const installed = instanceLoaders.get(instanceId) ?? loaderListOf(target);
-      if (installed.length === 0) throw new Error("该实例没有安装加载器");
+      if (installed.length === 0) throw new Error(t("demo.error.noLoader"));
       instanceLoaders.delete(instanceId);
       instances = instances.map((item) =>
         item.id === instanceId ? { ...item, loader: "vanilla", optifine: undefined } : item,
       );
-      emitLog("（演示模式）已移除加载器 " + target.loader);
+      emitLog(t("demo.log.loaderRemoved", { kind: target.loader }));
     },
 
     async getInstanceDetail(id: string): Promise<InstanceDetail> {
       const instance = demoInstance(id);
       const content = contentOf(id);
       return {
-        instance: { ...instance },
+        instance: localizeInstance(instance),
         java_major: instance.java_major ?? 17,
         java_requirement_major: 17,
         settings: { ...(instanceSettingsStore.get(id) ?? demoInstanceSettings()) },
@@ -1634,52 +1996,225 @@ export function createDemoApi(): LauncherApi {
       const content = contentOf(id);
       return {
         mods: content.mods.map((item) => ({ ...item })),
-        resource_packs: content.resource_packs.map((item) => ({ ...item })),
-        shader_packs: content.shader_packs.map((item) => ({ ...item })),
-        worlds: content.worlds.map((item) => ({ ...item })),
+        resource_packs: content.resource_packs.map(localizeContentItem),
+        shader_packs: content.shader_packs.map(localizeContentItem),
+        worlds: content.worlds.map(localizeContentItem),
         screenshots: content.screenshots.map((item) => ({ ...item })),
-        servers: content.servers.map((item) => ({ ...item })),
+        servers: content.servers.map(localizeContentItem),
       };
     },
 
     async setContentEnabled(instanceId, kind, fileName, enabled) {
       demoInstance(instanceId);
       const item = contentList(instanceId, kind).find((entry) => entry.file_name === fileName);
-      if (!item) throw new Error("找不到内容：" + fileName);
+      if (!item) throw new Error(t("demo.error.contentMissing", { name: fileName }));
       item.enabled = enabled;
     },
 
     async deleteContent(instanceId, kind, fileName) {
       demoInstance(instanceId);
       const field = CONTENT_FIELD[kind];
-      if (!field) throw new Error("不支持的内容类型：" + kind);
+      if (!field) throw new Error(t("demo.error.contentKind", { kind }));
       const content = contentOf(instanceId);
       const next = content[field].filter((entry) => entry.file_name !== fileName);
-      if (next.length === content[field].length) throw new Error("找不到内容：" + fileName);
+      if (next.length === content[field].length) {
+        throw new Error(t("demo.error.contentMissing", { name: fileName }));
+      }
       content[field] = next;
     },
 
+    async backupWorld(instanceId: string, world: string): Promise<string> {
+      demoInstance(instanceId);
+      const content = contentOf(instanceId);
+      const target = content.worlds.find((item) => item.file_name === world || item.name === world);
+      if (!target) throw new Error(t("demo.error.worldMissing", { name: world }));
+      const backup = demoWorldBackups(instanceId, target.file_name);
+      if (target.size > 0) backup.size = target.size;
+      worldBackupStore.set(instanceId, [backup, ...(worldBackupStore.get(instanceId) ?? [])]);
+      emitLog(t("demo.log.worldBackedUp", { path: backup.world }));
+      return backup.path;
+    },
+
+    async listWorldBackups(instanceId: string): Promise<WorldBackup[]> {
+      demoInstance(instanceId);
+      return (worldBackupStore.get(instanceId) ?? []).map((item) => ({ ...item }));
+    },
+
+    async restoreWorldBackup(instanceId: string, backupPath: string): Promise<string> {
+      demoInstance(instanceId);
+      const backup = (worldBackupStore.get(instanceId) ?? []).find((item) => item.path === backupPath);
+      if (!backup) throw new Error(t("demo.error.backupMissing"));
+      emitLog(t("demo.log.worldRestored", { name: backup.world }));
+      return backup.world;
+    },
+
+    async deleteWorldBackup(instanceId: string, backupPath: string) {
+      demoInstance(instanceId);
+      const list = worldBackupStore.get(instanceId) ?? [];
+      const next = list.filter((item) => item.path !== backupPath);
+      if (next.length === list.length) throw new Error(t("demo.error.backupMissing"));
+      worldBackupStore.set(instanceId, next);
+      emitLog(t("demo.log.backupDeleted", { path: fileNameFromPath(backupPath) }));
+    },
+
+    async updateModpack(instanceId: string) {
+      const instance = demoInstance(instanceId);
+      if (installTimer !== null) throw new Error(t("demo.error.installBusy"));
+      if (!modpackInstances.has(instanceId)) {
+        throw new Error(t("demo.error.modpackRecordMissing"));
+      }
+      emitLog(t("demo.log.modpackUpdate", { name: instanceId }));
+      startInstall({
+        eventVersion: instanceId,
+        id: instanceId,
+        name: localizeInstance(instance).name,
+        version: instance.version,
+        loader: instance.loader,
+        preserve: true,
+      });
+    },
+
+    async listNBTFiles(instanceId: string): Promise<NBTFileEntry[]> {
+      return demoNbtEntries(instanceId);
+    },
+
+    async readNBTFile(instanceId: string, relativePath: string): Promise<NBTNode> {
+      demoInstance(instanceId);
+      const entry = demoNbtEntries(instanceId).find((item) => item.path === relativePath);
+      if (!entry) throw new Error(t("demo.error.fileMissing", { path: relativePath }));
+      const stored = nbtStore.get(nbtKey(instanceId, relativePath));
+      if (stored) return JSON.parse(JSON.stringify(stored)) as NBTNode;
+      return defaultNbtTree(instanceId, entry);
+    },
+
+    async writeNBTFile(instanceId: string, relativePath: string, root: NBTNode) {
+      demoInstance(instanceId);
+      const entry = demoNbtEntries(instanceId).find((item) => item.path === relativePath);
+      if (!entry) throw new Error(t("demo.error.fileMissing", { path: relativePath }));
+      if (!root || root.type !== "compound") throw new Error(t("demo.error.nbtRoot"));
+      nbtStore.set(nbtKey(instanceId, relativePath), JSON.parse(JSON.stringify(root)) as NBTNode);
+      emitLog(t("demo.log.nbtWritten", { path: relativePath }));
+    },
+
+    async listJavaRuntimes(): Promise<JavaRuntime[]> {
+      return javaRuntimes.map((item) => ({
+        ...item,
+        label: t("demo.java.label", { major: item.major, version: item.version }),
+        vendor: item.vendor || t("demo.java.unknownVendor"),
+      }));
+    },
+
+    async installJava(request) {
+      const major = Math.round(Number(request.major));
+      if (
+        !Number.isFinite(major) ||
+        major < JAVA_MAJOR_RANGE.min ||
+        major > JAVA_MAJOR_RANGE.max
+      ) {
+        throw new Error(
+          t("demo.error.javaMajorUnsupported", {
+            major: request.major,
+            min: JAVA_MAJOR_RANGE.min,
+            max: JAVA_MAJOR_RANGE.max,
+          }),
+        );
+      }
+      if (javaTimers.has(major)) throw new Error(t("demo.error.javaDownloading", { major }));
+      if (major > DEMO_JAVA_MAX_AVAILABLE) {
+        // 超出演示清单的版本：异步推一条 java:error，用于演示失败提示
+        setTimeout(
+          () => emitJavaError({ major, error: t("demo.error.javaPackageMissing", { major }) }),
+          0,
+        );
+        return;
+      }
+      emitLog(t("demo.log.javaDownload", { major }));
+      const ticks = buildJavaTicks(major);
+      let index = 1;
+      // 先推第一帧：界面立刻有反馈，不用等第一个定时器周期
+      emitJavaProgress({ major, ...ticks[0] });
+      const timer = setInterval(() => {
+        if (index >= ticks.length) {
+          clearInterval(timer);
+          finishJavaInstall(major);
+          return;
+        }
+        emitJavaProgress({ major, ...ticks[index] });
+        index += 1;
+      }, DEMO_JAVA_TICK_MS);
+      javaTimers.set(major, timer);
+    },
+
+    async cancelJavaInstall(major: number) {
+      const timer = javaTimers.get(major);
+      if (timer === undefined) throw new Error(t("demo.error.javaNotDownloading", { major }));
+      clearInterval(timer);
+      javaTimers.delete(major);
+      emitLog(t("demo.log.javaCanceled", { major }));
+    },
+
+    async addJavaPath(path: string) {
+      const target = path.trim();
+      if (!target) throw new Error(t("demo.error.javaPathInvalid"));
+      if (!/[\\/](java|javaw)(\.exe)?$/i.test(target)) {
+        throw new Error(t("demo.error.javaPathInvalid"));
+      }
+      if (javaRuntimes.some((item) => item.path.toLowerCase() === target.toLowerCase())) {
+        throw new Error(t("demo.error.javaExists"));
+      }
+      const runtime: JavaRuntime = {
+        path: target,
+        version: "21.0.4",
+        major: 21,
+        vendor: "",
+        arch: "x86_64",
+        source: "custom",
+        label: "",
+      };
+      javaRuntimes = [...javaRuntimes, runtime];
+      emitLog(t("demo.log.javaAdded", { path: target }));
+    },
+
+    async removeJava(path: string) {
+      const target = javaRuntimes.find((item) => item.path === path);
+      if (!target) throw new Error(t("demo.error.javaMissing", { path }));
+      if (target.source === "detected") {
+        throw new Error(t("demo.error.javaRemoveBlocked", { path }));
+      }
+      javaRuntimes = javaRuntimes.filter((item) => item.path !== path);
+      emitLog(
+        t("demo.log.javaRemoved", {
+          label: t("demo.java.label", { major: target.major, version: target.version }),
+        }),
+      );
+    },
+
+    async openJavaFolder() {
+      emitLog(t("demo.log.openJavaFolder"));
+    },
+
     async launchInstance(instanceId: string) {
-      emitLog("（演示模式）启动 " + instanceId);
+      emitLog(t("demo.log.launch", { name: instanceId }));
       startLaunch(instanceId, false);
     },
 
     async testGame(instanceId: string) {
-      emitLog("（演示模式）测试启动 " + instanceId);
+      emitLog(t("demo.log.testLaunchStart", { name: instanceId }));
       startLaunch(instanceId, true);
     },
 
     async stopLaunch(instanceId: string) {
-      if (!launchTimers.has(instanceId)) throw new Error("该实例没有在运行");
-      emitLog("（演示模式）已结束游戏进程 " + instanceId);
+      if (!launchTimers.has(instanceId)) throw new Error(t("demo.error.notRunning"));
+      emitLog(t("demo.log.processStopped", { name: instanceId }));
       finishLaunch(instanceId, "stopped");
     },
 
     async generateLaunchScript(instanceId: string) {
       const instance = instances.find((item) => item.id === instanceId);
-      if (!instance) throw new Error("找不到实例：" + instanceId);
-      emitLog("（演示模式）已生成启动脚本 " + instanceId);
-      return settings.game_dir + "\\启动脚本-" + instanceId + ".bat";
+      if (!instance) throw new Error(t("demo.error.instanceMissing", { id: instanceId }));
+      const path = settings.game_dir + "\\启动脚本-" + instanceId + ".bat";
+      emitLog(t("demo.log.scriptExported", { path }));
+      return path;
     },
 
     async getLaunchLog(instanceId: string) {
@@ -1692,7 +2227,7 @@ export function createDemoApi(): LauncherApi {
 
     async pickDownloadFile(defaultName: string) {
       const name = defaultName.trim() || "download.bin";
-      emitLog("（演示模式）已选择保存位置");
+      emitLog(t("demo.log.savePicked"));
       return "C:\\Users\\demo\\Downloads\\" + name;
     },
 
@@ -1715,7 +2250,7 @@ export function createDemoApi(): LauncherApi {
       task.status = "running";
       emitDownload(task);
       startDownloadTimer(entry);
-      emitLog("（演示模式）已添加下载任务 " + task.name);
+      emitLog(t("demo.log.downloadAdded", { name: task.name }));
       return { ...task };
     },
 
@@ -1817,6 +2352,21 @@ export function createDemoApi(): LauncherApi {
     onLaunchError(handler) {
       launchErrorHandlers.add(handler);
       return () => launchErrorHandlers.delete(handler);
+    },
+
+    onJavaProgress(handler) {
+      javaProgressHandlers.add(handler);
+      return () => javaProgressHandlers.delete(handler);
+    },
+
+    onJavaDone(handler) {
+      javaDoneHandlers.add(handler);
+      return () => javaDoneHandlers.delete(handler);
+    },
+
+    onJavaError(handler) {
+      javaErrorHandlers.add(handler);
+      return () => javaErrorHandlers.delete(handler);
     },
 
     // 演示模式没有窗口可管理：这些方法为空操作，界面仍正常显示按钮。

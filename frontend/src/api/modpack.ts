@@ -4,21 +4,22 @@
  * 纯函数，视图与测试共用：格式的中文名、默认实例名称、预览里的信息行。
  */
 
+import { t } from "../i18n";
 import { loaderLabel } from "./art";
 import { validateInstanceName } from "./instances";
 import type { ModpackPreview } from "./types";
 
-/** 整合包格式 → 中文名（文案取自 HMCL 的整合包类型名称）。 */
+/** 整合包格式 → 显示名（文案取自 HMCL 的整合包类型名称）。 */
 export function modpackFormatLabel(format: string): string {
   switch (format.trim().toLowerCase()) {
     case "mrpack":
-      return "Modrinth 整合包";
+      return t("modpack.format.mrpack");
     case "curseforge":
-      return "CurseForge 整合包";
+      return t("modpack.format.curseforge");
     case "multimc":
-      return "MultiMC 实例";
+      return t("modpack.format.multimc");
     default:
-      return format || "整合包";
+      return format || t("modpack.format.unknown");
   }
 }
 
@@ -42,12 +43,12 @@ export function modpackInfoRows(preview: ModpackPreview): { label: string; value
     ? [loaderLabel(loader), preview.loader_version.trim()].filter(Boolean).join(" ")
     : "";
   const rows: { label: string; value: string }[] = [
-    { label: "整合包名称", value: preview.name },
-    { label: "整合包版本", value: preview.version },
-    { label: "整合包类型", value: modpackFormatLabel(preview.format) },
-    { label: "游戏版本", value: preview.minecraft_version },
-    { label: "加载器", value: loaderText },
-    { label: "文件数量", value: preview.file_count > 0 ? String(preview.file_count) : "" },
+    { label: t("modpack.info.name"), value: preview.name },
+    { label: t("modpack.info.version"), value: preview.version },
+    { label: t("modpack.info.format"), value: modpackFormatLabel(preview.format) },
+    { label: t("modpack.info.gameVersion"), value: preview.minecraft_version },
+    { label: t("modpack.info.loader"), value: loaderText },
+    { label: t("modpack.info.fileCount"), value: preview.file_count > 0 ? String(preview.file_count) : "" },
   ];
   return rows.filter((row) => row.value !== "");
 }

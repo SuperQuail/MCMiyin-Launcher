@@ -4,16 +4,18 @@ import { BACKGROUND_POOL, pickRandomBackgroundId, backgroundUrl, BACKGROUND_POOL
 import {
   compareVersions,
   createDemoApi,
-  DEMO_AUTH_SERVERS,
+  demoAuthServers,
+  demoJavaRuntimes,
+  demoLaunchLines,
+  demoLaunchPrepare,
+  demoModpackPreview,
+  demoReleases,
   DEMO_GAME_VERSIONS,
-  DEMO_LAUNCH_LINES,
-  DEMO_LAUNCH_PREPARE,
+  DEMO_JAVA_MAX_AVAILABLE,
   DEMO_MICROSOFT_ACCOUNT_NAME,
   DEMO_MICROSOFT_LOGIN,
   DEMO_MICROSOFT_LOGIN_MS,
   DEMO_MODPACK_PATH,
-  DEMO_MODPACK_PREVIEW,
-  DEMO_RELEASES,
   selectLatestRelease,
 } from "./demo";
 import { fileNameFromPath, fileNameFromUrl, isHttpUrl } from "./download";
@@ -32,10 +34,20 @@ import {
   normalizeDownload,
   normalizeGameFilter,
   normalizeGameVersion,
+  normalizeInstanceSettings,
+  normalizeJavaRuntimes,
+  normalizeLaunchSettings,
+  normalizeNBTFiles,
+  normalizeQuickPlayType,
   normalizeSettings,
+  normalizeWorldBackups,
   splitJvmArgs,
   type DownloadTask,
+  type InstallDone,
   type InstallProgress,
+  type JavaDone,
+  type JavaErrorEvent,
+  type JavaProgress,
   type LaunchDone,
   type LaunchLogEvent,
   type LaunchProgress,
@@ -62,13 +74,13 @@ describe("版本比较", () => {
 
 describe("更新通道过滤", () => {
   it("默认只选正式版：过滤掉预发行版本", () => {
-    const latest = selectLatestRelease(DEMO_RELEASES, false);
+    const latest = selectLatestRelease(demoReleases(), false);
     expect(latest?.version).toBe("0.2.0");
     expect(latest?.prerelease).toBe(false);
   });
 
   it("开启预发行后才会选到 beta", () => {
-    const latest = selectLatestRelease(DEMO_RELEASES, true);
+    const latest = selectLatestRelease(demoReleases(), true);
     expect(latest?.version).toBe("0.3.0-beta.1");
     expect(latest?.prerelease).toBe(true);
   });
@@ -668,7 +680,7 @@ describe("演示后端：启动游戏", () => {
       await vi.advanceTimersByTimeAsync(3000);
 
       // 进度事件按 DEMO_LAUNCH_PREPARE 全部推完，最后一条是「游戏文件完整」
-      expect(progress).toHaveLength(DEMO_LAUNCH_PREPARE.length);
+      expect(progress).toHaveLength(demoLaunchPrepare().length);
       expect(progress[progress.length - 1].stage).toBe("done");
       expect(progress[progress.length - 1].speed).toBe(0);
       // 累计字节单调不减
@@ -676,7 +688,7 @@ describe("演示后端：启动游戏", () => {
         expect(progress[index].bytes_done).toBeGreaterThanOrEqual(progress[index - 1].bytes_done);
       }
 
-      expect(lines).toHaveLength(DEMO_LAUNCH_LINES.length + 1);
+      expect(lines).toHaveLength(demoLaunchLines().length + 1);
       expect(lines.every((item) => item.instance_id === "1.20.1-fabric")).toBe(true);
       // 日志里带上选中账号的名字
       expect(lines.some((item) => item.line.includes("Setting user: Miyin"))).toBe(true);
@@ -996,12 +1008,16 @@ describe("M5 实例操作与加载器安装", () => {
       window_width: 1280,
       window_height: 720,
       version_isolation: false,
+      quick_play_type: "singleplayer",
+      quick_play_target: "新的世界",
     });
     const saved = await api.getInstanceSettings("1.20.4-vanilla");
     expect(saved.max_memory_mb).toBe(4096);
     expect(saved.jvm_args).toEqual(["-XX:+UseG1GC"]);
     expect(saved.game_args).toEqual([]);
     expect(saved.version_isolation).toBe(false);
+    expect(saved.quick_play_type).toBe("singleplayer");
+    expect(saved.quick_play_target).toBe("新的世界");
 
     const detail = await api.getInstanceDetail("1.20.4-vanilla");
     expect(detail.settings.max_memory_mb).toBe(4096);
@@ -1091,7 +1107,7 @@ describe("演示后端：微软登录与外置登录", () => {
   it("外置登录：认证服务器的增删与账号登录", async () => {
     const api = createDemoApi();
     const before = await api.listAuthServers();
-    expect(before).toHaveLength(DEMO_AUTH_SERVERS.length);
+    expect(before).toHaveLength(demoAuthServers().length);
 
     const added = await api.addAuthServer("https://new.example/api/yggdrasil");
     expect(added.url).toBe("https://new.example/api/yggdrasil");
@@ -1141,9 +1157,9 @@ describe("演示后端：整合包导入导出", () => {
     expect(path).toBe(DEMO_MODPACK_PATH);
 
     const preview = await api.previewModpack(path);
-    expect(preview.name).toBe(DEMO_MODPACK_PREVIEW.name);
+    expect(preview.name).toBe(demoModpackPreview().name);
     expect(preview.format).toBe("mrpack");
-    expect(preview.file_count).toBe(DEMO_MODPACK_PREVIEW.file_count);
+    expect(preview.file_count).toBe(demoModpackPreview().file_count);
     await expect(api.previewModpack("  ")).rejects.toThrow();
   });
 
@@ -1165,8 +1181,8 @@ describe("演示后端：整合包导入导出", () => {
 
       const instances = await api.listInstances();
       const created = instances.find((item) => item.id === "miyin-pack");
-      expect(created?.version).toBe(DEMO_MODPACK_PREVIEW.minecraft_version);
-      expect(created?.loader).toBe(DEMO_MODPACK_PREVIEW.loader);
+      expect(created?.version).toBe(demoModpackPreview().minecraft_version);
+      expect(created?.loader).toBe(demoModpackPreview().loader);
     } finally {
       vi.useRealTimers();
     }
@@ -1362,5 +1378,312 @@ describe("演示后端：远程内容浏览", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("设置：语言与启动设置", () => {
+  it("默认值包含语言与启动设置", () => {
+    const base = defaultSettings();
+    expect(base.language).toBe("zh-CN");
+    expect(base.launch.tuning).toBe(true);
+    expect(base.launch.use_javaw).toBe(true);
+    expect(base.launch.process_priority).toBe("normal");
+    expect(base.launch.min_memory_mb).toBe(0);
+    expect(base.launch.metaspace_mb).toBe(0);
+    expect(base.launch.pre_command).toBe("");
+    expect(base.launch.post_command).toBe("");
+  });
+
+  it("语言与启动设置按字段归一化，非法取值回退", () => {
+    const normalized = normalizeSettings({
+      language: "en-US",
+      launch: {
+        tuning: false,
+        min_memory_mb: 512,
+        metaspace_mb: 128,
+        pre_command: "echo hi",
+        post_command: "echo bye",
+        process_priority: "high",
+        use_javaw: false,
+      },
+    });
+    expect(normalized.language).toBe("en-US");
+    expect(normalized.launch).toEqual({
+      tuning: false,
+      min_memory_mb: 512,
+      metaspace_mb: 128,
+      pre_command: "echo hi",
+      post_command: "echo bye",
+      process_priority: "high",
+      use_javaw: false,
+    });
+
+    const fallback = normalizeSettings({
+      language: "fr-FR",
+      launch: { process_priority: "urgent", min_memory_mb: -5, tuning: "yes" },
+    });
+    expect(fallback.language).toBe("zh-CN");
+    expect(fallback.launch.process_priority).toBe("normal");
+    expect(fallback.launch.min_memory_mb).toBe(0);
+    expect(fallback.launch.tuning).toBe(true);
+    expect(normalizeLaunchSettings(null).use_javaw).toBe(true);
+  });
+
+  it("demo 后端保存语言与启动设置后可回读", async () => {
+    const api = createDemoApi();
+    const settings = await api.getSettings();
+    await api.saveSettings({
+      ...settings,
+      language: "en-US",
+      launch: { ...settings.launch, tuning: false, min_memory_mb: 1024, process_priority: "low" },
+    });
+    const saved = await api.getSettings();
+    expect(saved.language).toBe("en-US");
+    expect(saved.launch.tuning).toBe(false);
+    expect(saved.launch.min_memory_mb).toBe(1024);
+    expect(saved.launch.process_priority).toBe("low");
+  });
+
+  it("实例设置新增快速进入字段：缺省为空，非法类型回退", () => {
+    const settings = normalizeInstanceSettings({});
+    expect(settings.quick_play_type).toBe("");
+    expect(settings.quick_play_target).toBe("");
+    const saved = normalizeInstanceSettings({
+      quick_play_type: "multiplayer",
+      quick_play_target: "play.example.com:25565",
+    });
+    expect(saved.quick_play_type).toBe("multiplayer");
+    expect(saved.quick_play_target).toBe("play.example.com:25565");
+    expect(normalizeInstanceSettings({ quick_play_type: "coop" }).quick_play_type).toBe("");
+    expect(normalizeQuickPlayType("singleplayer")).toBe("singleplayer");
+  });
+});
+
+describe("Java 运行时管理", () => {
+  it("列表包含三种来源的运行时", async () => {
+    const api = createDemoApi();
+    const list = await api.listJavaRuntimes();
+    expect(list).toHaveLength(demoJavaRuntimes().length);
+    expect([...list.map((item) => item.source)].sort()).toEqual(["custom", "detected", "downloaded"]);
+    expect(normalizeJavaRuntimes(list)).toHaveLength(demoJavaRuntimes().length);
+  });
+
+  it("下载依次推 java:progress，完成后推 java:done 并新增运行时", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = createDemoApi();
+      const progress: JavaProgress[] = [];
+      const done: JavaDone[] = [];
+      api.onJavaProgress((event) => progress.push(event));
+      api.onJavaDone((event) => done.push(event));
+
+      await api.installJava({ major: 21, image_type: "jdk" });
+      expect(progress[0].major).toBe(21);
+      expect(progress[0].phase).toBe("query");
+
+      await vi.advanceTimersByTimeAsync(120 * 20);
+      expect(progress.some((event) => event.phase === "download" && event.total > 0)).toBe(true);
+      expect(progress.some((event) => event.phase === "verify")).toBe(true);
+      expect(done).toHaveLength(1);
+      expect(done[0].major).toBe(21);
+      expect(done[0].runtime.source).toBe("downloaded");
+
+      const list = await api.listJavaRuntimes();
+      expect(list.some((item) => item.major === 21 && item.source === "downloaded")).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("取消下载后不再推进，也不推 java:done", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = createDemoApi();
+      const done: JavaDone[] = [];
+      api.onJavaDone((event) => done.push(event));
+      await api.installJava({ major: 8 });
+      await vi.advanceTimersByTimeAsync(240);
+      await api.cancelJavaInstall(8);
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(done).toHaveLength(0);
+      await expect(api.cancelJavaInstall(8)).rejects.toThrow();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("非法主版本与同一主版本重复下载被拒绝", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = createDemoApi();
+      await expect(api.installJava({ major: 4 })).rejects.toThrow();
+      await expect(api.installJava({ major: 31 })).rejects.toThrow();
+      await api.installJava({ major: 17 });
+      await expect(api.installJava({ major: 17 })).rejects.toThrow("正在下载中");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("超出演示清单的主版本推 java:error", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = createDemoApi();
+      const errors: JavaErrorEvent[] = [];
+      api.onJavaError((event) => errors.push(event));
+      await api.installJava({ major: DEMO_JAVA_MAX_AVAILABLE + 1 });
+      await vi.advanceTimersByTimeAsync(10);
+      expect(errors).toHaveLength(1);
+      expect(errors[0].major).toBe(DEMO_JAVA_MAX_AVAILABLE + 1);
+      expect(errors[0].error).toContain("下载包");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("添加与移除：路径需合法，系统探测到的 Java 不能移除", async () => {
+    const api = createDemoApi();
+    await expect(api.addJavaPath("")).rejects.toThrow("Java 路径不正确");
+    await expect(api.addJavaPath("C:\\notes.txt")).rejects.toThrow("Java 路径不正确");
+    await api.addJavaPath("D:\\Java\\jdk-17\\bin\\java.exe");
+    const added = await api.listJavaRuntimes();
+    expect(added.some((item) => item.path === "D:\\Java\\jdk-17\\bin\\java.exe")).toBe(true);
+    expect(added.find((item) => item.path === "D:\\Java\\jdk-17\\bin\\java.exe")?.source).toBe("custom");
+    await expect(api.addJavaPath("D:\\Java\\jdk-17\\bin\\java.exe")).rejects.toThrow("已在列表中");
+
+    await api.removeJava("D:\\Java\\jdk-17\\bin\\java.exe");
+    expect((await api.listJavaRuntimes()).some((item) => item.path.startsWith("D:\\Java"))).toBe(false);
+
+    const detected = demoJavaRuntimes().find((item) => item.source === "detected");
+    await expect(api.removeJava(detected!.path)).rejects.toThrow("只能移除");
+    await expect(api.removeJava("C:\\missing\\bin\\java.exe")).rejects.toThrow("找不到 Java");
+  });
+});
+
+describe("存档备份", () => {
+  it("备份、列出、恢复与删除", async () => {
+    const api = createDemoApi();
+    const world = (await api.listInstanceContent("1.20.1-fabric")).worlds[0];
+    expect(await api.listWorldBackups("1.20.1-fabric")).toEqual([]);
+
+    const path = await api.backupWorld("1.20.1-fabric", world.file_name);
+    expect(path).toContain("1.20.1-fabric");
+    const backups = await api.listWorldBackups("1.20.1-fabric");
+    expect(backups).toHaveLength(1);
+    expect(backups[0].world).toBe(world.file_name);
+    expect(backups[0].size).toBe(world.size);
+    expect(normalizeWorldBackups(backups)).toHaveLength(1);
+
+    expect(await api.restoreWorldBackup("1.20.1-fabric", path)).toBe(world.file_name);
+    await api.deleteWorldBackup("1.20.1-fabric", path);
+    expect(await api.listWorldBackups("1.20.1-fabric")).toEqual([]);
+    await expect(api.deleteWorldBackup("1.20.1-fabric", path)).rejects.toThrow("找不到备份");
+    await expect(api.restoreWorldBackup("1.20.1-fabric", path)).rejects.toThrow("找不到备份");
+    await expect(api.backupWorld("1.20.1-fabric", "不存在的存档")).rejects.toThrow("找不到存档");
+  });
+
+  it("备份随实例重命名迁移、随实例删除清空", async () => {
+    const api = createDemoApi();
+    const world = (await api.listInstanceContent("1.20.4-vanilla")).worlds[0];
+    await api.backupWorld("1.20.4-vanilla", world.file_name);
+    await api.renameInstance("1.20.4-vanilla", "1.20.4-renamed");
+    expect(await api.listWorldBackups("1.20.4-renamed")).toHaveLength(1);
+    await api.deleteInstance("1.20.4-renamed");
+    await expect(api.listWorldBackups("1.20.4-renamed")).rejects.toThrow("找不到实例");
+  });
+});
+
+describe("整合包更新", () => {
+  it("没有导入记录的实例拒绝更新", async () => {
+    const api = createDemoApi();
+    await expect(api.updateModpack("1.20.1-fabric")).rejects.toThrow("整合包记录");
+    await expect(api.updateModpack("missing")).rejects.toThrow("找不到实例");
+  });
+
+  it("导入整合包后可以更新：事件里的 version 是实例 id，实例与加载器保持不变", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = createDemoApi();
+      const done: InstallDone[] = [];
+      api.onInstallDone((event) => done.push(event));
+      await api.importModpack(DEMO_MODPACK_PATH, "pack-one");
+      await vi.advanceTimersByTimeAsync(90 * 60);
+      expect(done.map((event) => event.version)).toContain("pack-one");
+
+      const before = await api.listInstances();
+      const progress: InstallProgress[] = [];
+      api.onInstallProgress((event) => progress.push(event));
+
+      await api.updateModpack("pack-one");
+      await vi.advanceTimersByTimeAsync(90 * 60);
+
+      expect(progress.length).toBeGreaterThan(0);
+      expect(progress.every((event) => event.version === "pack-one")).toBe(true);
+      expect(done.filter((event) => event.version === "pack-one")).toHaveLength(2);
+      expect(await api.listInstances()).toHaveLength(before.length);
+      const detail = await api.getInstanceDetail("pack-one");
+      expect(detail.loaders.some((item) => item.kind === "fabric")).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("NBT 文件读写", () => {
+  it("列出文件、读取示例树、写回后再次读取得到修改后的取值", async () => {
+    const api = createDemoApi();
+    const files = await api.listNBTFiles("1.20.1-fabric");
+    expect(files.some((item) => item.kind === "world")).toBe(true);
+    expect(files.some((item) => item.kind === "server")).toBe(true);
+    expect(normalizeNBTFiles(files)).toHaveLength(files.length);
+
+    const level = files.find((item) => item.kind === "world")!;
+    const tree = await api.readNBTFile("1.20.1-fabric", level.path);
+    expect(tree.type).toBe("compound");
+    const data = tree.children?.find((item) => item.name === "Data");
+    expect(data?.children?.find((item) => item.name === "SpawnY")?.value).toBe("64");
+
+    const updated = {
+      ...tree,
+      children: tree.children?.map((child) =>
+        child.name !== "Data"
+          ? child
+          : {
+              ...child,
+              children: child.children?.map((node) =>
+                node.name === "SpawnY" ? { ...node, value: "128" } : node,
+              ),
+            },
+      ),
+    };
+    await api.writeNBTFile("1.20.1-fabric", level.path, updated);
+    const reread = await api.readNBTFile("1.20.1-fabric", level.path);
+    expect(
+      reread.children
+        ?.find((item) => item.name === "Data")
+        ?.children?.find((item) => item.name === "SpawnY")?.value,
+    ).toBe("128");
+
+    await expect(api.readNBTFile("1.20.1-fabric", "saves/missing/level.dat")).rejects.toThrow(
+      "文件不存在",
+    );
+    await expect(
+      api.writeNBTFile("1.20.1-fabric", level.path, { name: "", type: "list", children: [] }),
+    ).rejects.toThrow("compound");
+    await expect(api.listNBTFiles("missing")).rejects.toThrow("找不到实例");
+  });
+
+  it("玩家数据与服务器列表各有示例树", async () => {
+    const api = createDemoApi();
+    const files = await api.listNBTFiles("1.20.1-fabric");
+    const player = files.find((item) => item.kind === "player")!;
+    const playerTree = await api.readNBTFile("1.20.1-fabric", player.path);
+    expect(playerTree.children?.some((item) => item.name === "Health")).toBe(true);
+
+    const server = files.find((item) => item.kind === "server")!;
+    const serverTree = await api.readNBTFile("1.20.1-fabric", server.path);
+    const servers = serverTree.children?.find((item) => item.name === "servers");
+    expect(servers?.element_type).toBe("compound");
+    expect(servers?.children?.length).toBeGreaterThan(0);
   });
 });

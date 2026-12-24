@@ -347,3 +347,259 @@
   font-size: 12.5px;
   letter-spacing: 0;
 }
+
+/* ---------- 存档备份列表（世界管理页签的弹窗） ---------- */
+
+.sheet__card.inst-backups {
+  width: min(480px, 92vw);
+  max-height: min(520px, 86vh);
+}
+
+.inst-backups__list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.inst-backups__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--glass-input);
+  box-shadow: var(--glass-highlight-soft);
+  transition:
+    background var(--duration) var(--ease),
+    box-shadow var(--duration) var(--ease);
+}
+
+.inst-backups__row:hover {
+  background: var(--glass-hover);
+  box-shadow: var(--glass-shadow), var(--glass-highlight-soft);
+}
+
+.inst-backups__text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.inst-backups__name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.inst-backups__sub {
+  font-size: 11.5px;
+  color: var(--on-surface-variant);
+  font-variant-numeric: tabular-nums;
+}
+
+.inst-backups__row > .btn {
+  flex: none;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  font-size: 12.5px;
+  letter-spacing: 0;
+}
+
+/* ---------- NBT 编辑页签：文件列表 + 标签树 ---------- */
+
+.inst-nbt {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow: hidden;
+  padding: 16px 18px 18px;
+}
+
+.inst-nbt__body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 232px minmax(0, 1fr);
+  gap: 14px;
+}
+
+.inst-nbt__files {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.inst-nbt__group-title {
+  margin: 0 0 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--on-surface-variant);
+}
+
+.inst-nbt__list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.inst-nbt__list > li > .btn {
+  display: block;
+  width: 100%;
+  height: auto;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  text-align: left;
+}
+
+.inst-nbt__file {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  transition: background var(--duration-fast) var(--ease);
+}
+
+.inst-nbt__file--on {
+  background: var(--glass-accent);
+  box-shadow: var(--glass-accent-ring);
+}
+
+.inst-nbt__file-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--on-surface);
+}
+
+.inst-nbt__file-size {
+  font-size: 11px;
+  color: var(--on-surface-variant);
+  font-variant-numeric: tabular-nums;
+}
+
+.inst-nbt__tree {
+  min-height: 0;
+  overflow: auto;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--glass-input);
+  box-shadow: var(--glass-highlight-soft);
+}
+
+.inst-nbt__error {
+  margin: 8px 2px 0;
+  font-size: 11.5px;
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
+.nbt-tree {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.nbt-tree .nbt-tree {
+  padding-left: 16px;
+}
+
+.nbt-node__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 4px;
+  border-radius: var(--radius-sm);
+  transition: background var(--duration-fast) var(--ease);
+}
+
+.nbt-node__row:hover {
+  background: var(--glass-hover);
+}
+
+.nbt-node__row > .btn {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+}
+
+.nbt-node__caret {
+  display: grid;
+  place-items: center;
+  color: var(--on-surface-variant);
+  transform: rotate(-90deg);
+  transition: transform var(--duration-fast) var(--ease);
+}
+
+.nbt-node__caret--open {
+  transform: rotate(0deg);
+}
+
+.nbt-node__spacer {
+  flex: none;
+  width: 20px;
+}
+
+.nbt-node__name {
+  flex: none;
+  max-width: 42%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.nbt-node__type {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill, 999px);
+  background: var(--glass-tint, var(--glass-input));
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11px;
+  color: var(--on-surface-variant);
+}
+
+.nbt-node__summary {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 11.5px;
+  color: var(--on-surface-variant);
+}
+
+.nbt-node__row .field {
+  flex: 1;
+  min-width: 0;
+  margin-bottom: 0;
+}
+
+.nbt-node__row .field input {
+  height: 26px;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+}

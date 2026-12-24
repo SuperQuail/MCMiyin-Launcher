@@ -36,6 +36,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/SuperQuail/MCMiyin-Launcher/internal/download"
 )
 
 // 加载器种类取值（LoaderOption.Kind 与 InstallGame 的 Loader 参数）。
@@ -133,6 +135,9 @@ type Client struct {
 	Timeout time.Duration
 	// CacheTTL 是元数据缓存有效期，<=0 时不缓存。
 	CacheTTL time.Duration
+	// Cache 是磁盘缓存仓库（按 URL 记录 ETag / Last-Modified 并复用缓存内容）。
+	// 为 nil 时使用 download 包的缺省缓存仓库；缺省也没有时不做磁盘缓存。
+	Cache *download.CacheRepository
 
 	cacheMu sync.Mutex
 	cache   map[string]cacheEntry
@@ -541,7 +546,9 @@ func (c *Client) fetchBytes(ctx context.Context, rawURL string) ([]byte, error) 
 	}
 	req.Header.Set("User-Agent", userAgent)
 
-	resp, err := c.httpClient().Do(req)
+	// 带缓存仓库时发条件请求：命中新鲜缓存或 304 时直接用缓存内容，
+	// 未设置缓存仓库时退化为普通请求。
+	resp, err := download.DoWithCache(c.cacheRepository(), c.httpClient(), req)
 	if err != nil {
 		if cerr := ctx.Err(); cerr != nil {
 			return nil, cerr
@@ -557,6 +564,15 @@ func (c *Client) fetchBytes(ctx context.Context, rawURL string) ([]byte, error) 
 		return nil, fmt.Errorf("读取 %s 失败：%w", rawURL, err)
 	}
 	return data, nil
+}
+
+// cacheRepository 返回使用的磁盘缓存仓库：优先用客户端显式设置的，
+// 否则用 download 包的缺省缓存仓库；都没有时返回 nil（不做磁盘缓存）。
+func (c *Client) cacheRepository() *download.CacheRepository {
+	if c.Cache != nil {
+		return c.Cache
+	}
+	return download.DefaultCache()
 }
 
 // httpClient 返回实际使用的 HTTP 客户端。

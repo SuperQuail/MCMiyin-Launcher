@@ -234,6 +234,42 @@ func normalizeLoader(value string) string {
 	}
 }
 
+// normalizeRelPath 把相对路径规整成以 / 分隔的形式（用于记录受管文件）。
+func normalizeRelPath(rel string) string {
+	cleaned := path.Clean(strings.ReplaceAll(strings.TrimSpace(rel), "\\", "/"))
+	return strings.TrimPrefix(cleaned, "./")
+}
+
+// zipPrefixEntries 列出压缩包里某个目录前缀下的全部文件（相对该前缀的路径）。
+//
+// 打开或读取失败时返回空列表：受管文件列表只用于更新时清理过期文件，读不到时
+// 只是少清理几个文件，不影响安装结果。
+func zipPrefixEntries(zipPath, prefix string) []string {
+	zr, err := zip.OpenReader(zipPath)
+	if err != nil {
+		return nil
+	}
+	defer zr.Close()
+
+	lowerPrefix := strings.ToLower(strings.TrimPrefix(strings.ReplaceAll(prefix, "\\", "/"), "/"))
+	out := make([]string, 0, 16)
+	for _, entry := range zr.File {
+		if entry.FileInfo().IsDir() {
+			continue
+		}
+		name := strings.TrimPrefix(strings.ReplaceAll(entry.Name, "\\", "/"), "/")
+		if !strings.HasPrefix(strings.ToLower(name), lowerPrefix) {
+			continue
+		}
+		rel := normalizeRelPath(name[len(lowerPrefix):])
+		if rel == "" || rel == "." || strings.HasPrefix(rel, "../") {
+			continue
+		}
+		out = append(out, rel)
+	}
+	return out
+}
+
 // joinUnder 把相对路径拼到目录下，拒绝绝对路径与目录穿越；非法时返回空串。
 func joinUnder(dir, rel string) string {
 	cleanRel := path.Clean(strings.ReplaceAll(strings.TrimSpace(rel), "\\", "/"))

@@ -87,7 +87,7 @@ func TestFetchRetriesTransientStatus(t *testing.T) {
 			s := newTestServer(t, data, false)
 			s.setTransientFailure(c.status, 1, "")
 
-			eng := newEngine(Settings{Enabled: false, Retries: 2}, nil)
+			eng := newEngine(Settings{Enabled: false, Retries: 2}, nil, nil)
 			dest := filepath.Join(t.TempDir(), "out.bin")
 
 			began := time.Now()
@@ -115,7 +115,7 @@ func TestFetchRetryAfterIsHonored(t *testing.T) {
 	s := newTestServer(t, data, false)
 	s.setTransientFailure(http.StatusTooManyRequests, 1, "1")
 
-	eng := newEngine(Settings{Enabled: false, Retries: 1}, nil)
+	eng := newEngine(Settings{Enabled: false, Retries: 1}, nil, nil)
 	dest := filepath.Join(t.TempDir(), "out.bin")
 
 	began := time.Now()
@@ -135,7 +135,7 @@ func TestFetchPermanentStatusNotRetried(t *testing.T) {
 	s := newTestServer(t, randomBytes(128), false)
 	s.setTransientFailure(http.StatusNotFound, 100, "")
 
-	eng := newEngine(Settings{Enabled: false, Retries: 3}, nil)
+	eng := newEngine(Settings{Enabled: false, Retries: 3}, nil, nil)
 	dest := filepath.Join(t.TempDir(), "out.bin")
 
 	err := eng.fetch(context.Background(), s.URL(), dest, "", nil)

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"embed"
 	"log"
 
@@ -27,8 +28,12 @@ func main() {
 		BackgroundColour: &options.RGBA{
 			R: 251, G: 252, B: 255, A: 1,
 		},
-		OnStartup: app.startup,
-		Bind:      []interface{}{app},
+		OnStartup: func(ctx context.Context) {
+			app.startup(ctx)
+			// 数据目录在 startup 里确定，下载缓存要在此之后接线。
+			app.initDownloadCache()
+		},
+		Bind: []interface{}{app},
 		Windows: &windows.Options{
 			WebviewIsTransparent:              false,
 			WindowIsTranslucent:               false,

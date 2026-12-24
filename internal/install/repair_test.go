@@ -1,6 +1,7 @@
 package install
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -220,6 +221,115 @@ func TestRepairVersionSizeMismatch(t *testing.T) {
 	assertFile(t, target, f.clientJar)
 }
 
+// TestRepairVersionCorruptJarRedownloaded 没有声明 sha1 的依赖库只比大小识别不出损坏：
+// 打开 integrityCheck 时按 zip 结构校验，结构损坏就当作缺失重新下载。
+func TestRepairVersionCorruptJarRedownloaded(t *testing.T) {
+	f, inst := repairFixture(t)
+
+	const libPath = "net/example/legacy/1.0/legacy-1.0.jar"
+	good := jarBytes(t, "legacy.txt", "legacy-lib-content")
+	f.fetcher.set(DefaultLibraryBase+libPath, good)
+
+	// 子版本新增一个老式库：只声明大小，没有 sha1。
+	childID := testVersionID + "-legacy"
+	child := versionJSON{
+		ID:           childID,
+		InheritsFrom: testVersionID,
+		Type:         "release",
+		Libraries: []library{{
+			Name: "net.example:legacy:1.0",
+			Size: int64(len(good)),
+		}},
+	}
+	if err := os.MkdirAll(f.path("versions/"+childID), 0o755); err != nil {
+		t.Fatalf("准备目录失败: %v", err)
+	}
+	if err := os.WriteFile(f.path("versions/"+childID+"/"+childID+".json"), mustMarshal(t, child), 0o644); err != nil {
+		t.Fatalf("写子版本 JSON 失败: %v", err)
+	}
+
+	// 本地文件大小与声明一致，但内容不是 zip 包。
+	broken := bytes.Repeat([]byte("X"), len(good))
+	target := f.path("libraries/" + libPath)
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		t.Fatalf("准备目录失败: %v", err)
+	}
+	if err := os.WriteFile(target, broken, 0o644); err != nil {
+		t.Fatalf("写损坏文件失败: %v", err)
+	}
+
+	// 不校验完整性：只比大小，视为已就位，不发起下载。
+	before := f.fetcher.startedCount()
+	if err := inst.RepairVersion(context.Background(), childID, false, nil); err != nil {
+		t.Fatalf("补全失败: %v", err)
+	}
+	if got := f.fetcher.startedCount(); got != before {
+		t.Fatalf("integrityCheck 为 false 时大小一致的库不应重下，实际新增 %d 次请求", got-before)
+	}
+	assertFile(t, target, broken)
+
+	// 打开完整性校验：zip 结构损坏，按缺失重新下载。
+	if err := inst.RepairVersion(context.Background(), childID, true, nil); err != nil {
+		t.Fatalf("补全失败: %v", err)
+	}
+	assertFile(t, target, good)
+	if got := f.fetcher.startedCount() - before; got != 1 {
+		t.Fatalf("integrityCheck 为 true 时应当重下 1 个损坏的 jar，实际 %d 次请求: %v", got, f.fetcher.urls())
+	}
+}
+
+// TestZipIntact 直接校验 zip 结构判定的几个边界：完好的包、被截断的包、非 zip 文件。
+func TestZipIntact(t *testing.T) {
+	dir := t.TempDir()
+	good := buildZip(t, []zipEntry{
+		{"META-INF/MANIFEST.MF", "Manifest-Version: 1.0"},
+		{"a/b.txt", strings.Repeat("payload", 64)},
+	})
+
+	goodPath := filepath.Join(dir, "good.jar")
+	if err := os.WriteFile(goodPath, good, 0o644); err != nil {
+		t.Fatalf("写 zip 失败: %v", err)
+	}
+	if !zipIntact(goodPath) {
+		t.Error("完好的 zip 应当通过校验")
+	}
+	if !jarReady(goodPath, int64(len(good)), "", true) {
+		t.Error("完好的 jar 应当视为已就位")
+	}
+
+	truncated := filepath.Join(dir, "truncated.jar")
+	if err := os.WriteFile(truncated, good[:len(good)/2], 0o644); err != nil {
+		t.Fatalf("写截断 zip 失败: %v", err)
+	}
+	if zipIntact(truncated) {
+		t.Error("被截断的 zip 不应通过校验")
+	}
+	if jarReady(truncated, int64(len(good)/2), "", true) {
+		t.Error("被截断的 jar 不应视为已就位")
+	}
+	// 不校验完整性时只看存在与大小。
+	if !jarReady(truncated, int64(len(good)/2), "", false) {
+		t.Error("integrityCheck 为 false 时不应做 zip 校验")
+	}
+
+	plain := filepath.Join(dir, "plain.jar")
+	if err := os.WriteFile(plain, []byte("not-a-zip"), 0o644); err != nil {
+		t.Fatalf("写非 zip 文件失败: %v", err)
+	}
+	if zipIntact(plain) {
+		t.Error("不是 zip 的文件不应通过校验")
+	}
+
+	// 非 .jar 文件不做 zip 校验（资源索引、日志配置等 JSON 文件）。
+	jsonPath := filepath.Join(dir, "index.json")
+	if err := os.WriteFile(jsonPath, []byte(`{"objects":{}}`), 0o644); err != nil {
+		t.Fatalf("写 JSON 文件失败: %v", err)
+	}
+	if !jarReady(jsonPath, 0, "", true) {
+		t.Error("非 .jar 文件应当只做存在性校验")
+	}
+}
+
 // TestRepairVersionFromScratch 只有版本 JSON 之外什么都没有时，补全等价于一次完整安装
 // （natives 只下载不解压），再次补全不再发起请求。
 func TestRepairVersionFromScratch(t *testing.T) {
@@ -278,7 +388,7 @@ func TestRepairVersionInheritsFrom(t *testing.T) {
 	inst := f.newInstaller(Options{})
 
 	// 子版本（加载器补丁）：只有自己的库与 inheritsFrom。
-	childLibBody := []byte("child-lib-content")
+	childLibBody := jarBytes(t, "child-lib.txt", "child-lib-content")
 	childLibPath := "net/example/loader/1.0/loader-1.0.jar"
 	f.fetcher.set(DefaultLibraryBase+childLibPath, childLibBody)
 	child := versionJSON{
@@ -341,7 +451,7 @@ func TestRepairVersionInstanceOwnJar(t *testing.T) {
 	if err := os.WriteFile(f.path("versions/"+testVersionID+"/"+testVersionID+".json"), f.versionJSON, 0o644); err != nil {
 		t.Fatalf("写父版本 JSON 失败: %v", err)
 	}
-	ownJar := []byte("loader-own-jar")
+	ownJar := jarBytes(t, "own-jar.txt", "loader-own-jar")
 	if err := os.WriteFile(f.path("versions/1.20.1-loader/1.20.1-loader.jar"), ownJar, 0o644); err != nil {
 		t.Fatalf("写实例 jar 失败: %v", err)
 	}

@@ -490,3 +490,115 @@
   font-size: 12.5px;
   letter-spacing: 0;
 }
+
+/* ---------- Java 管理分区：运行时列表 + 下载进度 ---------- */
+
+.java-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.java-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--glass-input);
+  box-shadow: var(--glass-highlight-soft);
+  transition:
+    background var(--duration) var(--ease),
+    box-shadow var(--duration) var(--ease);
+  animation: pop-in var(--duration) var(--ease-out) backwards;
+}
+
+.java-row:hover {
+  background: var(--glass-hover);
+  box-shadow: var(--glass-shadow), var(--glass-highlight-soft);
+}
+
+.java-row__text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.java-row__name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.java-row__label {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.java-row__sub {
+  font-size: 11.5px;
+  color: var(--on-surface-variant);
+}
+
+.java-row__path {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11.5px;
+  color: var(--on-surface-variant);
+}
+
+.java-row > .btn {
+  flex: none;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  font-size: 12.5px;
+  letter-spacing: 0;
+}
+
+/* 下载 Java 的一行：主版本 + 包类型 + 下载按钮 */
+.java-download .field {
+  max-width: 140px;
+}
+
+.java-download .sel {
+  width: 120px;
+}
+
+.java-progress {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.java-progress .progress {
+  flex: 1;
+  min-width: 0;
+}
+
+.java-progress .btn {
+  flex: none;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  font-size: 12.5px;
+  letter-spacing: 0;
+}
+
+.java-progress .set-hint {
+  flex: none;
+  max-width: 46%;
+  overflow-wrap: anywhere;
+}

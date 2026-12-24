@@ -1,9 +1,21 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { api } from "../../api/bridge";
-import { joinJvmArgs, splitJvmArgs, type InstanceSettings } from "../../api/types";
+import {
+  quickPlayTargetLabel,
+  quickPlayTargetPlaceholder,
+  validateQuickPlay,
+} from "../../api/quickPlay";
+import {
+  joinJvmArgs,
+  quickPlayOptions,
+  splitJvmArgs,
+  type InstanceSettings,
+  type QuickPlayType,
+} from "../../api/types";
+import { useI18n } from "../../i18n";
 import { errorText, useAppState } from "../../state/AppState";
-import { Button, Checkbox, Field } from "../../ui";
+import { Button, Checkbox, Field, Select } from "../../ui";
 
 /** 最大内存的可填范围（MB）：0 表示沿用全局设置，其余取值与后端一致。 */
 const MEMORY_MIN = 256;
@@ -35,6 +47,7 @@ export function InstanceSettingsPanel({
   onSaved: () => void;
 }) {
   const { notify } = useAppState();
+  const { t } = useI18n();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [isolation, setIsolation] = useState(true);
@@ -44,6 +57,8 @@ export function InstanceSettingsPanel({
   const [gameArgs, setGameArgs] = useState("");
   const [width, setWidth] = useState("0");
   const [height, setHeight] = useState("0");
+  const [quickPlay, setQuickPlay] = useState<QuickPlayType>("");
+  const [quickTarget, setQuickTarget] = useState("");
 
   const applyForm = useCallback((next: InstanceSettings) => {
     setIsolation(next.version_isolation);
@@ -53,6 +68,8 @@ export function InstanceSettingsPanel({
     setGameArgs(joinJvmArgs(next.game_args ?? []));
     setWidth(String(next.window_width));
     setHeight(String(next.window_height));
+    setQuickPlay(next.quick_play_type);
+    setQuickTarget(next.quick_play_target);
   }, []);
 
   useEffect(() => {
@@ -63,7 +80,7 @@ export function InstanceSettingsPanel({
         const next = await api.getInstanceSettings(instanceId);
         if (alive) applyForm(next);
       } catch (error) {
-        if (alive) notify("error", "读取实例设置失败：" + errorText(error));
+        if (alive) notify("error", t("instance.settings.loadFailed", { error: errorText(error) }));
       } finally {
         if (alive) setLoading(false);
       }
@@ -71,7 +88,7 @@ export function InstanceSettingsPanel({
     return () => {
       alive = false;
     };
-  }, [applyForm, instanceId, notify]);
+  }, [applyForm, instanceId, notify, t]);
 
   const memoryValue = parseCount(memory);
   const memoryValid =
@@ -80,7 +97,8 @@ export function InstanceSettingsPanel({
   const widthValid = widthValue !== null && widthValue <= WINDOW_MAX;
   const heightValue = parseCount(height);
   const heightValid = heightValue !== null && heightValue <= WINDOW_MAX;
-  const valid = memoryValid && widthValid && heightValid;
+  const quickError = validateQuickPlay(quickPlay, quickTarget);
+  const valid = memoryValid && widthValid && heightValid && !quickError;
 
   function resetToInherit(): void {
     applyForm({
@@ -91,6 +109,8 @@ export function InstanceSettingsPanel({
       window_width: 0,
       window_height: 0,
       version_isolation: true,
+      quick_play_type: "",
+      quick_play_target: "",
     });
   }
 
@@ -106,12 +126,14 @@ export function InstanceSettingsPanel({
         window_width: widthValue ?? 0,
         window_height: heightValue ?? 0,
         version_isolation: isolation,
+        quick_play_type: quickPlay,
+        quick_play_target: quickPlay === "" ? "" : quickTarget.trim(),
       };
       await api.saveInstanceSettings(instanceId, next);
-      notify("success", "设置已保存");
+      notify("success", t("instance.settings.saved"));
       onSaved();
     } catch (error) {
-      notify("error", "保存实例设置失败：" + errorText(error));
+      notify("error", t("instance.settings.saveFailed", { error: errorText(error) }));
     } finally {
       setSaving(false);
     }
@@ -120,31 +142,35 @@ export function InstanceSettingsPanel({
   return (
     <section className="panel card inst-settings">
       <header className="inst-settings__head">
-        <h4 className="panel__title">游戏设置</h4>
+        <h4 className="panel__title">{t("instance.tab.settings")}</h4>
         <div className="inst-settings__actions">
-          <Button onClick={resetToInherit}>恢复全局默认</Button>
+          <Button onClick={resetToInherit}>{t("instance.settings.reset")}</Button>
           <Button variant="primary" loading={saving} disabled={!valid} onClick={() => void save()}>
-            保存
+            {t("common.save")}
           </Button>
         </div>
       </header>
 
       <div className="inst-settings__row">
         <div className="inst-settings__text">
-          <span className="inst-settings__title">启用版本隔离</span>
-          <span className="inst-settings__sub">启用后存档与模组使用实例目录</span>
+          <span className="inst-settings__title">{t("instance.settings.isolation")}</span>
+          <span className="inst-settings__sub">{t("instance.settings.isolationHint")}</span>
         </div>
         <Checkbox checked={isolation} disabled={loading} onChange={setIsolation}>
-          启用
+          {t("common.enable")}
         </Checkbox>
       </div>
 
       <Field
-        label="最大内存"
+        label={t("settings.games.maxMemory")}
         row
         invalid={!memoryValid}
-        error={memoryValid ? undefined : "取值范围 " + MEMORY_MIN + "–" + MEMORY_MAX + "，0 表示沿用全局"}
-        hint="单位：MB，0 表示沿用全局"
+        error={
+          memoryValid
+            ? undefined
+            : t("instance.settings.memoryRange", { min: MEMORY_MIN, max: MEMORY_MAX })
+        }
+        hint={t("instance.settings.memoryHint")}
       >
         <input
           type="number"
@@ -157,7 +183,7 @@ export function InstanceSettingsPanel({
         />
       </Field>
 
-      <Field label="Java 路径" row hint="留空则沿用全局设置">
+      <Field label={t("settings.games.javaPath")} row hint={t("instance.settings.inheritHint")}>
         <input
           type="text"
           placeholder="C:\\Program Files\\Java\\jdk-21\\bin\\javaw.exe"
@@ -167,7 +193,42 @@ export function InstanceSettingsPanel({
         />
       </Field>
 
-      <Field label="Java 虚拟机参数" row hint="以空格分隔，留空则沿用全局设置">
+      <div className="inst-settings__row">
+        <div className="inst-settings__text">
+          <span className="inst-settings__title">{t("instance.settings.quickPlay")}</span>
+          <span className="inst-settings__sub">{t("instance.settings.quickPlayHint")}</span>
+        </div>
+        <Select
+          value={quickPlay}
+          options={quickPlayOptions()}
+          disabled={loading}
+          ariaLabel={t("instance.settings.quickPlay")}
+          onChange={(value) => {
+            const next = value as QuickPlayType;
+            setQuickPlay(next);
+            if (next === "") setQuickTarget("");
+          }}
+        />
+      </div>
+
+      {quickPlay !== "" && (
+        <Field
+          label={quickPlayTargetLabel(quickPlay)}
+          row
+          invalid={Boolean(quickError)}
+          error={quickError || undefined}
+        >
+          <input
+            type="text"
+            placeholder={quickPlayTargetPlaceholder(quickPlay)}
+            value={quickTarget}
+            disabled={loading}
+            onChange={(event) => setQuickTarget(event.target.value)}
+          />
+        </Field>
+      )}
+
+      <Field label={t("settings.games.jvmArgs")} row hint={t("instance.settings.argsHint")}>
         <input
           type="text"
           placeholder="-XX:+UseG1GC"
@@ -177,7 +238,7 @@ export function InstanceSettingsPanel({
         />
       </Field>
 
-      <Field label="游戏参数" row hint="以空格分隔，留空则沿用全局设置">
+      <Field label={t("instance.settings.gameArgs")} row hint={t("instance.settings.argsHint")}>
         <input
           type="text"
           placeholder="--demo"
@@ -189,11 +250,11 @@ export function InstanceSettingsPanel({
 
       <div className="inst-settings__pair">
         <Field
-          label="窗口宽度"
+          label={t("instance.settings.width")}
           row
           invalid={!widthValid}
-          error={widthValid ? undefined : "取值范围 0–" + WINDOW_MAX}
-          hint="0 表示默认"
+          error={widthValid ? undefined : t("instance.settings.windowRange", { max: WINDOW_MAX })}
+          hint={t("instance.settings.windowHint")}
         >
           <input
             type="number"
@@ -206,11 +267,11 @@ export function InstanceSettingsPanel({
           />
         </Field>
         <Field
-          label="窗口高度"
+          label={t("instance.settings.height")}
           row
           invalid={!heightValid}
-          error={heightValid ? undefined : "取值范围 0–" + WINDOW_MAX}
-          hint="0 表示默认"
+          error={heightValid ? undefined : t("instance.settings.windowRange", { max: WINDOW_MAX })}
+          hint={t("instance.settings.windowHint")}
         >
           <input
             type="number"

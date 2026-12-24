@@ -10,6 +10,7 @@
  * 这样即使 Go 侧尚未实现，界面也能运行。
  */
 
+import { t } from "../i18n";
 import { createDemoApi } from "./demo";
 import {
   normalizeAuthServers,
@@ -20,6 +21,10 @@ import {
   normalizeInstanceContent,
   normalizeInstanceDetail,
   normalizeInstanceSettings,
+  normalizeJavaDone,
+  normalizeJavaError,
+  normalizeJavaProgress,
+  normalizeJavaRuntimes,
   normalizeLaunchDone,
   normalizeLaunchError,
   normalizeLaunchLog,
@@ -28,7 +33,10 @@ import {
   normalizeMicrosoftLogin,
   normalizeMicrosoftLoginEvent,
   normalizeModpackPreview,
+  normalizeNBTFiles,
+  normalizeNBTNode,
   normalizeSettings,
+  normalizeWorldBackups,
   type Account,
   type AuthServer,
   type ContentKind,
@@ -43,6 +51,11 @@ import {
   type InstanceContent,
   type InstanceDetail,
   type InstanceSettings,
+  type JavaDone,
+  type JavaErrorEvent,
+  type JavaInstallRequest,
+  type JavaProgress,
+  type JavaRuntime,
   type LauncherApi,
   type LaunchDone,
   type LaunchErrorEvent,
@@ -52,7 +65,10 @@ import {
   type MicrosoftLogin,
   type MicrosoftLoginEvent,
   type ModpackPreview,
+  type NBTFileEntry,
+  type NBTNode,
   type Settings,
+  type WorldBackup,
 } from "./types";
 
 /** Wails v2 注入到页面里的两个全局对象。 */
@@ -96,18 +112,21 @@ export const LAUNCH_PROGRESS_EVENT = "launch:progress";
 export const LAUNCH_LOG_EVENT = "launch:log";
 export const LAUNCH_DONE_EVENT = "launch:done";
 export const LAUNCH_ERROR_EVENT = "launch:error";
+export const JAVA_PROGRESS_EVENT = "java:progress";
+export const JAVA_DONE_EVENT = "java:done";
+export const JAVA_ERROR_EVENT = "java:error";
 
 /** 桌面后端：所有调用都转到 `window.go.main.App`。 */
 function createDesktopApi(): LauncherApi {
   function binding(): Record<string, (...args: unknown[]) => Promise<unknown> | unknown> {
     const app = globals()?.go?.main?.App;
-    if (!app) throw new Error("Wails 后端尚未就绪");
+    if (!app) throw new Error(t("bridge.notReady"));
     return app;
   }
 
   async function call<T>(name: string, ...args: unknown[]): Promise<T> {
     const fn = binding()[name];
-    if (typeof fn !== "function") throw new Error("后端方法 " + name + " 不存在");
+    if (typeof fn !== "function") throw new Error(t("bridge.methodMissing", { name }));
     return (await fn(...args)) as T;
   }
 
@@ -262,6 +281,47 @@ function createDesktopApi(): LauncherApi {
     deleteContent: (instanceId, kind: ContentKind, fileName) =>
       call<void>("DeleteContent", instanceId, kind, fileName),
 
+    // 存档备份：三个返回路径的绑定都要求「一定是字符串」，空串表示没有结果
+    async backupWorld(instanceId: string, world: string): Promise<string> {
+      const value = await call<string>("BackupWorld", instanceId, world);
+      return typeof value === "string" ? value : "";
+    },
+
+    listWorldBackups: async (instanceId: string): Promise<WorldBackup[]> =>
+      normalizeWorldBackups(await call("ListWorldBackups", instanceId)),
+
+    async restoreWorldBackup(instanceId: string, backupPath: string): Promise<string> {
+      const value = await call<string>("RestoreWorldBackup", instanceId, backupPath);
+      return typeof value === "string" ? value : "";
+    },
+
+    deleteWorldBackup: (instanceId, backupPath) =>
+      call<void>("DeleteWorldBackup", instanceId, backupPath),
+
+    updateModpack: (instanceId) => call<void>("UpdateModpack", instanceId),
+
+    listNBTFiles: async (instanceId: string): Promise<NBTFileEntry[]> =>
+      normalizeNBTFiles(await call("ListNBTFiles", instanceId)),
+
+    readNBTFile: async (instanceId: string, relativePath: string): Promise<NBTNode> =>
+      normalizeNBTNode(await call("ReadNBTFile", instanceId, relativePath)),
+
+    writeNBTFile: (instanceId, relativePath, root) =>
+      call<void>("WriteNBTFile", instanceId, relativePath, root),
+
+    listJavaRuntimes: async (): Promise<JavaRuntime[]> =>
+      normalizeJavaRuntimes(await call("ListJavaRuntimes")),
+
+    installJava: (request: JavaInstallRequest) => call<void>("InstallJava", request),
+
+    cancelJavaInstall: (major) => call<void>("CancelJavaInstall", major),
+
+    addJavaPath: (path) => call<void>("AddJavaPath", path),
+
+    removeJava: (path) => call<void>("RemoveJava", path),
+
+    openJavaFolder: () => call<void>("OpenJavaFolder"),
+
     launchInstance: (instanceId) => call<void>("LaunchInstance", instanceId),
 
     testGame: (instanceId) => call<void>("TestGame", instanceId),
@@ -359,6 +419,16 @@ function createDesktopApi(): LauncherApi {
 
     onLaunchError: eventChannel<LaunchErrorEvent>(LAUNCH_ERROR_EVENT, (payload) =>
       normalizeLaunchError(payload),
+    ),
+
+    onJavaProgress: eventChannel<JavaProgress>(JAVA_PROGRESS_EVENT, (payload) =>
+      normalizeJavaProgress(payload),
+    ),
+
+    onJavaDone: eventChannel<JavaDone>(JAVA_DONE_EVENT, (payload) => normalizeJavaDone(payload)),
+
+    onJavaError: eventChannel<JavaErrorEvent>(JAVA_ERROR_EVENT, (payload) =>
+      normalizeJavaError(payload),
     ),
 
     windowMinimise() {

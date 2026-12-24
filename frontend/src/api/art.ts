@@ -9,6 +9,7 @@
  * **不含 HMCL 的启动器 logo** —— 标题栏图标用弥音 Q 版。
  */
 
+import { t, type MessageKey } from "../i18n";
 import {
   BACKGROUND_CUSTOM,
   BACKGROUND_MIYIN,
@@ -37,7 +38,6 @@ export const SPLASH_VIDEO = "/splash.mp4";
 /** 背景池里的一张图片。 */
 export interface BackgroundOption {
   id: BackgroundPoolId;
-  label: string;
   /** 图片地址（`public/` 下的绝对路径）。 */
   url: string;
 }
@@ -49,20 +49,34 @@ export interface BackgroundOption {
  * `custom`（用户自选图片），以及默认的 `random`（每次启动从本池随机选取一张）。
  */
 export const BACKGROUND_POOL: BackgroundOption[] = [
-  { id: "miyin-snow", label: "弥音 · 雪", url: "/backgrounds/miyin-snow.jpg" },
-  { id: "miyin-mc", label: "弥音 · 方块", url: "/backgrounds/miyin-mc.jpg" },
-  { id: "miyin-smile", label: "弥音 · 微笑", url: "/backgrounds/miyin-smile.jpg" },
-  { id: "wallpaper-2015", label: "HMCL 壁纸 · 2015", url: "/art/wallpapers/2015-06-22.jpg" },
-  { id: "wallpaper-2016", label: "HMCL 壁纸 · 2016", url: "/art/wallpapers/2016-02-25.jpg" },
-  { id: "wallpaper-2021", label: "HMCL 壁纸 · 2021", url: "/art/wallpapers/2021-08-26.jpg" },
-  { id: "melody-1", label: "忘却的旋律 · 1", url: "/backgrounds/melody-1.jpg" },
-  { id: "melody-2", label: "忘却的旋律 · 2", url: "/backgrounds/melody-2.jpg" },
-  { id: "melody-3", label: "忘却的旋律 · 3", url: "/backgrounds/melody-3.jpg" },
-  { id: "melody-4", label: "忘却的旋律 · 4", url: "/backgrounds/melody-4.jpg" },
+  { id: "miyin-snow", url: "/backgrounds/miyin-snow.jpg" },
+  { id: "miyin-mc", url: "/backgrounds/miyin-mc.jpg" },
+  { id: "miyin-smile", url: "/backgrounds/miyin-smile.jpg" },
+  { id: "wallpaper-2015", url: "/art/wallpapers/2015-06-22.jpg" },
+  { id: "wallpaper-2016", url: "/art/wallpapers/2016-02-25.jpg" },
+  { id: "wallpaper-2021", url: "/art/wallpapers/2021-08-26.jpg" },
+  { id: "melody-1", url: "/backgrounds/melody-1.jpg" },
+  { id: "melody-2", url: "/backgrounds/melody-2.jpg" },
+  { id: "melody-3", url: "/backgrounds/melody-3.jpg" },
+  { id: "melody-4", url: "/backgrounds/melody-4.jpg" },
 ];
 
 /** 背景池内的图片数量（`random` 从这些条目中选取）。 */
 export const BACKGROUND_POOL_SIZE = BACKGROUND_POOL.length;
+
+/** 背景池 id → 文案键。 */
+const BACKGROUND_LABEL_KEYS: Record<BackgroundPoolId, MessageKey> = {
+  "miyin-snow": "art.background.miyin-snow",
+  "miyin-mc": "art.background.miyin-mc",
+  "miyin-smile": "art.background.miyin-smile",
+  "wallpaper-2015": "art.background.wallpaper-2015",
+  "wallpaper-2016": "art.background.wallpaper-2016",
+  "wallpaper-2021": "art.background.wallpaper-2021",
+  "melody-1": "art.background.melody-1",
+  "melody-2": "art.background.melody-2",
+  "melody-3": "art.background.melody-3",
+  "melody-4": "art.background.melody-4",
+};
 
 /** 背景池 id → 条目；不在池里返回 `null`。 */
 export function poolBackground(id: string): BackgroundOption | null {
@@ -79,12 +93,13 @@ export function backgroundUrl(id: string): string | null {
   return poolBackground(id)?.url ?? null;
 }
 
-/** 背景标识 → 中文名（无法识别时按「随机」显示）。 */
+/** 背景标识 → 显示名（无法识别时按「随机」显示）。 */
 export function backgroundLabel(id: string): string {
-  if (id === BACKGROUND_RANDOM) return "随机";
-  if (id === BACKGROUND_MIYIN) return "弥音 · 星海（渐变）";
-  if (id === BACKGROUND_CUSTOM) return "自定义图片";
-  return poolBackground(id)?.label ?? "随机";
+  if (id === BACKGROUND_RANDOM) return t("art.background.random");
+  if (id === BACKGROUND_MIYIN) return t("art.background.miyin");
+  if (id === BACKGROUND_CUSTOM) return t("art.background.custom");
+  const option = poolBackground(id);
+  return option ? t(BACKGROUND_LABEL_KEYS[option.id]) : t("art.background.random");
 }
 
 /**
@@ -116,9 +131,8 @@ const LOADER_ICONS: Record<string, string> = {
   cleanroom: "/art/loaders/cleanroom@2x.png",
 };
 
-/** 加载器标识 → 中文名。 */
+/** 加载器标识 → 显示名（专有名词不翻译，原版取字典）。 */
 const LOADER_LABELS: Record<string, string> = {
-  vanilla: "原版",
   forge: "Forge",
   neoforge: "NeoForge",
   fabric: "Fabric",
@@ -138,7 +152,8 @@ export function loaderIcon(loader: string): string | null {
 /** 加载器显示名。 */
 export function loaderLabel(loader: string): string {
   const key = loader.trim().toLowerCase();
-  return LOADER_LABELS[key] ?? (key ? loader : "未知加载器");
+  if (key === "vanilla") return t("art.loader.vanilla");
+  return LOADER_LABELS[key] ?? (key ? loader : t("art.loader.unknown"));
 }
 
 /** 装饰图（下载页 / 空状态的占位）。 */

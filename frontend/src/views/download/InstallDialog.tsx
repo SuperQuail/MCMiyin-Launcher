@@ -14,6 +14,7 @@ import {
 import { VANILLA_LOADER, validateInstanceName } from "../../api/instances";
 import type { LoaderOption } from "../../api/types";
 import { gameKindLabel } from "../../api/versions";
+import { useI18n } from "../../i18n";
 import { errorText, useAppState } from "../../state/AppState";
 import { Button, Field, Select, Sheet } from "../../ui";
 import { InstallErrorSheet } from "./InstallErrorSheet";
@@ -144,6 +145,7 @@ function useInstallForm(version: string | null, active: boolean) {
  */
 export function InstallDialog() {
   const app = useAppState();
+  const { t } = useI18n();
   const { installDialog: dialog, install, closeInstallDialog, acknowledgeInstall } = app;
   const version = dialog?.versionId ?? null;
   const task = version && install && install.versionId === version ? install : null;
@@ -168,7 +170,7 @@ export function InstallDialog() {
     return (
       <Sheet
         className="install-sheet"
-        title={"正在安装 " + (dialog?.label ?? version)}
+        title={dialog?.title ?? t("install.dialog.installing", { label: dialog?.label ?? version })}
         onClose={closeInstallDialog}
         // 安装中点击遮罩不关闭弹窗（避免误触后看不到进度），仅「取消」按钮执行取消
         dismissOnBackdrop={false}
@@ -179,7 +181,7 @@ export function InstallDialog() {
               void app.cancelInstall();
             }}
           >
-            取消
+            {t("common.cancel")}
           </Button>
         }
       >
@@ -189,25 +191,25 @@ export function InstallDialog() {
   }
 
   const loaderOptions = form.loading
-    ? [{ value: VANILLA_LOADER, label: "加载中…" }]
+    ? [{ value: VANILLA_LOADER, label: t("install.dialog.loading") }]
     : form.loadError
-      ? [{ value: VANILLA_LOADER, label: "加载失败" }]
+      ? [{ value: VANILLA_LOADER, label: t("install.dialog.loadFailed") }]
       : form.options;
 
   return (
     <Sheet
-      title="安装"
+      title={t("install.dialog.title")}
       onClose={closeInstallDialog}
       actions={
         <>
-          <Button onClick={closeInstallDialog}>取消</Button>
+          <Button onClick={closeInstallDialog}>{t("common.cancel")}</Button>
           <Button
             variant="primary"
             loading={form.busy}
             disabled={Boolean(form.nameError) || installBusy}
             onClick={() => void form.submit()}
           >
-            开始安装
+            {t("install.dialog.start")}
           </Button>
         </>
       }
@@ -219,18 +221,18 @@ export function InstallDialog() {
         </p>
 
         <div className="install-form__row">
-          <span className="install-form__label">加载器</span>
+          <span className="install-form__label">{t("content.loader")}</span>
           <div className="install-form__control">
             <Select
               value={form.loader}
               options={loaderOptions}
               disabled={form.loading || Boolean(form.loadError)}
-              ariaLabel="加载器"
+              ariaLabel={t("content.loader")}
               onChange={form.changeLoader}
             />
             {form.loadError && (
               <Button variant="text" onClick={() => void form.retry()}>
-                重试
+                {t("common.retry")}
               </Button>
             )}
           </div>
@@ -238,13 +240,13 @@ export function InstallDialog() {
 
         {needsLoaderVersion(form.loader) && (
           <div className="install-form__row">
-            <span className="install-form__label">加载器版本</span>
+            <span className="install-form__label">{t("install.dialog.loaderVersion")}</span>
             <div className="install-form__control">
               <Select
                 value={form.loaderVersion}
                 options={form.versions.map((item) => ({ value: item, label: item }))}
                 disabled={form.loading || form.versions.length === 0}
-                ariaLabel="加载器版本"
+                ariaLabel={t("install.dialog.loaderVersion")}
                 onChange={form.setLoaderVersion}
               />
             </div>
@@ -253,19 +255,19 @@ export function InstallDialog() {
 
         {supportsOptifine(form.loader) && form.optifineAvailable && (
           <div className="install-form__row">
-            <span className="install-form__label">OptiFine 版本</span>
+            <span className="install-form__label">{t("install.dialog.optifine")}</span>
             <div className="install-form__control">
               <Select
                 value={form.optifine}
                 options={form.optifineChoices}
-                ariaLabel="OptiFine 版本"
+                ariaLabel={t("install.dialog.optifine")}
                 onChange={form.changeOptifine}
               />
             </div>
           </div>
         )}
 
-        <Field label="实例名称" error={form.nameError || undefined} wide>
+        <Field label={t("common.instanceName")} error={form.nameError || undefined} wide>
           <input
             type="text"
             value={form.name}

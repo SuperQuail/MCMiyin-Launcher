@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import type { AuthServer } from "../../api/types";
+import { useI18n } from "../../i18n";
 import { errorText, useAppState } from "../../state/AppState";
 import { Button, Field, Select, Sheet } from "../../ui";
 
@@ -13,6 +14,7 @@ import { Button, Field, Select, Sheet } from "../../ui";
  */
 export function AuthlibLoginSheet({ onClose }: { onClose: () => void }) {
   const app = useAppState();
+  const { t } = useI18n();
   const [servers, setServers] = useState<AuthServer[]>([]);
   const [serverUrl, setServerUrl] = useState("");
   const [loading, setLoading] = useState(false);
@@ -82,15 +84,15 @@ export function AuthlibLoginSheet({ onClose }: { onClose: () => void }) {
   async function submit(): Promise<void> {
     if (busy) return;
     if (!serverUrl) {
-      setError("请选择认证服务器");
+      setError(t("accounts.authlib.serverRequired"));
       return;
     }
     if (!username.trim()) {
-      setError("请输入用户名");
+      setError(t("accounts.authlib.usernameRequired"));
       return;
     }
     if (!password) {
-      setError("请输入密码");
+      setError(t("accounts.authlib.passwordRequired"));
       return;
     }
     setBusy(true);
@@ -108,26 +110,26 @@ export function AuthlibLoginSheet({ onClose }: { onClose: () => void }) {
   return (
     <Sheet
       className="authlib-sheet"
-      title="外置登录"
+      title={t("accounts.authlib.title")}
       onClose={onClose}
       actions={
         <>
-          <Button onClick={onClose}>取消</Button>
+          <Button onClick={onClose}>{t("common.cancel")}</Button>
           <Button variant="primary" loading={busy} onClick={() => void submit()}>
-            登录
+            {t("accounts.authlib.login")}
           </Button>
         </>
       }
     >
       <div className="authlib-form">
         <div className="authlib-form__row">
-          <span className="authlib-form__label">认证服务器</span>
+          <span className="authlib-form__label">{t("accounts.authlib.server")}</span>
           <div className="authlib-form__control">
             <Select
               value={serverUrl}
               options={servers.map((item) => ({ value: item.url, label: item.name || item.url }))}
               disabled={loading || servers.length === 0}
-              ariaLabel="认证服务器"
+              ariaLabel={t("accounts.authlib.server")}
               onChange={setServerUrl}
             />
             <Button
@@ -135,13 +137,13 @@ export function AuthlibLoginSheet({ onClose }: { onClose: () => void }) {
               disabled={!serverUrl || serverBusy}
               onClick={() => void removeServer()}
             >
-              删除
+              {t("common.delete")}
             </Button>
           </div>
         </div>
 
         <div className="authlib-form__row">
-          <span className="authlib-form__label">添加服务器</span>
+          <span className="authlib-form__label">{t("accounts.authlib.addServer")}</span>
           <div className="authlib-form__control">
             <Field>
               <input
@@ -155,12 +157,12 @@ export function AuthlibLoginSheet({ onClose }: { onClose: () => void }) {
               />
             </Field>
             <Button variant="tonal" loading={serverBusy} disabled={!addUrl.trim()} onClick={() => void addServer()}>
-              添加
+              {t("common.add")}
             </Button>
           </div>
         </div>
 
-        <Field label="用户名" wide>
+        <Field label={t("accounts.authlib.username")} wide>
           <input
             type="text"
             value={username}
@@ -172,7 +174,7 @@ export function AuthlibLoginSheet({ onClose }: { onClose: () => void }) {
           />
         </Field>
 
-        <Field label="密码" wide>
+        <Field label={t("accounts.authlib.password")} wide>
           <input
             type="password"
             value={password}

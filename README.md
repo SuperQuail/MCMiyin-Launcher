@@ -10,10 +10,12 @@
 
 | 里程碑 | 内容 | 状态 |
 | --- | --- | --- |
-| M5 | 加载器、微软账号与内容管理 | 已完成（剩余项见 PLAN） |
-| M6 | 完善与发布（Java 自动下载、多语言、打包准备） | 待实现 |
+| M5 | 加载器、微软账号与内容管理 | 已完成 |
+| M6 | 启动调优、Java 自动下载与管理、中英文切换、NBT 编辑、下载对齐、跨平台构建 | 主要功能已完成（剩余项见 PLAN） |
 
-当前代码包含：**更新引擎**（`internal/update`）、**配置与实例管理**（`internal/config`、`internal/game`、`internal/instance`）、**账号**（离线、微软、外置登录，`internal/auth`）、**多线程下载器与原版安装**（`internal/download`、`internal/install`）、**加载器安装**（`internal/modloader`）、**整合包**（`internal/modpack`）、**远程内容浏览**（`internal/content`）、**启动**（`internal/java`、`internal/launch`）、**前端外壳**（`frontend/`）、**QuailEgg 版本管理与 CI / 发布流水线**（`.quailegg.toml`、`.changes/`、`.github/workflows/`）。
+当前代码包含：**更新引擎**（`internal/update`）、**配置与实例管理**（`internal/config`、`internal/game`、`internal/instance`）、**账号**（离线、微软、外置登录，`internal/auth`）、**多线程下载器与原版安装**（`internal/download`、`internal/install`）、**加载器安装**（`internal/modloader`）、**整合包**（`internal/modpack`）、**远程内容浏览**（`internal/content`）、**Java 管理**（`internal/java`）、**NBT 读写**（`internal/nbt`）、**启动**（`internal/launch`）、**前端外壳与中英文界面**（`frontend/`）、**QuailEgg 版本管理与 CI / 发布流水线**（`.quailegg.toml`、`.changes/`、`.github/workflows/`）。
+
+支持 Windows、Linux 与 macOS：本地构建当前平台，Linux / macOS 的发布包由 GitHub Actions 原生 runner 构建（见 [docs/BUILD.md](docs/BUILD.md)）。
 
 > 后续计划见 [docs/PLAN.md](docs/PLAN.md)，包含待实现功能、验收标准与风险。
 >
@@ -44,7 +46,7 @@
 
 ## 从源码构建
 
-需要：**Go 1.27**、**Node 24**、**pnpm 11**、**Wails v2 CLI**（`github.com/wailsapp/wails/v2/cmd/wails@v2.17.4`）。
+需要：**Go 1.27**、**Node 24**、**pnpm 11**、**Wails v2 CLI**（`github.com/wailsapp/wails/v2/cmd/wails@v2.17.4`）。各平台依赖、命令与发布产物见 [docs/BUILD.md](docs/BUILD.md)。
 
 ```bash
 # 1. 前端产物（main.go 里是 //go:embed all:frontend/dist，必须先构建出来）
@@ -69,12 +71,12 @@ pnpm -C frontend test             # 前端（vitest）
 ```text
 MinecraftMiYinLauncher/
 ├─ .github/workflows/
-│  ├─ ci.yml                 # push/PR 到 main：后端测试、前端构建测试、Windows 完整构建
-│  ├─ qegg-release.yml       # QuailEgg 发布流水线：plan / build-windows / version / publish
+│  ├─ ci.yml                 # push/PR 到 main：多平台后端测试、前端构建测试、Windows / Linux / macOS 完整构建
+│  ├─ qegg-release.yml       # QuailEgg 发布流水线：plan / build-windows / build-linux / build-macos / version / publish
 │  ├─ qegg-pr.yml            # PR 上执行 qegg check 与发布计划预览
 │  ├─ qegg-pr-comment.yml    # 把发布计划回写到 PR 评论
 │  └─ qegg-status.yml        # 手动查看 QuailEgg 状态
-├─ .quailegg.toml            # QuailEgg 版本与发布配置（Windows 绿色版构建步骤也在其中）
+├─ .quailegg.toml            # QuailEgg 版本与发布配置（Windows / Linux / macOS 构建步骤）
 ├─ .changes/                 # 变更记录（每条用户可见改动一个 md）
 ├─ AGENTS.md                 # 开发约定（复刻 HMCL 总约定 + 项目特定要求）
 ├─ docs/PLAN.md              # 后续开发计划（待实现功能、验收标准、风险）
@@ -82,8 +84,11 @@ MinecraftMiYinLauncher/
 ├─ docs/LAUNCH.md            # 启动系统设计（internal/java + internal/launch）
 ├─ docs/ALIGNMENT.md         # 与 HMCL 的对齐检查（已补齐的缺漏与保留差异）
 ├─ docs/M5.md                # M5 契约（加载器、实例、账号、整合包、远程内容）
+├─ docs/M6.md                # M6 契约（下载对齐、Java 管理与 NBT）
+├─ docs/BUILD.md             # 各平台构建与发布说明
 ├─ main.go                   # Wails 入口
 ├─ app.go                    # 绑定层：把 internal/* 暴露给前端
+├─ app_m6.go                 # M6 绑定：Java 管理、NBT、下载缓存接线
 ├─ wails.json                # Wails 配置（产物名 MCMiyin-Launcher）
 ├─ go.mod
 ├─ internal/
@@ -95,18 +100,17 @@ MinecraftMiYinLauncher/
 │  ├─ download/              # 多线程分片下载引擎（断点续传、重试、sha1 校验）
 │  ├─ install/               # 安装流水线（原版、加载器、文件补全）
 │  ├─ modloader/             # 加载器元数据（Fabric/Quilt/LegacyFabric/Forge/NeoForge）
-│  ├─ instance/              # 实例操作、独立设置、内容扫描与 NBT 读取
-│  ├─ modpack/               # 整合包导入导出（mrpack / CurseForge / MultiMC）
+│  ├─ instance/              # 实例操作、独立设置、世界备份、内容扫描与 NBT 读取
+│  ├─ modpack/               # 整合包导入导出与更新（mrpack / CurseForge / MultiMC）
 │  ├─ content/               # 远程内容浏览（Modrinth / CurseForge）
-│  ├─ java/                  # Java 探测与选择
-│  └─ launch/                # 启动装配、进程与日志、崩溃分析、启动脚本
+│  ├─ java/                  # Java 探测、Adoptium 下载与管理
+│  ├─ nbt/                   # NBT 读写
+│  └─ launch/                # 启动装配（调优参数、快速进入）、进程与日志、崩溃分析、启动脚本
 ├─ frontend/                 # React 18 + TypeScript + Vite
 │  ├─ src/                   # api / ui 控件层 / styles / app 外壳 / state / views
 │  └─ public/                # 弥音立绘、自定义指针、背景池（backgrounds/）与开屏动画
 └─ reference/                # 本地 HMCL 只读参考，已 .gitignore，不入库
 ```
-
-规划中的包见 `docs/PLAN.md`（M6：Java 自动下载等）。
 
 ## 发布方式（QuailEgg）
 
@@ -114,7 +118,7 @@ MinecraftMiYinLauncher/
 
 1. 每个用户可见的改动在 `.changes/` 里放一条记录（`qegg commit` 可自动生成）；`frontend`（npm）与 Go 模块共用同一版本号（`version_scope = "shared"`），标签为 `vX.Y.Z`。
 2. 合入 `main` 后，`qegg-release.yml` 先执行 `plan`：有待发布记录时自动准备版本并开一个发布 PR（`chore(release): vX.Y.Z`）。
-3. 合并发布 PR 后，`publish` 阶段在 Windows 上构建绿色版并创建 GitHub Release，上传 `MCMiyin-Launcher-<version>-win64.zip`。预发行用 `qegg pre` 进入 alpha / beta / rc 通道，对应 tag 带后缀并标记为 prerelease，而启动器默认只接收正式版。
+3. 合并发布 PR 后，`publish` 阶段在 Windows、Linux、macOS 三个原生 runner 上构建并创建 GitHub Release，上传 `MCMiyin-Launcher-<version>-win64.zip`、`MCMiyin-Launcher-<version>-linux-x64.tar.gz` 与 `MCMiyin-Launcher-<version>-macos-universal.zip`。预发行用 `qegg pre` 进入 alpha / beta / rc 通道，对应 tag 带后缀并标记为 prerelease，而启动器默认只接收正式版。
 
 本地常用命令（qegg ≥ 0.15.0）：
 

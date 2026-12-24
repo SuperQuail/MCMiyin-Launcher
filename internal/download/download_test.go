@@ -448,7 +448,9 @@ func TestFetchResumeAfterInterrupt(t *testing.T) {
 // 否则后续分片续传会按过期进度跳过尚未写入的区间（用户中途切换「多线程」开关时
 // 会出现这种组合）。
 func TestFetchSingleStreamInvalidatesStaleSidecar(t *testing.T) {
-	data := randomBytes(1 << 20)
+	// 分片数（8 个）多于线程数（4 个）：第一批分片完成后还剩一半没下，这段时间里
+	// sidecar 一定存在且下载尚未结束，测试才能稳定地「观察到 sidecar 再取消」。
+	data := randomBytes(2 << 20)
 	srv := newTestServer(t, data, true)
 	// 限速：分片阶段要慢到能在「下完之前」观察到 sidecar（下完 sidecar 就被清掉了）。
 	srv.rate = 512 << 10
@@ -682,7 +684,7 @@ func TestFetchReadIdleTimeout(t *testing.T) {
 	}))
 	defer stall.Close()
 
-	eng := newEngine(Settings{Enabled: true, Threads: 2, ChunkSize: 256 << 10, Retries: 0}, nil)
+	eng := newEngine(Settings{Enabled: true, Threads: 2, ChunkSize: 256 << 10, Retries: 0}, nil, nil)
 	eng.readTimeout = 100 * time.Millisecond
 
 	dest := filepath.Join(t.TempDir(), "stalled.bin")

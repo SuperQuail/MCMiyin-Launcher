@@ -33,6 +33,7 @@ registries = ["go"]
 name = "windows"
 runner = "windows-latest"
 timeout_minutes = 60
+artifacts = ["MCMiyin-Launcher-*-win64.zip"]
 yaml = """
 - uses: actions/checkout@v4
   with: { fetch-depth: 0 }
@@ -85,7 +86,112 @@ yaml = """
     path: |
       MCMiyin-Launcher-*-win64.zip
 """
-artifacts = ["MCMiyin-Launcher-*-win64.zip"]
+
+[[release.build]]
+name = "linux"
+runner = "ubuntu-22.04"
+timeout_minutes = 60
+artifacts = ["MCMiyin-Launcher-*-linux-x64.tar.gz"]
+yaml = """
+- uses: actions/checkout@v4
+  with: { fetch-depth: 0 }
+- name: 安装系统依赖
+  run: |
+    sudo apt-get update
+    sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.0-dev
+- uses: actions/setup-go@v5
+  with:
+    go-version-file: go.mod
+    cache: true
+- uses: pnpm/action-setup@v4
+  with:
+    version: 11
+- uses: actions/setup-node@v4
+  with:
+    node-version: 24
+    cache: pnpm
+    cache-dependency-path: frontend/pnpm-lock.yaml
+- name: 安装 Wails CLI
+  run: |
+    go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.4
+    echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+- name: 前端产物
+  run: |
+    pnpm -C frontend install --frozen-lockfile
+    pnpm -C frontend build
+- name: 构建 release
+  run: |
+    version="$(node -p "require('./frontend/package.json').version")"
+    if [ -z "$version" ]; then echo "frontend/package.json 缺少 version" >&2; exit 1; fi
+    wails build -clean -skipbindings -platform linux/amd64 -ldflags "-s -w -X github.com/SuperQuail/MCMiyin-Launcher/internal/version.Version=$version"
+- name: 打包绿色版
+  run: |
+    version="$(node -p "require('./frontend/package.json').version")"
+    stage="MCMiyin-Launcher-$version-linux-x64"
+    mkdir -p "$stage"
+    cp build/bin/MCMiyin-Launcher "$stage/"
+    chmod +x "$stage/MCMiyin-Launcher"
+    cp docs/PLAN.md "$stage/"
+    tar -czf "$stage.tar.gz" "$stage"
+    echo "打包完成: $stage.tar.gz ($version)"
+- uses: actions/upload-artifact@v4
+  with:
+    name: qegg-assets-linux
+    if-no-files-found: error
+    path: |
+      MCMiyin-Launcher-*-linux-x64.tar.gz
+"""
+
+[[release.build]]
+name = "macos"
+runner = "macos-latest"
+timeout_minutes = 60
+artifacts = ["MCMiyin-Launcher-*-macos-universal.zip"]
+yaml = """
+- uses: actions/checkout@v4
+  with: { fetch-depth: 0 }
+- uses: actions/setup-go@v5
+  with:
+    go-version-file: go.mod
+    cache: true
+- uses: pnpm/action-setup@v4
+  with:
+    version: 11
+- uses: actions/setup-node@v4
+  with:
+    node-version: 24
+    cache: pnpm
+    cache-dependency-path: frontend/pnpm-lock.yaml
+- name: 安装 Wails CLI
+  run: |
+    go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.4
+    echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+- name: 前端产物
+  run: |
+    pnpm -C frontend install --frozen-lockfile
+    pnpm -C frontend build
+- name: 构建 release
+  run: |
+    version="$(node -p "require('./frontend/package.json').version")"
+    if [ -z "$version" ]; then echo "frontend/package.json 缺少 version" >&2; exit 1; fi
+    wails build -clean -skipbindings -platform darwin/universal -ldflags "-s -w -X github.com/SuperQuail/MCMiyin-Launcher/internal/version.Version=$version"
+- name: 打包应用
+  run: |
+    version="$(node -p "require('./frontend/package.json').version")"
+    stage="MCMiyin-Launcher-$version-macos-universal"
+    mkdir -p "$stage"
+    cp -R build/bin/MCMiyin-Launcher.app "$stage/"
+    cp docs/PLAN.md "$stage/"
+    ditto -c -k --sequesterRsrc --keepParent "$stage" "$stage.zip"
+    echo "打包完成: $stage.zip ($version)"
+- uses: actions/upload-artifact@v4
+  with:
+    name: qegg-assets-macos
+    if-no-files-found: error
+    path: |
+      MCMiyin-Launcher-*-macos-universal.zip
+"""
+
 
 [packages."npm@minecraft-miyin-launcher-ui"]
 name = "minecraft-miyin-launcher-ui"

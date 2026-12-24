@@ -212,10 +212,11 @@ type environment struct {
 // hostEnvironment 返回当前运行平台的环境。
 func hostEnvironment(features map[string]bool) environment {
 	return environment{
-		OS:       hostOS(),
-		Arch:     hostArch(),
-		Bits:     hostArchBits(),
-		Features: features,
+		OS:        hostOS(),
+		Arch:      hostArch(),
+		Bits:      hostArchBits(),
+		OSVersion: systemVersionOf(),
+		Features:  features,
 	}
 }
 

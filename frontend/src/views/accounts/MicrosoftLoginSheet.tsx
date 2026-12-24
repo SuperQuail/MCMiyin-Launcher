@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api } from "../../api/bridge";
 import type { MicrosoftLogin } from "../../api/types";
+import { useI18n } from "../../i18n";
 import { errorText, useAppState } from "../../state/AppState";
 import { Button, Progress, Sheet } from "../../ui";
 
@@ -14,6 +15,7 @@ import { Button, Progress, Sheet } from "../../ui";
  */
 export function MicrosoftLoginSheet({ onClose }: { onClose: () => void }) {
   const app = useAppState();
+  const { t } = useI18n();
   const [login, setLogin] = useState<MicrosoftLogin | null>(null);
   const [error, setError] = useState("");
   const [starting, setStarting] = useState(false);
@@ -44,7 +46,7 @@ export function MicrosoftLoginSheet({ onClose }: { onClose: () => void }) {
         onClose();
         return;
       }
-      setError(event.error || "登录失败");
+      setError(event.error || t("accounts.microsoft.failed"));
     });
     return () => {
       off();
@@ -59,17 +61,17 @@ export function MicrosoftLoginSheet({ onClose }: { onClose: () => void }) {
   return (
     <Sheet
       className="mslogin-sheet"
-      title="微软登录"
+      title={t("accounts.microsoft.title")}
       onClose={onClose}
       actions={
         <>
           {error && (
             <Button variant="tonal" loading={starting} onClick={() => void start()}>
-              重试
+              {t("common.retry")}
             </Button>
           )}
           <Button variant="primary" onClick={onClose}>
-            关闭
+            {t("common.close")}
           </Button>
         </>
       }
@@ -77,7 +79,7 @@ export function MicrosoftLoginSheet({ onClose }: { onClose: () => void }) {
       {error ? (
         <>
           <p className="mslogin__error">{error}</p>
-          <p className="mslogin__hint">可在「启动器设置 → 账号」中配置微软登录客户端 ID。</p>
+          <p className="mslogin__hint">{t("accounts.microsoft.clientIdHint")}</p>
         </>
       ) : starting && !login ? (
         <div className="mslogin__wait">
@@ -85,7 +87,7 @@ export function MicrosoftLoginSheet({ onClose }: { onClose: () => void }) {
         </div>
       ) : login ? (
         <>
-          <p className="mslogin__hint">在浏览器中打开登录页面并输入以下验证码。</p>
+          <p className="mslogin__hint">{t("accounts.microsoft.instructions")}</p>
           <p className="mslogin__code" title={login.user_code}>
             {login.user_code}
           </p>
@@ -95,10 +97,10 @@ export function MicrosoftLoginSheet({ onClose }: { onClose: () => void }) {
           <div className="mslogin__wait">
             <Progress value={null} />
           </div>
-          <p className="mslogin__status">等待浏览器完成登录…</p>
+          <p className="mslogin__status">{t("accounts.microsoft.waiting")}</p>
           <div className="mslogin__actions">
             <Button variant="tonal" onClick={() => void app.openUrl(login.verification_uri)}>
-              打开登录页面
+              {t("accounts.microsoft.open")}
             </Button>
           </div>
         </>

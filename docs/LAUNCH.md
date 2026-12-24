@@ -198,25 +198,47 @@ type MissingFilesError struct{ Items []string }
 
 ## 4. 参数装配（internal/launch/args.go）
 
+启动相关的全局设置在 `settings.json` 里：`language`（界面语言，缺省 `zh-CN`）与 `launch` 段——
+`tuning`（调优，缺省 true）、`min_memory_mb`、`metaspace_mb`、`pre_command`、`post_command`、
+`process_priority`（`normal` | `below_normal` | `low` | `high`，缺省 `normal`）、`use_javaw`
+（缺省 true）。`Normalize` 会校验取值范围：初始内存 0 或 128–65536 且不超过最大内存、
+元空间 0 或 16–4096、优先级与语言取值非法时回退默认。布尔项缺省 true 由「先填默认值再覆盖
+JSON」保住，手工改坏的 `settings.json` 不会把非法值带进启动参数。
+
 顺序对齐 HMCL `DefaultLauncher.generateCommandLine` 的主干：
 
 ```text
 java
 ├─ -Xmx<MaxMemoryMB>m                      （合并后的 MaxMemoryMB；<=0 用 2048）
+├─ -Xms<MinMemoryMB>m                      （设置里的初始内存；未设置时不加）
+├─ -XX:MetaspaceSize=<MB>m                 （设置里的元空间；Java 8 之前写 -XX:PermSize=）
 ├─ 用户附加 JVM 参数                        （合并后的 JVMArgs，原样追加）
 ├─ -javaagent:<路径>                        （JavaAgents，authlib-injector 等代理包）
 ├─ -Djava.library.path=<natives>           ┐
-├─ -Dminecraft.launcher.brand=MCMiyin-Launcher │ 版本 JSON 的 arguments.jvm 里已经写了同名参数就不重复
-├─ -Dminecraft.launcher.version=<version>  │
+├─ -Dminecraft.launcher.brand=MCMiyin-Launcher │
+├─ -Dminecraft.launcher.version=<version>  │ 版本 JSON 的 arguments.jvm 里已经写了同名参数就不重复
 ├─ -Dminecraft.client.jar=<clientJar>      │
+├─ <legacy 平台参数>                        │ 仅 legacy 版本：Windows 的 heapdump 路径与 Windows 10 的 os 参数
 ├─ <logging.client.argument>               │ 版本 JSON 的 logging.client（-Dlog4j.configurationFile=${path}）
-├─ -Dsun.stdout.encoding=UTF-8             │ 日志输出编码（Java 19 起改用 -Dstdout.encoding）
+├─ -Dfile.encoding=UTF-8                   │ 默认字符集与日志输出编码（Java 19 起改用 -Dstdout.encoding）
+├─ -Dsun.stdout.encoding=UTF-8             │
 ├─ -Dsun.stderr.encoding=UTF-8             │
+├─ -Djava.rmi.server.useCodebaseOnly=true  │ log4j2 的 RCE 加固参数（四个，已有同名不加）
+├─ -Dcom.sun.jndi.rmi.object.trustURLCodebase=false │
+├─ -Dcom.sun.jndi.cosnaming.object.trustURLCodebase=false │
+├─ -Dlog4j2.formatMsgNoLookups=true        │
+├─ -Duser.home=<gameDir 上级>               │ 仅非 Windows
+├─ -Xdock:name=Minecraft <实例名>           │ 仅 macOS
+├─ <代理参数>                               │ 按网络设置，见 §4.5
 ├─ -XX:-OmitStackTraceInFastThrow          ┘ 崩溃日志保真（用户已指定同名选项时不加）
+├─ -Dfml.ignoreInvalidMinecraftCertificates=true ┐ FML 校验开关（OptiFine 改写客户端类后仍能启动）
+├─ -Dfml.ignorePatchDiscrepancies=true     ┘
+├─ <调优参数组>                             （启动参数调优，默认开启，见 §4.4）
 ├─ 版本 JSON 的 arguments.jvm              （rules 过滤 + 占位符替换 + ignoreList 修正，见 §4.3）
 ├─ -cp <classpath>                         （arguments.jvm 里已有 -cp / --class-path 就不补）
 ├─ <mainClass>
 ├─ 游戏参数                                 （legacy: minecraftArguments 切分；现代: arguments.game）
+├─ --quickPlay* / --tweakClass              （快速进入与 OptiFine 的 tweakClass，见 §4.6）
 ├─ --width <宽> --height <高>               （启用自定义分辨率且参数里没有时补上）
 ├─ --demo                                  （仅测试模式，已有就不重复）
 └─ 用户附加游戏参数                         （合并后的 GameArgs，原样追加）
@@ -232,6 +254,8 @@ java
   默认 JVM 属性与版本 JSON 的 jvm 参数之前；空白项忽略，列表为空时什么都不加。
 - 内存、JVM 参数与游戏参数都是**合并后**的取值：实例独立设置覆盖全局设置，未覆盖项沿用全局
   （见 `docs/M5.md` §3）。
+- 内存上下限与元空间来自启动器设置（全局，不按实例区分）；`MinMemoryMB` 大于 `MaxMemoryMB`
+  或未设置时不加 `-Xms`。
 
 ### 4.1 占位符
 
@@ -260,9 +284,11 @@ java
 | `${launcher_name}` / `${launcher_version}` | `MCMiyin-Launcher` / `version.Current()` |
 | `${resolution_width}` / `${resolution_height}` | 自定义分辨率启用时取设置的尺寸，否则 `854` / `480` |
 | `${file_separator}` | Windows `\`，其它 `/` |
-| `${language}` | `zh-CN` |
+| `${language}` | 设置里的界面语言（`zh-CN` / `en-US`），缺省 `zh-CN` |
 | `${path}` | 日志配置文件路径（仅 `logging.client.argument` 里使用） |
-| `${quickPlay*}` | 未实现快速进入，取空串 |
+| `${quickPlaySingleplayer}` / `${quickPlayMultiplayer}` | 快速进入的目标（存档目录名 / 服务器地址）；未启用或版本不支持时为空串 |
+| `${quickPlayRealms}` | 空串（未支持领域快速进入） |
+| `${quickPlayPath}` | 快速进入日志文件：`<工作目录>/logs/quickplay.log` |
 
 ### 4.2 默认 JVM 参数
 
@@ -274,17 +300,20 @@ java
   `-Dlog4j.configurationFile=${path}`）追加进 JVM 参数，`${path}` 替换成
   `<gameDir>/assets/log_configs/<file.id>` 的绝对路径。文件由安装/补全阶段下载（见
   `docs/INSTALL.md` §3.4）；子版本用空的 `logging` 段可以关掉父版本的日志配置（LiteLoader 的做法）。
-- **日志输出编码**：本项目的日志窗口按 UTF-8 解码进程输出，因此把游戏标准输出的编码固定为
-  UTF-8：Java 19 起用 `-Dstdout.encoding` / `-Dstderr.encoding`，更早的版本用
-  `-Dsun.stdout.encoding` / `-Dsun.stderr.encoding`（对齐 HMCL 用 `-Dfile.encoding` /
-  `-Dsun.stdout.encoding` 统一输出编码的做法，但本项目不改 `file.encoding`，避免影响游戏读写文件）。
+- **默认字符集与日志输出编码**：本项目的日志窗口按 UTF-8 解码进程输出，因此把默认字符集
+  与游戏标准输出的编码固定为 UTF-8（对齐 HMCL 统一输出编码的做法）：`-Dfile.encoding=UTF-8`，
+  Java 19 起用 `-Dstdout.encoding` / `-Dstderr.encoding`，更早的版本用 `-Dsun.stdout.encoding` /
+  `-Dsun.stderr.encoding`。
+- **log4j2 加固**：追加 `-Djava.rmi.server.useCodebaseOnly=true`、
+  `-Dcom.sun.jndi.rmi.object.trustURLCodebase=false`、
+  `-Dcom.sun.jndi.cosnaming.object.trustURLCodebase=false`、`-Dlog4j2.formatMsgNoLookups=true`
+  （对齐 HMCL 的默认值；同名参数已存在时不重复）。
 - **崩溃日志保真**：默认加 `-XX:-OmitStackTraceInFastThrow`（HMCL 默认同样关闭该优化），
   避免 HotSpot 把反复抛出的异常优化成没有堆栈的异常，日志与崩溃报告里因此仍能看到出错位置。
-
-与 HMCL 的差异（有意保留）：HMCL 还会按内存大小加一组 G1GC / JIT 调优参数
-（`-XX:+UseG1GC`、`-XX:G1HeapRegionSize`、`-XX:ReservedCodeCacheSize` 等）、
-`-Djava.rmi.server.useCodebaseOnly` 等 log4j 加固参数、代理参数与 `-Dfile.encoding`。
-本项目只保留影响运行与日志的项，其余交给用户自己配置。
+- **legacy 平台参数**：版本 JSON 没有 `arguments` 段（1.12 及更早）时，Windows 追加
+  `-XX:HeapDumpPath=MojangTricksIntelDriversForPerformance_javaw.exe_minecraft.exe.heapdump`，
+  探测到 Windows 10 及以上时再加 `-Dos.name=Windows 10` 与 `-Dos.version=10.0`
+  （对齐 HMCL `Arguments.DEFAULT_JVM_ARGUMENTS`：老版本据此识别系统）。
 
 ### 4.3 Forge / NeoForge 的 `-DignoreList` 修正
 
@@ -303,22 +332,85 @@ Forge / NeoForge 1.17+ 的主类是 `cpw.mods.bootstraplauncher.BootstrapLaunche
 BootstrapLauncher 版本从合并后的库列表里取（`cpw.mods:bootstraplauncher:<版本>`）；
 不是 BootstrapLauncher 主类的实例不做任何改动。
 
+### 4.4 启动参数调优（`Settings.Launch.Tuning`，默认开启）
+
+对齐 HMCL `DefaultLauncher.generateCommandLine` 里 `appendJvmArgs` 旁的优化组。每一项都走
+「已有同名选项就不追加」的默认值语义（`-XX:+X` / `-XX:-X` / `-XX:X=值` 只要出现其一即视为
+用户已指定），因此用户 JVM 参数与版本 JSON 的 `arguments.jvm` 始终优先。
+
+| 条件 | 追加的参数 |
+| --- | --- |
+| 总是 | `-XX:+UnlockExperimentalVMOptions`、`-XX:+UnlockDiagnosticVMOptions` |
+| Java ≥ 8，且没有显式选过 GC（没有 `-XX:-UseG1GC`，也没有任意 `-XX:+Use*GC`） | `-XX:+UseG1GC`、`-XX:G1MixedGCCountTarget=5`、`-XX:G1NewSizePercent=20`、`-XX:G1ReservePercent=20`、`-XX:MaxGCPauseMillis=50`、`-XX:G1HeapRegionSize=32m` |
+| Java ≤ 8 | `-XX:MaxInlineLevel=15` |
+| 64 位 Java 且物理内存 > 4 GiB | `-XX:-DontCompileHugeMethods`、`-XX:MaxNodeLimit=240000`、`-XX:NodeLimitFudgeFactor=8000`、`-XX:TieredCompileTaskTimeout=10000`、`-XX:ReservedCodeCacheSize=400M`；Java ≥ 9 再加 `-XX:NonNMethodCodeHeapSize=12M`、`-XX:ProfiledCodeHeapSize=194M`；Java ≥ 8 再加 `-XX:NmethodSweepActivity=1` |
+| 64 位 Java，主版本 25–26 | `-XX:+UseCompactObjectHeaders` |
+| x86_64 Java，落在受影响的版本区间（CVE-2026-114938） | `-XX:-UseBASE64Intrinsics` |
+| 32 位 Java | `-Xss1m` |
+| Java 16 | `--illegal-access=permit` |
+| Java 24 / 25 | `--sun-misc-unsafe-memory-access=allow` |
+
+- Base64 内联的版本区间与 HMCL `Base64Utils.shouldDisableBase64Intrinsics` 一致：主版本
+  18/19/20/22/23/24/26 一律关闭；17 为 `17.0.6 ≤ 版本 < 17.0.21.1`；21 为 `< 21.0.13.1`；
+  25 为 `< 25.0.5.1`；27 为 `< 27.0.1.1`。Java 版本号解析不出来时按不关闭处理。
+- 物理内存由平台探测（Windows `GlobalMemoryStatusEx`、Linux `/proc/meminfo`），探测不到时
+  不追加按内存决定的这一组。Java 架构未知时按 64 位处理（不追加 32 位专属参数）。
+- `Tuning` 关闭时上述参数组全部不追加；基础参数（§4.2）仍然保留。
+
+### 4.5 代理与平台参数
+
+- **代理**（`Options.Proxy`，取自设置里的网络代理）：参数里已有 `-Djava.net.useSystemProxies=`、
+  `-Dhttp.proxy`、`-Dhttps.proxy`、`-DsocksProxy`、`-Djava.net.socks.` 任意一项时不追加。否则：
+  - `auto`：`-Djava.net.useSystemProxies=true`；
+  - `off`：不追加；
+  - `manual`：http/https 代理写 `-Dhttp.proxyHost` / `-Dhttp.proxyPort` / `-Dhttps.proxyHost` /
+    `-Dhttps.proxyPort`（URL 里有用户名时再写 `-Dhttp.proxyUser` / `-Dhttp.proxyPassword` 与
+    对应的 `https` 两项）；socks / socks5 写 `-DsocksProxyHost` / `-DsocksProxyPort`
+    （有用户名时写 `-Djava.net.socks.username` / `-Djava.net.socks.password`），端口缺省 1080，
+    http 缺省 80、https 缺省 443。
+- **非 Windows**：`-Duser.home=<游戏根目录的上级目录>`（对齐 HMCL，避免在用户主目录留下 .minecraft 之类的东西）。
+- **macOS**：`-Xdock:name=Minecraft <实例名>`（没有加 `-Xdock:icon`：资产图标只在老版本资源索引里存在）。
+
+### 4.6 快速进入（quick play）
+
+实例设置的 `quick_play_type`（`singleplayer` | `multiplayer`）与 `quick_play_target` 生效时：
+
+1. 按基础版本判断是否支持（1.20 / 快照 23w14a 起，判定见 `quickPlaySupported`）；
+2. 规则求值的特性开关打开：`has_quick_plays_support`、以及对应类型
+   `is_quick_play_singleplayer` / `is_quick_play_multiplayer`（另一类保持 false）；
+3. 现代版本 JSON 自带带特性的 `--quickPlaySingleplayer ${quickPlaySingleplayer}` /
+   `--quickPlayMultiplayer ${quickPlayMultiplayer}` / `--quickPlayPath ${quickPlayPath}` 参数，
+   特性打开后由 rules 求值生成；版本 JSON 没有这些参数时在游戏参数末尾直接补上对应一项；
+4. 版本不支持时不做任何改动，并记进 `Plan.Warnings`（「版本 X 不支持快速进入（需要 1.20 及以上），
+   已忽略快速进入设置」）。
+
+快速进入目标的取值：`singleplayer` 是存档目录名，`multiplayer` 是 `host[:port]`（校验见
+`docs/M5.md` §3.1）。`${quickPlayPath}` 固定取 `<工作目录>/logs/quickplay.log`。
+
 ---
 
 ## 5. 进程、日志与结果（internal/launch/process.go）
 
-`Start(ctx, plan, sink)`：`exec.CommandContext` 起 Java 进程，工作目录 = `plan.GameDir`
+`Start(ctx, plan, sink)`：先执行启动前命令（`plan.PreCommand`，见 §5.4），再用
+`exec.CommandContext` 起 Java 进程，工作目录 = `plan.GameDir`
 （实际工作目录：版本隔离开启时是 `<gameDir>/versions/<id>`，否则是 `<gameDir>`；`crash-reports`
 与日志也在这个目录下找）。
-Windows 上若 `java.exe` 同目录存在 `javaw.exe` 则改用 `javaw.exe`（GUI 子系统，不创建控制台窗口，
-也不影响游戏窗口显示，对齐 HMCL `LauncherHelper`）；找不到 `javaw.exe` 时继续使用 `java.exe`，
-并以进程创建标志 `CREATE_NO_WINDOW` 隐藏控制台窗口。不使用 `STARTUPINFO` 的 `HideWindow`，
-因为该标志会连带隐藏 Java 创建的首个顶层窗口（游戏窗口）。
+可执行文件由 `plan.Executable` 给出（`Prepare` 已按 `Settings.Launch.UseJavaw` 解析）：
+Windows 上开启 `UseJavaw`（默认）且 `java.exe` 同目录存在 `javaw.exe` 时改用 `javaw.exe`
+（GUI 子系统，不创建控制台窗口，也不影响游戏窗口显示，对齐 HMCL `LauncherHelper`）；
+关闭 `UseJavaw` 或找不到 `javaw.exe` 时用 `java.exe`，并以进程创建标志 `CREATE_NO_WINDOW`
+隐藏控制台窗口（避免弹出黑窗）。不使用 `STARTUPINFO` 的 `HideWindow`，因为该标志会连带隐藏
+Java 创建的首个顶层窗口（游戏窗口）。
+非 Windows 平台的进程优先级以 `nice -n <级别>` 前缀实现（§5.5）；Windows 在进程创建后按
+优先级类设置。
 stdout 与 stderr 写进同一个 `lineWriter` → 两路输出天然合并成一条日志流，按 `\n` 切行、去掉行尾 `\r`，逐行回调 `sink.OnLog`。
 单行超过 64KB 时先输出已缓冲内容，避免超长堆栈占用内存。
+进程创建成功后立即在实例目录写入 `.lastplayed`（Unix 毫秒时间戳文本），实例列表据此显示
+「最后游玩时间」（§5.6）。
 
 进程退出后（`cmd.Wait` 返回）：
 
+0. 执行退出后命令（`plan.PostCommand`，见 §5.4）：失败只写进日志，不改变退出状态；
 1. 输出最后未换行的剩余内容；
 2. 算 `Result`：
    - `exit_code`：进程退出码（被信号杀死为 -1）；
@@ -393,6 +485,38 @@ pause
 | `launch:done` 的其它情况（正常退出、用户结束） | 删除标记 |
 | 补全 / 装配 / 创建进程失败 | 删除标记 |
 
+### 5.4 前置 / 后置命令与环境变量
+
+`sink` 之外的启动副作用由 `Plan` 携带：
+
+- **环境变量**（`Plan.Env`，对齐 HMCL `generateEnvVars`）：`INST_NAME`（实例展示名）、
+  `INST_ID`（实例 id）、`INST_DIR`（实例目录）、`INST_MC_DIR`（实际工作目录）、
+  `INST_JAVA`（java 可执行文件）、`INST_CLASSPATH`（完整 classpath）；装了对应加载器时再加
+  `INST_FORGE` / `INST_NEOFORGE` / `INST_FABRIC` / `INST_QUILT` / `INST_LEGACYFABRIC` /
+  `INST_LITELOADER` / `INST_CLEANROOM` / `INST_OPTIFINE` = `1`。Windows 上额外把 `APPDATA`
+  指向游戏根目录的上级目录（对齐 HMCL）。这些变量既传给游戏进程，也传给前后置命令。
+- **前置命令**（`Settings.Launch.PreCommand`）：在进程创建前执行，工作目录是游戏工作目录；
+  `${INST_NAME}` 等占位符在 `Prepare` 阶段就替换成环境变量取值（未提供的保持原样）；
+  非零退出即视为启动失败，错误带最后几行输出（`launch:error`）。
+- **后置命令**（`Settings.Launch.PostCommand`）：进程退出后执行，工作目录与占位符规则同上；
+  失败只写进启动日志，不改变 `launch:done` 的退出状态与崩溃判定。
+- 两条命令都通过系统 shell 执行（Windows `cmd /c`，其它平台 `/bin/sh -c`），空命令跳过。
+
+### 5.5 进程优先级
+
+`Settings.Launch.ProcessPriority` 取 `normal` | `below_normal` | `low` | `high`（默认 `normal`）：
+
+- **非 Windows**：以 `nice -n` 前缀包装启动命令（`high` = -5、`below_normal` = 1、`low` = 5，
+  对齐 HMCL 的取值；`normal` 不包装）。
+- **Windows**：进程创建后调用 `SetPriorityClass` 设置优先级类（`high` → HIGH、`below_normal` →
+  BELOW_NORMAL、`low` → IDLE）；`normal` 不做处理。设置失败只记日志，不影响启动。
+
+### 5.6 最后游玩时间
+
+`launch.Start` 在进程创建成功后往 `<gameDir>/versions/<id>/.lastplayed` 写入 Unix 毫秒时间戳。
+`internal/game` 扫描实例时优先读这个文件作为 `last_played`，读不到（或内容不可解析）时退回
+实例目录的修改时间。复制实例时该文件随目录一并复制，删除实例时随目录删除。
+
 ---
 
 ## 6. 崩溃原因分析（internal/launch/crash.go）
@@ -434,6 +558,11 @@ pause
 | `StopLaunch(instanceID) error` | 结束该实例进程；启动准备（补全 / 装配）尚未完成时取消准备并以 `user_stopped=true` 的 `launch:done` 收尾；没有运行中的该实例时返回 error |
 | `GetLaunchLog(instanceID) []string` | 该实例最近一次会话的日志行（环形缓冲 5000 行，从旧到新）；没有会话返回空切片 |
 | `GenerateLaunchScript(instanceID) (string, error)` | 先做一次 `RepairVersion(ctx, id, false, nil)`，再用同一套装配生成 `.bat`，弹保存对话框（默认 `启动脚本-<id>.bat`）写盘，返回保存路径；用户取消返回 `""`（nil error） |
+| `UpdateModpack(instanceID) error` | 按整合包记录更新实例内容（同步校验 → 后台执行 → `install:*` 事件），详见 `docs/M5.md` §6.4 |
+| `BackupWorld(instanceID, world) (string, error)` | 把存档打包成 zip 存到 `<dataDir>/backups/<实例>/`，返回备份路径 |
+| `ListWorldBackups(instanceID) ([]instance.WorldBackup, error)` | 列出该实例的存档备份（最新在前） |
+| `RestoreWorldBackup(instanceID, backupPath) (string, error)` | 把备份解压回存档目录（覆盖同名存档），返回存档名 |
+| `DeleteWorldBackup(instanceID, backupPath) error` | 删除一个备份文件（路径必须在该实例备份目录内） |
 
 异步阶段依次是：读取并删除异常退出标记得到 `integrityCheck` → `install.RepairVersion`
 （进度转成 `launch:progress`）→ `prepareLaunch`（合并实例设置与全局设置 → Java 与参数装配）
@@ -442,7 +571,9 @@ pause
 
 `prepareLaunch` 先读实例独立设置并与全局设置合并（`internal/instance` 的
 `EffectiveSettings`：实例覆盖全局、未覆盖项沿用全局），再把合并后的 Java、内存、JVM 参数、
-游戏参数、版本隔离与窗口尺寸交给 `launch.Options`。实例设置的字段与存储见 `docs/M5.md` §3。
+游戏参数、版本隔离、窗口尺寸与快速进入设置交给 `launch.Options`；同时传入启动器设置里的
+`Launch` 段（调优开关、内存上下限与元空间、前后置命令、进程优先级、javaw 开关）、网络代理、
+界面语言与实例展示名。实例设置的字段与存储见 `docs/M5.md` §3。
 
 同步校验与文案（精简中文 + 可操作）：
 
@@ -499,10 +630,16 @@ pause
 - **补全不校验 jar 内部结构**：`integrityCheck` 只比对大小与 sha1，不做 HMCL 那样的 zip 完整性检查。
 - **版本隔离默认开启**：`${game_directory}` 是实例目录，存档与模组在实例目录下；关闭隔离的实例
   共用游戏根目录（见 `docs/M5.md` §3）。资源、依赖库与 natives 始终在游戏根目录下共享。
-- **没有 JVM 参数预设 / 内存自动配置**：只加 `-Xmx`，不生成 HMCL 那套 G1GC / JIT 优化参数
-  （它们属于 HMCL 的「自动配置」开关，后续做全局游戏设置时再补）。
-- **没有 quick play**：`${quickPlay*}` 占位符留空，不带 `--quickPlayMultiplayer` 等参数。
-- **没有 OS 版本探测**：`os.version` 规则在拿不到系统版本时被忽略（不会误杀，也不会精确匹配）。
+- **调优参数只有总开关**：`Settings.Launch.Tuning` 一个开关控制整组 G1GC / JIT / 兼容参数，
+  没有 HMCL 那样按项勾选；单条参数仍可通过用户 JVM 参数或版本 JSON 覆盖。
+- **内存与元空间是全局设置**：`-Xms` / `-XX:MetaspaceSize` 不按实例区分（`-Xmx` 可由实例覆盖）。
+- **快速进入不支持领域（Realm）**：`${quickPlayRealms}` 恒为空串，`is_quick_play_realms` 恒为 false；
+  服务端地址里的查询参数（`@` / `?`）不做特殊处理，原样传给游戏。
+- **系统版本探测只在 Windows 与 Linux 生效**：其它平台或探测失败时忽略 `os.version` 规则
+  （不会误杀，也不会精确匹配）。物理内存同理（探测不到时不追加按内存决定的调优参数）。
+- **前置 / 后置命令走 shell**：HMCL 直接按空白切分后创建进程，本项目交给 `cmd /c` 或
+  `/bin/sh -c`，因此命令里可以用管道、重定向与 `&&`；占位符替换是纯文本替换，取值里带
+  shell 特殊字符时需要自己加引号。
 - **原生库解压目录每次启动都清空**：多实例共享同一个 `natives` 目录的场景不存在（每实例一个），
   但如果用户手动在 natives 里放了东西会被清掉。
 - **macOS / Linux 只保证可编译与通过单元测试**：注册表与 Program Files 扫描是 Windows 专属，
@@ -530,7 +667,17 @@ pause
   - 版本隔离（`--gameDir` 与 `${game_directory}` 指向实例目录，资源与库仍在根目录）、
     自定义分辨率（特性开关、`--width/--height` 不重复、老版本补参数）、
     `-javaagent:` 注入顺序、账号字段对占位符的影响（离线默认 `0` / `legacy`、`token:<令牌>:<UUID>`）、
-    BootstrapLauncher 的 `-DignoreList` 修正（新版补文件名、旧版换成精确路径）。
+    BootstrapLauncher 的 `-DignoreList` 修正（新版补文件名、旧版换成精确路径）；
+  - 启动参数调优（开启时各参数组、关闭时不追加优化组但保留基础参数、Java 8 / 32 位 / 16 / 21 /
+    24 / 25 的版本分支、用户已指定选项时不覆盖、内存上下限与 Java 7 的 PermSize）、
+    代理参数（auto / off / manual http 带口令 / socks5 / 用户已指定时不追加）、
+    平台参数（legacy 的 Windows heapdump 与 Windows 10 的 os 参数、非 Windows 的 user.home、
+    macOS 的 dock 名称）与 `os.version` 规则（Windows 10 命中、8.1 不命中、`Options.OSVersion` 优先）；
+  - 快速进入（1.20.1 的版本 JSON 特性参数生效、版本 JSON 没有参数时补上、老版本忽略并给提示、
+    隔离时 `--quickPlayPath` 落在实例目录、版本判定表）；
+  - 环境变量（`INST_*` 一组、加载器标记、隔离时的 `INST_MC_DIR`）、前后置命令（占位符替换、
+    先前置后后置的顺序、前置失败报错、后置失败只记日志）、进程优先级（nice 取值、Windows 路径的
+    设置调用）、javaw 开关与 `Plan.Executable`、游玩时间标记。
 - `internal/install` 的 `RepairVersion`（`repair_test.go`）：文件完整时零下载且只发 `done`、
   缺客户端 jar / 依赖库 / natives 包 / 资源索引 / 资源对象时按需补全且不重下已有文件、
   `integrityCheck` 开关的差异、大小不符必重下、`inheritsFrom` 链（子库 + 父根客户端与资源）、

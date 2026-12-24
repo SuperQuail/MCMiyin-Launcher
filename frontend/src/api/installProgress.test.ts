@@ -2,11 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import { formatSpeed } from "./art";
 import {
-  INSTALL_STAGES,
   deriveInstallStages,
   installBytesText,
   installProgressView,
   installStageTitle,
+  installStages,
   stageDetail,
   type InstallState,
 } from "./installProgress";
@@ -61,7 +61,7 @@ describe("速度格式化（对齐 HMCL download.speed.*）", () => {
 
 describe("安装阶段列表", () => {
   it("固定 7 个阶段，顺序与标题对齐后端 stage", () => {
-    expect(INSTALL_STAGES.map((item) => item.stage)).toEqual([
+    expect(installStages().map((item) => item.stage)).toEqual([
       "manifest",
       "version",
       "client",
@@ -70,7 +70,7 @@ describe("安装阶段列表", () => {
       "assets",
       "done",
     ]);
-    expect(INSTALL_STAGES.map((item) => item.title)).toEqual([
+    expect(installStages().map((item) => item.title)).toEqual([
       "获取版本信息",
       "下载版本描述文件",
       "下载客户端",

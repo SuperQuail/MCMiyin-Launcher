@@ -42,6 +42,15 @@ type zipEntry struct {
 	body string
 }
 
+// jarBytes 把一段文本打成最小的 jar（单条目 zip）。
+//
+// 测试里的 jar 文件（客户端 jar、依赖库、natives 包）都必须是合法的 zip 包：
+// 补全打开完整性校验时会校验 zip 结构，裸文本会被当成损坏文件重下。
+func jarBytes(t *testing.T, name, body string) []byte {
+	t.Helper()
+	return buildZip(t, []zipEntry{{name, body}})
+}
+
 // buildZip 按给定条目打一个内存 zip。
 func buildZip(t *testing.T, entries []zipEntry) []byte {
 	t.Helper()
@@ -148,13 +157,13 @@ func newFixture(t *testing.T) *fixture {
 	f.otherNativeOS = modernNativeOS(f.otherOS)
 
 	// —— 客户端 jar ——
-	f.clientJar = []byte("client-jar-content")
+	f.clientJar = jarBytes(t, "client.txt", "client-jar-content")
 	f.fetcher.set(urlClientJar, f.clientJar)
 
 	// —— 依赖库 ——
-	f.commonLib = []byte("common-lib-content")
-	f.nativeLib = []byte("native-lib-content")
-	f.otherLib = []byte("other-os-lib-content")
+	f.commonLib = jarBytes(t, "common.txt", "common-lib-content")
+	f.nativeLib = jarBytes(t, "native.txt", "native-lib-content")
+	f.otherLib = jarBytes(t, "other.txt", "other-os-lib-content")
 	f.nativesZip = buildZip(t, []zipEntry{
 		{nativesMetaName, "Manifest-Version: 1.0"},
 		{"META-INF/extra.txt", "meta"},
@@ -188,7 +197,7 @@ func newFixture(t *testing.T) *fixture {
 	f.fetcher.set(f.urlModernOther, f.modernOtherZip)
 
 	// —— classifiers 键的老式原生库 ——
-	f.classifierNativeArtifact = []byte("classifier-native-artifact")
+	f.classifierNativeArtifact = jarBytes(t, "classifier-native.txt", "classifier-native-artifact")
 	f.classifierNativeZip = buildZip(t, []zipEntry{
 		{nativesMetaName, "Manifest-Version: 1.0"},
 		{"classifier-native.dll", "classifier-native-bytes"},

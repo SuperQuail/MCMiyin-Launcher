@@ -1,9 +1,11 @@
 package install
 
 import (
+	"archive/zip"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -268,6 +270,69 @@ func fileReady(path string, size int64, sha1Hex string, integrityCheck bool) boo
 	return strings.EqualFold(sum, sha1Hex)
 }
 
+// jarReady 判断一个 jar 类文件（客户端 jar、依赖库 jar、natives 包）是否已就位。
+//
+// 在 fileReady 的基础上，integrityCheck 为真时额外校验 zip 结构：版本 JSON 里不少
+// 老库没有声明 sha1，只比大小识别不出被截断或写坏的包。校验不通过就当作缺失，
+// 由补全流程重新下载。
+func jarReady(path string, size int64, sha1Hex string, integrityCheck bool) bool {
+	if !fileReady(path, size, sha1Hex, integrityCheck) {
+		return false
+	}
+	if !integrityCheck || !strings.EqualFold(filepath.Ext(path), ".jar") {
+		return true
+	}
+	return zipIntact(path)
+}
+
+// maxZipVerifyBytes 是一次 zip 结构校验允许解压的总字节数。
+//
+// 校验只求「包结构完整、条目能读通」：中央目录与条目开头一定会检查，条目内容按
+// 上面的预算顺序读满（读满即由 archive/zip 校验 CRC），预算用尽后只校验条目开头，
+// 避免每次补全都把几十 MB 的客户端 jar 全量解压一遍。
+const maxZipVerifyBytes = 4 << 20
+
+// zipIntact 校验 zip 包结构完整：能打开（中央目录可解析）、每个条目都能读出内容。
+func zipIntact(path string) bool {
+	zr, err := zip.OpenReader(path)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = zr.Close() }()
+
+	budget := int64(maxZipVerifyBytes)
+	for _, f := range zr.File {
+		if f.FileInfo().IsDir() {
+			continue
+		}
+		if !zipEntryReadable(f, &budget) {
+			return false
+		}
+	}
+	return true
+}
+
+// zipEntryReadable 读取一个条目：在预算内读满（顺带校验 CRC），超出预算时只读开头
+// 若干字节，确认本地文件头与压缩流可用。budget 会按实际读出的字节数扣减。
+func zipEntryReadable(f *zip.File, budget *int64) bool {
+	rc, err := f.Open()
+	if err != nil {
+		return false
+	}
+	defer func() { _ = rc.Close() }()
+
+	limit := int64(f.UncompressedSize64)
+	if limit > *budget {
+		limit = *budget
+	}
+	if limit < 1 {
+		limit = 1
+	}
+	n, err := io.Copy(io.Discard, io.LimitReader(rc, limit))
+	*budget -= n
+	return err == nil
+}
+
 // isRegularFile 判断 path 是否是存在的普通文件。
 func isRegularFile(path string) bool {
 	info, err := os.Stat(path)
@@ -315,7 +380,7 @@ func (s *repairSession) repairClientJar(ctx context.Context, instanceID, rootID 
 	for _, c := range candidates {
 		dest := filepath.Join(s.inst.GameDir, "versions", c.id, c.id+".jar")
 		exists := isRegularFile(dest)
-		if exists && fileReady(dest, c.info.Size, c.info.SHA1, s.integrityCheck) {
+		if exists && jarReady(dest, c.info.Size, c.info.SHA1, s.integrityCheck) {
 			return nil
 		}
 		if c.info.URL == "" {
@@ -377,7 +442,7 @@ func (s *repairSession) repairLibraries(ctx context.Context, libraries []library
 	}
 	missing := make([]libraryDownload, 0, len(plan))
 	for _, item := range plan {
-		if fileReady(item.dest, item.size, item.sha1, s.integrityCheck) {
+		if jarReady(item.dest, item.size, item.sha1, s.integrityCheck) {
 			continue
 		}
 		missing = append(missing, item)
@@ -412,7 +477,7 @@ func (s *repairSession) repairNatives(ctx context.Context, libraries []library) 
 	}
 	missing := make([]nativesTask, 0, len(tasks))
 	for _, task := range tasks {
-		if fileReady(task.dest, task.size, task.sha1, s.integrityCheck) {
+		if jarReady(task.dest, task.size, task.sha1, s.integrityCheck) {
 			continue
 		}
 		missing = append(missing, task)

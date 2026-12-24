@@ -6,6 +6,7 @@ import {
   validateInstanceName,
 } from "../../api/instances";
 import type { Instance } from "../../api/types";
+import { useI18n } from "../../i18n";
 import { useAppState } from "../../state/AppState";
 import { Button, Field, Sheet } from "../../ui";
 
@@ -34,6 +35,7 @@ export function InstanceNameSheet({
   onClose: () => void;
 }) {
   const app = useAppState();
+  const { t } = useI18n();
   const [name, setName] = useState(() =>
     mode === "rename" ? instance.id : duplicateInstanceName(instance.id),
   );
@@ -45,7 +47,7 @@ export function InstanceNameSheet({
     !formatError &&
     trimmed.toLowerCase() !== instance.id.toLowerCase() &&
     isInstanceNameTaken(trimmed, existing);
-  const error = formatError || (taken ? "实例名称已存在" : "");
+  const error = formatError || (taken ? t("common.instanceNameTaken") : "");
 
   async function submit(): Promise<void> {
     if (error || busy) return;
@@ -60,23 +62,23 @@ export function InstanceNameSheet({
 
   return (
     <Sheet
-      title={mode === "rename" ? "重命名实例" : "复制游戏实例"}
+      title={mode === "rename" ? t("instances.rename.title") : t("instances.menu.duplicate")}
       onClose={onClose}
       actions={
         <>
-          <Button onClick={onClose}>取消</Button>
+          <Button onClick={onClose}>{t("common.cancel")}</Button>
           <Button
             variant="primary"
             loading={busy}
             disabled={Boolean(error)}
             onClick={() => void submit()}
           >
-            确定
+            {t("common.confirm")}
           </Button>
         </>
       }
     >
-      <Field label="实例名称" error={error || undefined} wide>
+      <Field label={t("common.instanceName")} error={error || undefined} wide>
         <input
           type="text"
           value={name}
@@ -100,6 +102,7 @@ export function InstanceDeleteSheet({
   onClose: () => void;
 }) {
   const app = useAppState();
+  const { t } = useI18n();
   const [busy, setBusy] = useState(false);
 
   async function submit(): Promise<void> {
@@ -112,18 +115,18 @@ export function InstanceDeleteSheet({
 
   return (
     <Sheet
-      title="删除实例"
+      title={t("instances.delete.title")}
       onClose={onClose}
       actions={
         <>
-          <Button onClick={onClose}>取消</Button>
+          <Button onClick={onClose}>{t("common.cancel")}</Button>
           <Button variant="danger" loading={busy} onClick={() => void submit()}>
-            删除
+            {t("common.delete")}
           </Button>
         </>
       }
     >
-      <p className="sheet__note">实例「{instance.name}」及其目录将一并删除，此操作无法撤销。</p>
+      <p className="sheet__note">{t("instances.delete.confirm", { name: instance.name })}</p>
     </Sheet>
   );
 }

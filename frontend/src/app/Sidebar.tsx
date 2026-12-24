@@ -2,21 +2,22 @@ import { useEffect, useRef } from "react";
 
 import { DECOR, loaderIcon, MIYIN } from "../api/art";
 import { cycleAccountId, instanceSubtitle } from "../api/instances";
+import { t, useI18n } from "../i18n";
 import { useAppState, type ViewId } from "../state/AppState";
 import { Button } from "../ui";
 import { Icon, type IconName } from "./icons";
 
-/** 账号类型 → 中文名。 */
+/** 账号类型 → 显示名。 */
 export function accountTypeLabel(type: string): string {
   switch (type.trim().toLowerCase()) {
     case "offline":
-      return "离线账号";
+      return t("app.accountType.offline");
     case "microsoft":
-      return "微软账号";
+      return t("app.accountType.microsoft");
     case "authlib":
-      return "外置登录";
+      return t("app.accountType.authlib");
     default:
-      return type || "未知类型";
+      return type || t("app.accountType.unknown");
   }
 }
 
@@ -24,13 +25,13 @@ export function accountTypeLabel(type: string): string {
 export function accountTypeTag(type: string): string {
   switch (type.trim().toLowerCase()) {
     case "offline":
-      return "离线";
+      return t("app.accountTag.offline");
     case "microsoft":
-      return "微软";
+      return t("app.accountTag.microsoft");
     case "authlib":
-      return "外置";
+      return t("app.accountTag.authlib");
     default:
-      return type || "未知";
+      return type || t("app.accountTag.unknown");
   }
 }
 
@@ -72,6 +73,7 @@ function NavItem({
  */
 export function Sidebar({ view, onNavigate }: { view: ViewId; onNavigate: (view: ViewId) => void }) {
   const app = useAppState();
+  const { t: tr } = useI18n();
   const account = app.selectedAccount;
   const instance = app.selectedInstance;
   const instanceIcon = instance ? loaderIcon(instance.loader) : null;
@@ -93,10 +95,10 @@ export function Sidebar({ view, onNavigate }: { view: ViewId; onNavigate: (view:
   }, [accounts, settings.selected_account, selectAccount]);
 
   return (
-    <aside className="nav" aria-label="主导航">
+    <aside className="nav" aria-label={tr("app.sidebar.label")}>
       <div className="nav__scroll">
         <div className="nav__group">
-          <h2 className="nav__title">账号</h2>
+          <h2 className="nav__title">{tr("app.sidebar.group.accounts")}</h2>
           <div
             className={"nav__card" + (view === "accounts" ? " nav__card--on" : "")}
             ref={accountCard}
@@ -110,9 +112,11 @@ export function Sidebar({ view, onNavigate }: { view: ViewId; onNavigate: (view:
                 )}
               </span>
               <span className="nav__card-text">
-                <span className="nav__card-name">{account ? account.name : "没有游戏账号"}</span>
+                <span className="nav__card-name">
+                  {account ? account.name : tr("app.sidebar.noAccount")}
+                </span>
                 <span className="nav__card-sub">
-                  {account ? accountTypeLabel(account.type) : "添加账号"}
+                  {account ? accountTypeLabel(account.type) : tr("app.sidebar.addAccount")}
                 </span>
               </span>
             </Button>
@@ -120,7 +124,7 @@ export function Sidebar({ view, onNavigate }: { view: ViewId; onNavigate: (view:
         </div>
 
         <div className="nav__group">
-          <h2 className="nav__title">游戏</h2>
+          <h2 className="nav__title">{tr("app.sidebar.group.games")}</h2>
           <div className={"nav__card" + (view === "instance" ? " nav__card--on" : "")}>
             <Button variant="text" onClick={() => onNavigate("instance")}>
               <span className="nav__instance-icon">
@@ -134,9 +138,11 @@ export function Sidebar({ view, onNavigate }: { view: ViewId; onNavigate: (view:
                 />
               </span>
               <span className="nav__card-text">
-                <span className="nav__card-name">{instance ? instance.name : "未选择实例"}</span>
+                <span className="nav__card-name">
+                  {instance ? instance.name : tr("app.sidebar.noInstance")}
+                </span>
                 <span className="nav__card-sub">
-                  {instance ? instanceSubtitle(instance) : "前往实例管理"}
+                  {instance ? instanceSubtitle(instance) : tr("app.sidebar.goInstances")}
                 </span>
               </span>
             </Button>
@@ -144,18 +150,23 @@ export function Sidebar({ view, onNavigate }: { view: ViewId; onNavigate: (view:
 
           <NavItem
             icon="instances"
-            label="实例管理"
+            label={tr("app.view.instances")}
             active={view === "instances"}
             onClick={() => onNavigate("instances")}
           />
-          <NavItem icon="download" label="下载" active={view === "download"} onClick={() => onNavigate("download")} />
+          <NavItem
+            icon="download"
+            label={tr("app.view.download")}
+            active={view === "download"}
+            onClick={() => onNavigate("download")}
+          />
         </div>
 
         <div className="nav__group">
-          <h2 className="nav__title">通用</h2>
+          <h2 className="nav__title">{tr("app.sidebar.group.general")}</h2>
           <NavItem
             icon="settings"
-            label="启动器设置"
+            label={tr("app.view.settings")}
             active={view === "settings"}
             onClick={() => onNavigate("settings")}
           />
@@ -164,7 +175,7 @@ export function Sidebar({ view, onNavigate }: { view: ViewId; onNavigate: (view:
 
       <div className="nav__foot">
         <span className="nav__version">{app.version ? "v" + app.version : "…"}</span>
-        {!app.desktop && <span className="tag tag--demo">演示模式</span>}
+        {!app.desktop && <span className="tag tag--demo">{tr("app.sidebar.demo")}</span>}
       </div>
     </aside>
   );

@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -28,6 +29,13 @@ const (
 	maxMemoryMB = 65536
 	// maxWindowSize 是自定义窗口尺寸的上限（0 表示不启用）。
 	maxWindowSize = 8192
+)
+
+// 快速进入的类型取值（与 launch 里的取值一致）。
+const (
+	QuickPlayNone         = ""
+	QuickPlaySingleplayer = "singleplayer"
+	QuickPlayMultiplayer  = "multiplayer"
 )
 
 // InstanceSettings 是单个实例的独立设置，存在 <dataDir>/instance_settings.json。
@@ -49,6 +57,11 @@ type InstanceSettings struct {
 	// VersionIsolation 版本隔离：为 true 时游戏工作目录是实例目录
 	// （存档、模组等都在实例目录下）。缺省为 true。
 	VersionIsolation bool `json:"version_isolation"`
+	// QuickPlayType 快速进入类型："" | "singleplayer" | "multiplayer"；空表示不启用。
+	QuickPlayType string `json:"quick_play_type"`
+	// QuickPlayTarget 快速进入目标：存档目录名（singleplayer）或服务器地址
+	// host[:port]（multiplayer）；类型为空时一并清空。
+	QuickPlayTarget string `json:"quick_play_target"`
 }
 
 // DefaultSettings 返回默认的实例设置：版本隔离开启，其余沿用全局设置。
@@ -76,6 +89,92 @@ func (s *InstanceSettings) Normalize() error {
 	}
 	s.JVMArgs = trimArgs(s.JVMArgs)
 	s.GameArgs = trimArgs(s.GameArgs)
+	return s.normalizeQuickPlay()
+}
+
+// normalizeQuickPlay 校验快速进入设置。
+//
+// 类型为空时清空目标；singleplayer 的目标是存档目录名（安全字符），multiplayer 的
+// 目标是 host 或 host:port（端口为 1–65535 的数字）。
+func (s *InstanceSettings) normalizeQuickPlay() error {
+	s.QuickPlayType = strings.ToLower(strings.TrimSpace(s.QuickPlayType))
+	s.QuickPlayTarget = strings.TrimSpace(s.QuickPlayTarget)
+
+	switch s.QuickPlayType {
+	case QuickPlayNone:
+		s.QuickPlayTarget = ""
+		return nil
+	case QuickPlaySingleplayer:
+		if s.QuickPlayTarget == "" {
+			return errors.New("快速进入存档需要填写存档目录名")
+		}
+		if !isSafeName(s.QuickPlayTarget) {
+			return fmt.Errorf("存档目录名 %q 含非法字符，不能包含 / \\ : 或 ..", s.QuickPlayTarget)
+		}
+		return nil
+	case QuickPlayMultiplayer:
+		if err := validateServerAddress(s.QuickPlayTarget); err != nil {
+			return err
+		}
+		return nil
+	default:
+		return fmt.Errorf("不支持的快速进入类型 %q", s.QuickPlayType)
+	}
+}
+
+// isSafeName 判断名字是否可以作为单层目录名：非空、不含路径分隔符与盘符、不含「..」。
+func isSafeName(name string) bool {
+	if name == "" || name == "." || name == ".." {
+		return false
+	}
+	if strings.ContainsAny(name, `/\:`) || strings.Contains(name, "..") {
+		return false
+	}
+	for _, r := range name {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+// validateServerAddress 校验服务器地址：host 或 host:port（也接受 IPv6 的 [::1]:25565）。
+func validateServerAddress(address string) error {
+	if address == "" {
+		return errors.New("快速进入服务器需要填写服务器地址")
+	}
+	if strings.ContainsAny(address, " \t\r\n") {
+		return fmt.Errorf("服务器地址 %q 不能包含空白", address)
+	}
+	host := address
+	port := ""
+	if strings.HasPrefix(address, "[") {
+		end := strings.Index(address, "]")
+		if end < 0 {
+			return fmt.Errorf("服务器地址 %q 格式不正确", address)
+		}
+		host = address[1:end]
+		if rest := address[end+1:]; rest != "" {
+			if !strings.HasPrefix(rest, ":") {
+				return fmt.Errorf("服务器地址 %q 格式不正确", address)
+			}
+			port = rest[1:]
+		}
+	} else if idx := strings.LastIndex(address, ":"); idx >= 0 {
+		host, port = address[:idx], address[idx+1:]
+	}
+	if host == "" {
+		return fmt.Errorf("服务器地址 %q 缺少主机名", address)
+	}
+	if strings.ContainsAny(host, `/\`) || strings.Contains(host, "..") {
+		return fmt.Errorf("服务器地址 %q 格式不正确", address)
+	}
+	if port != "" {
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 {
+			return fmt.Errorf("服务器端口 %q 需在 1–65535 之间", port)
+		}
+	}
 	return nil
 }
 
@@ -105,6 +204,8 @@ type settingsFile struct {
 	WindowWidth      int      `json:"window_width"`
 	WindowHeight     int      `json:"window_height"`
 	VersionIsolation *bool    `json:"version_isolation"`
+	QuickPlayType    string   `json:"quick_play_type"`
+	QuickPlayTarget  string   `json:"quick_play_target"`
 }
 
 // toSettings 把文件里的原始形态转成 InstanceSettings。
@@ -118,6 +219,8 @@ func (f settingsFile) toSettings() InstanceSettings {
 		WindowHeight: f.WindowHeight,
 		// 文件里没有该字段时按默认（开启）返回。
 		VersionIsolation: f.VersionIsolation == nil || *f.VersionIsolation,
+		QuickPlayType:    f.QuickPlayType,
+		QuickPlayTarget:  f.QuickPlayTarget,
 	}
 	_ = s.Normalize()
 	return s
@@ -134,6 +237,8 @@ func toFile(s InstanceSettings) settingsFile {
 		WindowWidth:      s.WindowWidth,
 		WindowHeight:     s.WindowHeight,
 		VersionIsolation: &isolation,
+		QuickPlayType:    s.QuickPlayType,
+		QuickPlayTarget:  s.QuickPlayTarget,
 	}
 }
 
@@ -343,12 +448,14 @@ type Effective struct {
 	WindowWidth      int
 	WindowHeight     int
 	VersionIsolation bool
+	QuickPlayType    string
+	QuickPlayTarget  string
 }
 
 // Merge 按「实例覆盖全局、未覆盖项沿用全局」的规则合并。
 //
 // JavaPath 为空、MaxMemoryMB 为 0、参数为 nil 都表示沿用全局；参数为非 nil 的空切片
-// 表示显式清空（结果为空切片）。
+// 表示显式清空（结果为空切片）。快速进入是实例独有设置，直接取实例取值。
 func (s InstanceSettings) Merge(global Global) Effective {
 	out := Effective{
 		JavaPath:         strings.TrimSpace(global.JavaPath),
@@ -358,6 +465,8 @@ func (s InstanceSettings) Merge(global Global) Effective {
 		WindowWidth:      s.WindowWidth,
 		WindowHeight:     s.WindowHeight,
 		VersionIsolation: s.VersionIsolation,
+		QuickPlayType:    s.QuickPlayType,
+		QuickPlayTarget:  s.QuickPlayTarget,
 	}
 	if p := strings.TrimSpace(s.JavaPath); p != "" {
 		out.JavaPath = p

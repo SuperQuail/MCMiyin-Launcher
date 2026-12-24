@@ -15,6 +15,8 @@
  * 「失败」/「非法」后面紧跟冒号（半角 `:` 或全角 `：`）的位置，取第一处。
  */
 
+import { t } from "../i18n";
+
 export interface InstallErrorParts {
   /** 给人看的一行摘要（不含冒号后的细节）。 */
   summary: string;
@@ -79,5 +81,7 @@ export function splitInstallError(raw: string): InstallErrorParts {
 /** 提示条（Toast）用的短文案：`安装失败：<摘要>`；摘要为空时只留「安装失败」。 */
 export function installErrorText(raw: string): string {
   const { summary } = splitInstallError(raw);
-  return summary ? "安装失败：" + summary : "安装失败";
+  return summary
+    ? t("installError.toast", { summary })
+    : t("installError.title");
 }

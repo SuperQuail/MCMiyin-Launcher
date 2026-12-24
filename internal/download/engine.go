@@ -1,6 +1,7 @@
 package download
 
 import (
+	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
@@ -66,12 +67,16 @@ const (
 type engine struct {
 	settings Settings
 	client   *http.Client
+	// cache 是可选的缓存仓库：BMCLAPI 的 x-bmclapi-hash 复用与缓存对象写入用它，
+	// 为 nil 时不做缓存复用。
+	cache *CacheRepository
 	// readTimeout 是响应体的读取空闲超时，默认 readIdleTimeout（测试里可以调小）。
 	readTimeout time.Duration
 }
 
-// newEngine 按设置与代理函数构建下载引擎。proxy 为 nil 表示跟随环境变量代理。
-func newEngine(s Settings, proxy func(*http.Request) (*url.URL, error)) *engine {
+// newEngine 按设置、代理函数与缓存仓库构建下载引擎。proxy 为 nil 表示跟随
+// 环境变量代理；cache 为 nil 表示不使用缓存。
+func newEngine(s Settings, proxy func(*http.Request) (*url.URL, error), cache *CacheRepository) *engine {
 	s = s.Normalized()
 	if proxy == nil {
 		proxy = http.ProxyFromEnvironment
@@ -95,6 +100,7 @@ func newEngine(s Settings, proxy func(*http.Request) (*url.URL, error)) *engine 
 	}
 	return &engine{
 		settings:    s,
+		cache:       cache,
 		readTimeout: readIdleTimeout,
 		client: &http.Client{
 			Transport: tr,
@@ -119,16 +125,17 @@ func (e *engine) closeIdle() {
 // attempts 返回单个请求（首请求或分片）最多尝试几次。
 //
 // 语义对齐 HMCL FetchTask 的「每个候选源重试 retry 次」（attemptsLimit = retry + 1）；
-// HMCL 的 DEFAULT_RETRY 是 5，本实现把重试次数做成可配置项（Settings.Retries，默认 3，
-// 见 AGENTS「多线程下载器设置」）。
+// HMCL 的 DEFAULT_RETRY 是 5，本实现把重试次数做成可配置项（Settings.Retries，
+// 默认 5）。
 func (e *engine) attempts() int {
 	return max(e.settings.Retries, 0) + 1
 }
 
 // newRequest 构造带通用请求头（User-Agent 等）的 GET 请求。
 //
-// 显式声明 Accept-Encoding: identity，避免传输层自动 gzip 解压导致
-// Content-Length 与实际字节不一致、Range 偏移错位。
+// Accept-Encoding 默认显式声明为 identity：Range 分片请求必须拿到与字节偏移一致
+// 的原始字节，传输层自动 gzip 解压会让 Content-Length 与实际字节数不符。
+// 整文件单连接下载由 do 把该请求头改成 gzip 并自行解压（见 decodeContentEncoding）。
 func (e *engine) newRequest(ctx context.Context, rawURL string) (*http.Request, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
@@ -143,16 +150,24 @@ func (e *engine) newRequest(ctx context.Context, rawURL string) (*http.Request, 
 // do 发出一次 GET 请求（setHeader 可以补 Range 之类的请求头），并给响应体套上
 // 「读取空闲超时」。
 //
+// wholeFile 为 true 表示这是一次整文件下载（不带 Range）：此时请求头声明
+// Accept-Encoding: gzip，响应若确实以 gzip 传输，由调用方通过
+// decodeContentEncoding 透明解压；服务器忽略该声明时照常读取原始字节。
+// wholeFile 为 false（Range 分片）时保持 Accept-Encoding: identity。
+//
 // 对应 HMCL FetchTask：连接超时与读取超时都取 NetworkUtils.TIMEOUT（10 秒）。
 // Go 的 http.Response.Body 没有 setReadTimeout，所以这里给每次请求派生一个可取消
 // 的 context：读取空闲超过 readIdleTimeout 就取消它，阻塞中的 Read 会立刻返回错误；
 // 正常读完的响应体在 Close 时才释放 context（连接仍回连接池复用）。
-func (e *engine) do(ctx context.Context, rawURL string, setHeader func(*http.Request)) (*http.Response, error) {
+func (e *engine) do(ctx context.Context, rawURL string, wholeFile bool, setHeader func(*http.Request)) (*http.Response, error) {
 	reqCtx, cancel := context.WithCancel(ctx)
 	req, err := e.newRequest(reqCtx, rawURL)
 	if err != nil {
 		cancel()
 		return nil, err
+	}
+	if wholeFile {
+		req.Header.Set("Accept-Encoding", "gzip")
 	}
 	if setHeader != nil {
 		setHeader(req)
@@ -164,6 +179,56 @@ func (e *engine) do(ctx context.Context, rawURL string, setHeader func(*http.Req
 	}
 	resp.Body = newIdleTimeoutBody(resp.Body, cancel, e.readTimeout)
 	return resp, nil
+}
+
+// decodeContentEncoding 处理响应的 Content-Encoding。
+//
+// 响应声明 gzip 时把响应体换成透明解压流，并把长度置为未知——解压后的字节数与
+// Content-Length 无关，不能用它做长度校验或分片规划。响应头里的
+// Content-Encoding 会被删除，因此对同一个响应重复调用只生效一次。
+// 返回 true 表示本次确实做了解压。
+func decodeContentEncoding(resp *http.Response) (bool, error) {
+	if resp == nil {
+		return false, nil
+	}
+	value := strings.TrimSpace(resp.Header.Get("Content-Encoding"))
+	if value == "" {
+		return false, nil
+	}
+	if strings.EqualFold(value, "identity") {
+		resp.Header.Del("Content-Encoding")
+		return false, nil
+	}
+	if !strings.EqualFold(value, "gzip") && !strings.EqualFold(value, "x-gzip") {
+		return false, fmt.Errorf("不支持的响应内容编码：%s", value)
+	}
+	zr, err := gzip.NewReader(resp.Body)
+	if err != nil {
+		_ = resp.Body.Close()
+		return false, fmt.Errorf("响应体的 gzip 头无法解析: %w", err)
+	}
+	inner := resp.Body
+	resp.Body = &gzipBody{Reader: zr, inner: inner}
+	resp.Header.Del("Content-Encoding")
+	resp.Header.Del("Content-Length")
+	resp.ContentLength = -1
+	return true, nil
+}
+
+// gzipBody 把 gzip 解压流与底层响应体绑在一起：Close 时两者都关闭，
+// 底层响应体的 Close 才会释放本次请求的 context。
+type gzipBody struct {
+	*gzip.Reader
+	inner io.Closer
+}
+
+// Close 关闭解压流与底层响应体。
+func (b *gzipBody) Close() error {
+	err := b.Reader.Close()
+	if cerr := b.inner.Close(); err == nil {
+		err = cerr
+	}
+	return err
 }
 
 // idleTimeoutBody 给响应体加「读取空闲超时」：超过 timeout 没读到数据就取消本次
@@ -223,6 +288,9 @@ type probeInfo struct {
 	// etag / modified 是服务器给出的校验器，用于判断续传是否仍然有效。
 	etag     string
 	modified string
+	// bmclapiHash 是 BMCLAPI 响应头 x-bmclapi-hash 的小写取值（非 sha1 时为空），
+	// 命中缓存仓库里的同一对象时可直接复用，不再下载。
+	bmclapiHash string
 	// reuse 是尚未读取的 200 响应：小文件 / 不支持 Range 时它就是完整内容，单线程
 	// 路径直接流式写盘，无需再次请求。
 	reuse *http.Response
@@ -285,6 +353,8 @@ func (e *engine) fetch(ctx context.Context, rawURL, dest, sha1Hex string, onProg
 	var (
 		p        *progress
 		expected int64
+		// cachedHash 是首请求响应里 BMCLAPI 给出的对象 sha1（没有时为空）。
+		cachedHash string
 	)
 	defer func() {
 		if p != nil {
@@ -303,6 +373,16 @@ func (e *engine) fetch(ctx context.Context, rawURL, dest, sha1Hex string, onProg
 		}
 		p = newProgress(pr.total, onProgress)
 		expected = pr.total
+		cachedHash = pr.bmclapiHash
+		// BMCLAPI 的 x-bmclapi-hash：缓存仓库里已有同一 sha1 的对象时直接复制，
+		// 不再下载（对齐 HMCL FetchTask 的 useRemoteCachedResult 路径）。
+		if size, ok := e.reuseCachedObject(pr, dest, sha1Hex); ok {
+			pr.closeReuse()
+			expected = size
+			p.setTotal(size)
+			p.finish(size)
+			return nil
+		}
 		if pr.ranges && e.canChunk(pr.total) {
 			// 大文件（且开着多线程）：按 ChunkSize 切片并发下载。
 			err = e.downloadChunked(ctx, rawURL, dest, pr, sha1Hex, p)
@@ -338,8 +418,63 @@ func (e *engine) fetch(ctx context.Context, rawURL, dest, sha1Hex string, onProg
 	if fi, serr := os.Stat(dest); serr == nil {
 		size = fi.Size()
 	}
+	// 下载成功的对象按 BMCLAPI 给出的 sha1 存入缓存：后续同一对象的下载（哪怕来自
+	// 另一个镜像）可以直接复用。
+	e.storeCachedObject(cachedHash, dest)
 	p.finish(size)
 	return nil
+}
+
+// reuseCachedObject 尝试用缓存仓库里已有的对象满足本次下载。
+//
+// BMCLAPI 会在响应头 x-bmclapi-hash 里给出文件的 sha1；缓存仓库按 sha1 存放对象，
+// 命中时直接把对象复制到目标文件（原子替换），免去重复下载。
+// 返回复制出的字节数与是否命中；未命中（没有缓存仓库、响应没给出合法 sha1、
+// 对象不在缓存里、或对象与本次请求声明的摘要不一致）时返回 ok=false，调用方照常下载。
+func (e *engine) reuseCachedObject(pr *probeInfo, dest, sha1Hex string) (int64, bool) {
+	if e.cache == nil || pr == nil || !isSHA1Hex(pr.bmclapiHash) {
+		return 0, false
+	}
+	if sha1Hex != "" && !strings.EqualFold(sha1Hex, pr.bmclapiHash) {
+		// 响应头给出的对象与本次请求声明要下的文件不是同一份：不复用，走正常下载。
+		return 0, false
+	}
+	src, ok := e.cache.Object(pr.bmclapiHash)
+	if !ok {
+		return 0, false
+	}
+	if err := copyFileAtomic(src, dest); err != nil {
+		return 0, false
+	}
+	info, err := os.Stat(dest)
+	if err != nil {
+		return 0, false
+	}
+	return info.Size(), true
+}
+
+// storeCachedObject 把刚下载好的文件按 BMCLAPI 给出的 sha1 存入缓存对象仓库。
+//
+// 缓存不可用、响应没给出合法 sha1、或文件长度与摘要不符时静默跳过：缓存只影响
+// 后续下载速度，不影响本次结果。
+func (e *engine) storeCachedObject(hash, dest string) {
+	if e.cache == nil || !isSHA1Hex(hash) {
+		return
+	}
+	sum, _, err := hashFileSHA1(dest)
+	if err != nil || !strings.EqualFold(sum, hash) {
+		return
+	}
+	_, _ = e.cache.PutObjectFile(dest, sum)
+}
+
+// normalizeSHA1 把响应头里的摘要规整成小写十六进制，不是合法 sha1 时返回空串。
+func normalizeSHA1(value string) string {
+	h := strings.ToLower(strings.TrimSpace(value))
+	if !isSHA1Hex(h) {
+		return ""
+	}
+	return h
 }
 
 // open 发出本次下载的首个请求（不带 Range），给出资源长度、能否分片与校验器。
@@ -360,7 +495,7 @@ func (e *engine) open(ctx context.Context, rawURL string) (*probeInfo, error) {
 		}
 		wait = retryDelay
 
-		resp, err := e.do(ctx, rawURL, nil)
+		resp, err := e.do(ctx, rawURL, true, nil)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
@@ -370,12 +505,25 @@ func (e *engine) open(ctx context.Context, rawURL string) (*probeInfo, error) {
 		}
 
 		info := &probeInfo{
-			total:    -1,
-			etag:     resp.Header.Get("ETag"),
-			modified: resp.Header.Get("Last-Modified"),
+			total:       -1,
+			etag:        resp.Header.Get("ETag"),
+			modified:    resp.Header.Get("Last-Modified"),
+			bmclapiHash: normalizeSHA1(resp.Header.Get("x-bmclapi-hash")),
 		}
 		switch resp.StatusCode {
 		case http.StatusOK:
+			decoded, derr := decodeContentEncoding(resp)
+			if derr != nil {
+				_ = resp.Body.Close()
+				lastErr = derr
+				continue
+			}
+			if decoded {
+				// 服务器以 gzip 传输：解压后的长度未知，也不能按压缩流的字节偏移
+				// 切片，因此交给单连接整包下载边解压边写盘。
+				info.reuse = resp
+				return info, nil
+			}
 			info.total = resp.ContentLength
 			if e.canChunk(resp.ContentLength) && acceptsRanges(resp.Header) {
 				// 大文件才值得多连接：关掉这份整包响应，改走分片并发。
@@ -392,9 +540,10 @@ func (e *engine) open(ctx context.Context, rawURL string) (*probeInfo, error) {
 			// 没带 Range 却回了 206（少见）：按 Content-Range 的语义处理，
 			// 看不懂就当长度未知的单线程下载。
 			start, _, total, ok := parseContentRange(resp.Header.Get("Content-Range"))
+			decoded, _ := decodeContentEncoding(resp)
 			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 			_ = resp.Body.Close()
-			if !ok || start != 0 || total < 0 {
+			if decoded || !ok || start != 0 || total < 0 {
 				return info, nil
 			}
 			info.total = total
@@ -682,7 +831,7 @@ func (e *engine) fetchChunk(ctx context.Context, rawURL string, c *chunk, f *os.
 			lastErr = err
 		}
 
-		resp, err := e.do(ctx, rawURL, func(req *http.Request) {
+		resp, err := e.do(ctx, rawURL, false, func(req *http.Request) {
 			req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", off, c.end-1))
 		})
 		if err != nil {
@@ -793,7 +942,7 @@ func (e *engine) downloadSingle(ctx context.Context, rawURL, dest string, pr *pr
 		reuse = nil
 		if resp == nil {
 			var rerr error
-			resp, rerr = e.do(ctx, rawURL, nil)
+			resp, rerr = e.do(ctx, rawURL, true, nil)
 			if rerr != nil {
 				if ctx.Err() != nil {
 					return ctx.Err()
@@ -802,7 +951,6 @@ func (e *engine) downloadSingle(ctx context.Context, rawURL, dest string, pr *pr
 				continue
 			}
 		}
-
 		if resp.StatusCode != http.StatusOK {
 			code := resp.StatusCode
 			wait = retryDelayFor(resp)
@@ -812,6 +960,13 @@ func (e *engine) downloadSingle(ctx context.Context, rawURL, dest string, pr *pr
 				continue
 			}
 			return permanentError{httpStatusError(code)}
+		}
+		// 整包请求声明了 Accept-Encoding: gzip：响应以 gzip 传输时在这里透明解压。
+		// 探测阶段已解压过的响应体会被跳过（Content-Encoding 头已被删除）。
+		if _, derr := decodeContentEncoding(resp); derr != nil {
+			_ = resp.Body.Close()
+			lastErr = derr
+			continue
 		}
 
 		written, cerr := copyToFile(resp.Body, f, 0, p, buf)

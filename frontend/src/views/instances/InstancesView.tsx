@@ -4,6 +4,7 @@ import { DECOR, loaderIcon, MIYIN } from "../../api/art";
 import { filterInstances, instanceSubtitle } from "../../api/instances";
 import { isLaunching, launchStatusLabel } from "../../api/launch";
 import type { Instance } from "../../api/types";
+import { useI18n } from "../../i18n";
 import { useAppState, type ViewId } from "../../state/AppState";
 import { Button, Field } from "../../ui";
 import { FloatingMenu, type MenuEntry } from "../../app/FloatingMenu";
@@ -45,6 +46,7 @@ interface MenuState {
  */
 export function InstancesView({ onNavigate }: { onNavigate: (view: ViewId) => void }) {
   const app = useAppState();
+  const { t } = useI18n();
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
   const [debounced, setDebounced] = useState("");
@@ -95,40 +97,49 @@ export function InstancesView({ onNavigate }: { onNavigate: (view: ViewId) => vo
     onNavigate("instance");
   }
 
-  /** 管理菜单的条目：顺序与中文文案取自 HMCL `GameListCell.createPopup`。 */
+  /** 管理菜单的条目：顺序与文案取自 HMCL `GameListCell.createPopup`。 */
   function menuItems(instance: Instance): MenuEntry[] {
     return [
-      { id: "test", label: "测试游戏", onSelect: () => void app.testGame(instance.id) },
+      { id: "test", label: t("instances.menu.test"), onSelect: () => void app.testGame(instance.id) },
       {
         id: "script",
-        label: "生成启动脚本",
+        label: t("instances.menu.script"),
         onSelect: () => void app.generateLaunchScript(instance.id),
       },
       { id: "sep-1", separator: true },
       {
         id: "rename",
-        label: "重命名该实例",
+        label: t("instances.menu.rename"),
         onSelect: () => setAction({ kind: "rename", instance }),
       },
       {
         id: "duplicate",
-        label: "复制游戏实例",
+        label: t("instances.menu.duplicate"),
         onSelect: () => setAction({ kind: "duplicate", instance }),
       },
       {
         id: "remove",
-        label: "删除该实例",
+        label: t("instances.menu.remove"),
         onSelect: () => setAction({ kind: "delete", instance }),
       },
-      { id: "export", label: "导出整合包", onSelect: () => void app.exportModpack(instance.id) },
+      {
+        id: "export",
+        label: t("instances.menu.export"),
+        onSelect: () => void app.exportModpack(instance.id),
+      },
+      {
+        id: "update-modpack",
+        label: t("instances.menu.updateModpack"),
+        onSelect: () => void app.updateModpack(instance.id),
+      },
       { id: "sep-2", separator: true },
       {
         id: "folder",
-        label: "实例运行文件夹",
+        label: t("instances.menu.folder"),
         onSelect: () => void app.openInstanceFolder(instance.id),
       },
       { id: "sep-3", separator: true },
-      { id: "manage", label: "实例管理", onSelect: () => openManage(instance) },
+      { id: "manage", label: t("instances.menu.manage"), onSelect: () => openManage(instance) },
     ];
   }
 
@@ -140,7 +151,7 @@ export function InstancesView({ onNavigate }: { onNavigate: (view: ViewId) => vo
             <Field>
               <input
                 type="text"
-                placeholder="搜索"
+                placeholder={t("common.search")}
                 value={query}
                 autoFocus
                 onChange={(event) => setQuery(event.target.value)}
@@ -149,7 +160,7 @@ export function InstancesView({ onNavigate }: { onNavigate: (view: ViewId) => vo
                 }}
               />
             </Field>
-            <Button variant="text" title="退出搜索" onClick={exitSearch}>
+            <Button variant="text" title={t("instances.search.exit")} onClick={exitSearch}>
               <Icon name="close" />
             </Button>
           </div>
@@ -157,19 +168,19 @@ export function InstancesView({ onNavigate }: { onNavigate: (view: ViewId) => vo
           <>
             <Button variant="tonal" loading={refreshing} onClick={() => void refreshList()}>
               <Icon name="refresh" />
-              刷新
+              {t("common.refresh")}
             </Button>
             <Button variant="tonal" onClick={() => onNavigate("download")}>
               <Icon name="download" />
-              安装新游戏
+              {t("instances.toolbar.installGame")}
             </Button>
             <Button variant="tonal" loading={modpack.busy} onClick={() => void modpack.start()}>
               <Icon name="import" />
-              安装整合包
+              {t("instances.toolbar.importModpack")}
             </Button>
             <Button variant="tonal" onClick={() => setSearching(true)}>
               <Icon name="search" />
-              搜索
+              {t("common.search")}
             </Button>
           </>
         )}
@@ -179,17 +190,17 @@ export function InstancesView({ onNavigate }: { onNavigate: (view: ViewId) => vo
         {app.instances.length === 0 ? (
           <div className="instances-empty">
             <img className="empty__art" src={MIYIN.cry} alt="" aria-hidden="true" />
-            <p className="instances-empty__title">没有游戏实例</p>
+            <p className="instances-empty__title">{t("instances.empty.title")}</p>
             <Button variant="primary" onClick={() => onNavigate("download")}>
-              进入下载页安装游戏
+              {t("instances.empty.action")}
             </Button>
           </div>
         ) : visible.length === 0 ? (
           <div className="instances-empty">
-            <p className="instances-empty__title">搜索无结果</p>
+            <p className="instances-empty__title">{t("common.searchEmpty")}</p>
           </div>
         ) : (
-          <ul className="instances-list" role="listbox" aria-label="实例列表">
+          <ul className="instances-list" role="listbox" aria-label={t("instances.list")}>
             {visible.map((instance) => {
               const selected = instance.id === selectedId;
               return (
@@ -236,7 +247,17 @@ export function InstancesView({ onNavigate }: { onNavigate: (view: ViewId) => vo
                   <span className="instances-actions">
                     <Button
                       variant="text"
-                      title="实例管理"
+                      title={t("instances.menu.updateModpack")}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        void app.updateModpack(instance.id);
+                      }}
+                    >
+                      <Icon name="download" />
+                    </Button>
+                    <Button
+                      variant="text"
+                      title={t("instances.menu.manage")}
                       onClick={(event) => {
                         event.stopPropagation();
                         openManage(instance);
@@ -246,7 +267,7 @@ export function InstancesView({ onNavigate }: { onNavigate: (view: ViewId) => vo
                     </Button>
                     <Button
                       variant="text"
-                      title="管理"
+                      title={t("instances.row.more")}
                       onClick={(event) => {
                         event.stopPropagation();
                         const rect = event.currentTarget.getBoundingClientRect();

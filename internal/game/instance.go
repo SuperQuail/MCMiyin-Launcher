@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -54,8 +55,8 @@ type Instance struct {
 	Loader string `json:"loader"`
 	// Icon 实例目录里存在 icon.png 时为 "icon.png"，否则为空。
 	Icon string `json:"icon"`
-	// LastPlayed 最后游玩时间（RFC3339，UTC）。这里用实例目录的 mtime 近似，
-	// 取不到时为空字符串。
+	// LastPlayed 最后游玩时间（RFC3339，UTC）：优先取实例目录里启动时写入的
+	// .lastplayed 标记，缺失时退回目录的修改时间，都取不到时为空字符串。
 	LastPlayed string `json:"last_played"`
 	// JavaMajor 版本 JSON 里 javaVersion.majorVersion；0 表示未知。
 	JavaMajor int `json:"java_major"`
@@ -179,13 +180,28 @@ func scanInstance(versionsDir, dirName string) (Instance, bool) {
 	}
 
 	inst.JavaMajor = javaMajorOfChain(chain)
-
-	// 取不到 mtime 时留空，排序时归入「无 last_played」一组。
-	if info, err := os.Stat(dirPath); err == nil {
-		inst.LastPlayed = info.ModTime().UTC().Format(time.RFC3339)
-	}
+	inst.LastPlayed = lastPlayedOf(dirPath)
 
 	return inst, true
+}
+
+// lastPlayedFileName 是实例目录里记录最后游玩时间的标记文件（内容为 Unix 毫秒）。
+const lastPlayedFileName = ".lastplayed"
+
+// lastPlayedOf 返回实例的最后游玩时间（RFC3339，UTC）。
+//
+// 优先读实例目录里的 .lastplayed 标记（启动游戏时写入的 Unix 毫秒时间戳），
+// 缺失或内容不可解析时退回目录的修改时间；都取不到时为空字符串。
+func lastPlayedOf(dirPath string) string {
+	if data, err := os.ReadFile(filepath.Join(dirPath, lastPlayedFileName)); err == nil {
+		if ms, err := strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64); err == nil && ms > 0 {
+			return time.UnixMilli(ms).UTC().Format(time.RFC3339)
+		}
+	}
+	if info, err := os.Stat(dirPath); err == nil {
+		return info.ModTime().UTC().Format(time.RFC3339)
+	}
+	return ""
 }
 
 // findVersionJSON 在实例目录里定位版本 JSON。

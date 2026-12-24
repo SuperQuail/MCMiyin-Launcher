@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/game"
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/install"
@@ -176,24 +177,46 @@ func Import(ctx context.Context, zipPath, instanceName string, opts Options, onP
 	// 3. 实例内容目录（版本隔离决定）。
 	contentDir := contentDirFor(opts.GameDir, opts.DataDir, instanceID)
 
-	// 4. 按格式安装内容。
-	switch parsed.preview.Format {
-	case FormatMRPack:
-		err = importMRPack(ctx, zipPath, parsed.mr, opts, contentDir, report)
-	case FormatCurseForge:
-		err = importCurseForge(ctx, zipPath, parsed.curse, opts, contentDir, report)
-	case FormatMultiMC:
-		err = importMultiMC(zipPath, parsed.multimc, contentDir, report)
-	default:
-		err = errors.New("无法识别的整合包格式")
-	}
+	// 4. 按格式安装内容，并记下由整合包管理的文件（更新时据此清理多余文件）。
+	managed, err := applyPackContent(ctx, zipPath, parsed, opts, contentDir, report)
 	if err != nil {
 		return err
+	}
+
+	// 5. 记录本次导入，供「更新整合包」使用。
+	if strings.TrimSpace(opts.DataDir) != "" {
+		record := Record{
+			InstanceID:   instanceID,
+			Format:       parsed.preview.Format,
+			SourcePath:   zipPath,
+			Name:         parsed.preview.Name,
+			Version:      parsed.preview.Version,
+			UpdatedAt:    time.Now().UTC().Format(time.RFC3339),
+			ManagedFiles: managed,
+		}
+		if err := SaveRecord(opts.DataDir, record); err != nil {
+			// 记录写不进去不影响导入结果：实例内容已经装好，只是无法按整合包更新。
+			report(install.StageAssets, "整合包记录保存失败，之后无法按整合包更新", 1, 1)
+		}
 	}
 
 	success = true
 	report(install.StageDone, "安装完成", 1, 1)
 	return nil
+}
+
+// applyPackContent 按整合包格式把内容放进实例内容目录，返回由整合包管理的相对路径。
+func applyPackContent(ctx context.Context, zipPath string, parsed *pack, opts Options, contentDir string, report func(stage, message string, done, total int64)) ([]string, error) {
+	switch parsed.preview.Format {
+	case FormatMRPack:
+		return importMRPack(ctx, zipPath, parsed.mr, opts, contentDir, report)
+	case FormatCurseForge:
+		return importCurseForge(ctx, zipPath, parsed.curse, opts, contentDir, report)
+	case FormatMultiMC:
+		return importMultiMC(zipPath, parsed.multimc, contentDir, report)
+	default:
+		return nil, errors.New("无法识别的整合包格式")
+	}
 }
 
 // contentDirFor 返回实例内容目录：版本隔离开启时是实例目录，关闭时是游戏根目录。
@@ -227,16 +250,18 @@ func writeInheritedVersion(dir, instanceID, parent string) error {
 }
 
 // importMRPack 安装 Modrinth 整合包：解压覆盖文件，再下载清单列出的文件。
-func importMRPack(ctx context.Context, zipPath string, index *mrpackIndex, opts Options, contentDir string, report func(stage, message string, done, total int64)) error {
+// 返回由整合包管理的相对路径（清单文件与覆盖文件）。
+func importMRPack(ctx context.Context, zipPath string, index *mrpackIndex, opts Options, contentDir string, report func(stage, message string, done, total int64)) ([]string, error) {
 	// 覆盖文件：先 overrides，再 client-overrides（后者覆盖前者）。
 	report(install.StageAssets, "解压整合包覆盖文件", 0, 1)
 	for _, dir := range []string{mrpackOverridesDir, mrpackClientOverridesDir} {
 		if err := extractZipPrefix(zipPath, dir+"/", contentDir); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	report(install.StageAssets, "整合包覆盖文件已解压", 1, 1)
 
+	managed := make([]string, 0, len(index.Files))
 	tasks := make([]fileTask, 0, len(index.Files))
 	for _, file := range index.Files {
 		if strings.EqualFold(strings.TrimSpace(file.Env["client"]), "unsupported") {
@@ -245,7 +270,7 @@ func importMRPack(ctx context.Context, zipPath string, index *mrpackIndex, opts 
 		}
 		dest := joinUnder(contentDir, file.Path)
 		if dest == "" {
-			return fmt.Errorf("整合包文件路径 %q 非法", file.Path)
+			return nil, fmt.Errorf("整合包文件路径 %q 非法", file.Path)
 		}
 		tasks = append(tasks, fileTask{
 			url:   file.Downloads[0],
@@ -253,39 +278,47 @@ func importMRPack(ctx context.Context, zipPath string, index *mrpackIndex, opts 
 			sha1:  file.sha1Of(),
 			label: file.Path,
 		})
+		managed = append(managed, normalizeRelPath(file.Path))
 	}
-	return downloadFiles(ctx, opts.Fetcher, tasks, report)
+	if err := downloadFiles(ctx, opts.Fetcher, tasks, report); err != nil {
+		return nil, err
+	}
+	managed = append(managed, zipPrefixEntries(zipPath, mrpackOverridesDir+"/")...)
+	managed = append(managed, zipPrefixEntries(zipPath, mrpackClientOverridesDir+"/")...)
+	return managed, nil
 }
 
 // importCurseForge 安装 CurseForge 整合包：解压覆盖目录，再按 projectID / fileID 下载文件。
-func importCurseForge(ctx context.Context, zipPath string, manifest *curseManifest, opts Options, contentDir string, report func(stage, message string, done, total int64)) error {
+// 返回由整合包管理的相对路径（mods 下的文件与覆盖文件）。
+func importCurseForge(ctx context.Context, zipPath string, manifest *curseManifest, opts Options, contentDir string, report func(stage, message string, done, total int64)) ([]string, error) {
 	overrides := strings.TrimSpace(manifest.Overrides)
 	if overrides == "" {
 		overrides = "overrides"
 	}
 	report(install.StageAssets, "解压整合包覆盖文件", 0, 1)
 	if err := extractZipPrefix(zipPath, strings.TrimRight(overrides, "/")+"/", contentDir); err != nil {
-		return err
+		return nil, err
 	}
 	report(install.StageAssets, "整合包覆盖文件已解压", 1, 1)
 
 	// CurseForge 清单没有文件路径：全部下载到 mods/ 目录。
 	modsDir := filepath.Join(contentDir, "mods")
 	if err := os.MkdirAll(modsDir, 0o755); err != nil {
-		return fmt.Errorf("创建 mods 目录失败：%w", err)
+		return nil, fmt.Errorf("创建 mods 目录失败：%w", err)
 	}
 
+	managed := make([]string, 0, len(manifest.Files))
 	tasks := make([]fileTask, 0, len(manifest.Files))
 	for i, entry := range manifest.Files {
 		projectID := formatInt(entry.ProjectID)
 		fileID := formatInt(entry.FileID)
 		file, err := opts.CurseForge.File(ctx, projectID, fileID)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		name := safeFileName(file.FileName)
 		if name == "" {
-			return fmt.Errorf("整合包第 %d 个文件（%s）的文件名不合法", i+1, fileID)
+			return nil, fmt.Errorf("整合包第 %d 个文件（%s）的文件名不合法", i+1, fileID)
 		}
 		tasks = append(tasks, fileTask{
 			url:   file.URL,
@@ -293,18 +326,24 @@ func importCurseForge(ctx context.Context, zipPath string, manifest *curseManife
 			sha1:  strings.ToLower(strings.TrimSpace(file.SHA1)),
 			label: name,
 		})
+		managed = append(managed, "mods/"+name)
 	}
-	return downloadFiles(ctx, opts.Fetcher, tasks, report)
+	if err := downloadFiles(ctx, opts.Fetcher, tasks, report); err != nil {
+		return nil, err
+	}
+	managed = append(managed, zipPrefixEntries(zipPath, strings.TrimRight(overrides, "/")+"/")...)
+	return managed, nil
 }
 
 // importMultiMC 安装 MultiMC 实例导出：把 minecraft/ 下的文件复制到实例内容目录。
-func importMultiMC(zipPath string, config *multimcConfig, contentDir string, report func(stage, message string, done, total int64)) error {
+// 返回由整合包管理的相对路径（压缩包里 minecraft/ 下的文件）。
+func importMultiMC(zipPath string, config *multimcConfig, contentDir string, report func(stage, message string, done, total int64)) ([]string, error) {
 	report(install.StageAssets, "解压整合包文件", 0, 1)
 	if err := extractZipPrefix(zipPath, config.minecraftDir, contentDir); err != nil {
-		return err
+		return nil, err
 	}
 	report(install.StageAssets, "整合包文件已解压", 1, 1)
-	return nil
+	return zipPrefixEntries(zipPath, config.minecraftDir), nil
 }
 
 // fileTask 是一个待下载的整合包文件。

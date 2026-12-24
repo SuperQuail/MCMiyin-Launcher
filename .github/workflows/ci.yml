@@ -41,7 +41,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@v4
 
@@ -150,3 +150,92 @@ jobs:
           path: build/bin/MCMiyin-Launcher.exe
           if-no-files-found: error
           retention-days: 7
+
+  # Linux 桌面端构建验证（GTK3 + WebKit2GTK 4.0）。
+  build-linux:
+    name: 完整构建 (linux)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装系统依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.0-dev
+
+      - name: 安装 Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: 安装 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: 前端产物
+        run: |
+          pnpm -C frontend install --frozen-lockfile
+          pnpm -C frontend build
+
+      - name: 安装 Wails CLI
+        run: |
+          go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.4
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: wails build
+        run: wails build -skipbindings -platform linux/amd64
+
+      - name: 确认产物存在
+        run: test -x build/bin/MCMiyin-Launcher
+
+  # macOS 桌面端构建验证（通用二进制）。
+  build-macos:
+    name: 完整构建 (macos)
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: 安装 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: 前端产物
+        run: |
+          pnpm -C frontend install --frozen-lockfile
+          pnpm -C frontend build
+
+      - name: 安装 Wails CLI
+        run: |
+          go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.4
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: wails build
+        run: wails build -skipbindings -platform darwin/universal
+
+      - name: 确认产物存在
+        run: test -d build/bin/MCMiyin-Launcher.app

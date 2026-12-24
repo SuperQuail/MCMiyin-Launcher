@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/SuperQuail/MCMiyin-Launcher/internal/download"
 )
 
 // curseForgeAPIKey 是 CurseForge 官方接口的公共 API 密钥（与 HMCL 内置的一致）。
@@ -140,6 +142,9 @@ type CurseForgeClient struct {
 	Base string
 	// Timeout 是单次请求的超时，<= 0 时用 curseForgeTimeout。
 	Timeout time.Duration
+	// Cache 是磁盘缓存仓库（按 URL 记录 ETag / Last-Modified 并复用缓存内容）。
+	// 为 nil 时使用 download 包的缺省缓存仓库；缺省也没有时不做磁盘缓存。
+	Cache *download.CacheRepository
 }
 
 // File 查询一个 CurseForge 文件的下载信息。
@@ -171,7 +176,12 @@ func (c *CurseForgeClient) File(ctx context.Context, projectID, fileID string) (
 	if httpClient == nil {
 		httpClient = &http.Client{}
 	}
-	resp, err := httpClient.Do(req)
+	// 带缓存仓库时发条件请求：整合包里的文件查询结果可以跨次复用。
+	cache := c.Cache
+	if cache == nil {
+		cache = download.DefaultCache()
+	}
+	resp, err := download.DoWithCache(cache, httpClient, req)
 	if err != nil {
 		if cerr := ctx.Err(); cerr != nil {
 			return CurseForgeFile{}, cerr

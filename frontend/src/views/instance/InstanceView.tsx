@@ -4,26 +4,39 @@ import { DECOR, formatBytes, formatDate, loaderIcon, loaderLabel, MIYIN } from "
 import { api } from "../../api/bridge";
 import type { ContentTab } from "../../api/instanceContent";
 import type { InstanceDetail } from "../../api/types";
+import { useI18n, type MessageKey } from "../../i18n";
 import { errorText, useAppState, type ViewId } from "../../state/AppState";
 import { Button, Choice } from "../../ui";
 import { InstanceContentPanel } from "./InstanceContentPanel";
+import { InstanceNBTPanel } from "./InstanceNBTPanel";
 import { InstanceSettingsPanel } from "./InstanceSettingsPanel";
 import { InstallersPanel } from "./InstallersPanel";
 import "./instance.css";
 
-/** 实例设置页的页签（顺序与中文文案取自 HMCL `GameInstancePage`）。 */
-const TABS = [
-  { value: "settings", label: "游戏设置" },
-  { value: "installers", label: "自动安装" },
-  { value: "mods", label: "模组管理" },
-  { value: "resourcepacks", label: "资源包管理" },
-  { value: "saves", label: "世界管理" },
-  { value: "schematics", label: "原理图管理" },
-  { value: "screenshots", label: "截图" },
-  { value: "servers", label: "服务器" },
-] as const;
+/** 实例设置页的页签标识。 */
+type TabId =
+  | "settings"
+  | "installers"
+  | "mods"
+  | "resourcepacks"
+  | "saves"
+  | "schematics"
+  | "screenshots"
+  | "servers"
+  | "nbt";
 
-type TabId = (typeof TABS)[number]["value"];
+/** 实例设置页的页签（顺序与文案取自 HMCL `GameInstancePage`）。 */
+const TABS: { value: TabId; labelKey: MessageKey }[] = [
+  { value: "settings", labelKey: "instance.tab.settings" },
+  { value: "installers", labelKey: "instance.tab.installers" },
+  { value: "mods", labelKey: "instanceContent.tab.mods" },
+  { value: "resourcepacks", labelKey: "instanceContent.tab.resourcepacks" },
+  { value: "saves", labelKey: "instanceContent.tab.saves" },
+  { value: "schematics", labelKey: "instanceContent.tab.schematics" },
+  { value: "screenshots", labelKey: "instanceContent.tab.screenshots" },
+  { value: "servers", labelKey: "instanceContent.tab.servers" },
+  { value: "nbt", labelKey: "instance.tab.nbt" },
+];
 
 /** 内容类页签（走 `InstanceContentPanel`）。 */
 const CONTENT_TABS: ContentTab[] = [
@@ -48,6 +61,7 @@ function isContentTab(tab: TabId): tab is ContentTab {
  */
 export function InstanceView({ onNavigate }: { onNavigate: (view: ViewId) => void }) {
   const app = useAppState();
+  const { t } = useI18n();
   const [tab, setTab] = useState<TabId>("settings");
   const instance = app.selectedInstance;
   const instanceId = instance?.id ?? "";
@@ -62,11 +76,11 @@ export function InstanceView({ onNavigate }: { onNavigate: (view: ViewId) => voi
     try {
       setDetail(await api.getInstanceDetail(instanceId));
     } catch (error) {
-      app.notify("error", "读取实例详情失败：" + errorText(error));
+      app.notify("error", t("instance.detailFailed", { error: errorText(error) }));
     }
     // notify 是稳定引用，不参与依赖
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [instanceId]);
+  }, [instanceId, t]);
 
   useEffect(() => {
     setDetail(null);
@@ -77,12 +91,12 @@ export function InstanceView({ onNavigate }: { onNavigate: (view: ViewId) => voi
     return (
       <div className="page instance">
         <div className="empty card">
-          <img className="empty__art" src={MIYIN.cry} alt="弥音" />
-          <h3 className="empty__title">未选择实例</h3>
-          <p className="empty__text">请在实例管理中选择实例。</p>
+          <img className="empty__art" src={MIYIN.cry} alt={t("settings.about.artAlt")} />
+          <h3 className="empty__title">{t("common.noInstance")}</h3>
+          <p className="empty__text">{t("instance.noInstanceHint")}</p>
           <div className="empty__actions">
             <Button variant="primary" onClick={() => onNavigate("instances")}>
-              前往实例管理
+              {t("instance.goInstances")}
             </Button>
           </div>
         </div>
@@ -100,7 +114,9 @@ export function InstanceView({ onNavigate }: { onNavigate: (view: ViewId) => voi
   const metaParts = [instance.version, loaderText];
   if (info?.java_major) metaParts.push("Java " + info.java_major);
   if (info?.size_bytes) metaParts.push(formatBytes(info.size_bytes));
-  if (instance.last_played) metaParts.push("上次游玩 " + formatDate(instance.last_played));
+  if (instance.last_played) {
+    metaParts.push(t("instance.lastPlayed", { date: formatDate(instance.last_played) }));
+  }
 
   return (
     <div className="page instance">
@@ -125,7 +141,7 @@ export function InstanceView({ onNavigate }: { onNavigate: (view: ViewId) => voi
           )}
         </span>
         <Button variant="outline" onClick={() => onNavigate("instances")}>
-          实例管理
+          {t("instances.menu.manage")}
         </Button>
       </header>
 
@@ -134,7 +150,7 @@ export function InstanceView({ onNavigate }: { onNavigate: (view: ViewId) => voi
         <Choice
           name="instance-tab"
           value={tab}
-          options={TABS.map((item) => ({ value: item.value, label: item.label }))}
+          options={TABS.map((item) => ({ value: item.value, label: t(item.labelKey) }))}
           onChange={(value) => setTab(value)}
         />
       </div>
@@ -154,6 +170,8 @@ export function InstanceView({ onNavigate }: { onNavigate: (view: ViewId) => voi
       {isContentTab(tab) && (
         <InstanceContentPanel key={instance.id + tab} instanceId={instance.id} tab={tab} />
       )}
+
+      {tab === "nbt" && <InstanceNBTPanel key={instance.id + "-nbt"} instanceId={instance.id} />}
     </div>
   );
 }

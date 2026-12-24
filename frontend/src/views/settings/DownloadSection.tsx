@@ -9,18 +9,19 @@ import {
   type DownloadStatus,
   type DownloadTask,
 } from "../../api/types";
+import { useI18n, type MessageKey } from "../../i18n";
 import { errorText, useAppState } from "../../state/AppState";
 import { Button, Checkbox, Field, Progress, Select } from "../../ui";
 import { SettingGroup, SettingRow } from "./rows";
 
-/** 任务状态的中文名。 */
-const STATUS_LABEL: Record<DownloadStatus, string> = {
-  pending: "等待中",
-  running: "下载中",
-  paused: "已暂停",
-  completed: "已完成",
-  failed: "失败",
-  canceled: "已取消",
+/** 任务状态的文案键。 */
+const STATUS_KEYS: Record<DownloadStatus, MessageKey> = {
+  pending: "settings.download.status.pending",
+  running: "settings.download.status.running",
+  paused: "settings.download.status.paused",
+  completed: "settings.download.status.completed",
+  failed: "settings.download.status.failed",
+  canceled: "settings.download.status.canceled",
 };
 
 /** 分片大小的档位名：256 KB / 512 KB / 1 MB … 16 MB。 */
@@ -32,6 +33,7 @@ function chunkLabel(bytes: number): string {
 /** 一条下载任务：文件名 + 目标路径 + 进度 + 状态 + 操作按钮。 */
 function TaskRow({ task, speed }: { task: DownloadTask; speed: number }) {
   const app = useAppState();
+  const { t } = useI18n();
   // total <= 0 表示总大小未知：进度走不确定态，不显示百分比
   const percent = task.total > 0 ? Math.min(100, (task.done / task.total) * 100) : null;
   const detail = task.total > 0 ? formatBytes(task.done) + " / " + formatBytes(task.total) : undefined;
@@ -45,7 +47,7 @@ function TaskRow({ task, speed }: { task: DownloadTask; speed: number }) {
           {task.name}
         </span>
         <span className="dl-task__status">
-          {STATUS_LABEL[task.status] ?? task.status}
+          {t(STATUS_KEYS[task.status])}
           {speedText && <span className="dl-task__speed">{" · " + speedText}</span>}
         </span>
       </div>
@@ -58,30 +60,30 @@ function TaskRow({ task, speed }: { task: DownloadTask; speed: number }) {
       <div className="dl-task__actions">
         {task.status === "running" && (
           <>
-            <Button onClick={() => void app.pauseDownload(task.id)}>暂停</Button>
-            <Button onClick={() => void app.cancelDownload(task.id)}>取消</Button>
+            <Button onClick={() => void app.pauseDownload(task.id)}>{t("common.pause")}</Button>
+            <Button onClick={() => void app.cancelDownload(task.id)}>{t("common.cancel")}</Button>
           </>
         )}
         {task.status === "paused" && (
           <>
-            <Button onClick={() => void app.resumeDownload(task.id)}>继续</Button>
-            <Button onClick={() => void app.cancelDownload(task.id)}>取消</Button>
+            <Button onClick={() => void app.resumeDownload(task.id)}>{t("common.resume")}</Button>
+            <Button onClick={() => void app.cancelDownload(task.id)}>{t("common.cancel")}</Button>
           </>
         )}
         {task.status === "pending" && (
-          <Button onClick={() => void app.cancelDownload(task.id)}>取消</Button>
+          <Button onClick={() => void app.cancelDownload(task.id)}>{t("common.cancel")}</Button>
         )}
         {(task.status === "failed" || task.status === "canceled") && (
           <Button variant="tonal" onClick={() => void app.redownloadDownload(task.id)}>
-            重新下载
+            {t("settings.update.redownload")}
           </Button>
         )}
         {task.status === "completed" && (
           <>
             <Button variant="tonal" onClick={() => void app.redownloadDownload(task.id)}>
-              重新下载
+              {t("settings.update.redownload")}
             </Button>
-            <Button onClick={() => void app.removeDownload(task.id)}>移除</Button>
+            <Button onClick={() => void app.removeDownload(task.id)}>{t("common.remove")}</Button>
           </>
         )}
       </div>
@@ -97,6 +99,7 @@ function TaskRow({ task, speed }: { task: DownloadTask; speed: number }) {
  */
 export function DownloadSection() {
   const app = useAppState();
+  const { t } = useI18n();
   const download = app.settings.download;
 
   // 「线程数」「重试次数」：本地草稿，失焦 / 回车时提交
@@ -140,7 +143,7 @@ export function DownloadSection() {
     const target = url.trim();
     if (!isHttpUrl(target)) {
       setTouched(true);
-      app.notify("warning", "请输入 http 或 https 链接");
+      app.notify("warning", t("settings.download.invalidUrl"));
       return;
     }
     setAdding(true);
@@ -152,29 +155,29 @@ export function DownloadSection() {
       setUrl("");
       setTouched(false);
     } catch (error) {
-      app.notify("error", "选择保存位置失败：" + errorText(error));
+      app.notify("error", t("settings.download.pickFailed", { error: errorText(error) }));
     } finally {
       setAdding(false);
     }
   }
 
   return (
-    <SettingGroup title="下载">
+    <SettingGroup title={t("settings.download.group")}>
       <div className="set-list card">
-        <SettingRow title="多线程下载">
+        <SettingRow title={t("settings.download.multithread")}>
           <Checkbox
             checked={download.enabled}
             onChange={(checked) =>
               void app.patchSettings({ download: { ...download, enabled: checked } })
             }
           >
-            启用
+            {t("common.enable")}
           </Checkbox>
         </SettingRow>
 
         <SettingRow
-          title="线程数"
-          sub={threadsValid ? undefined : "取值范围 1–32"}
+          title={t("settings.download.threads")}
+          sub={threadsValid ? undefined : t("settings.download.threadsRange")}
         >
           <Field invalid={!threadsValid}>
             <input
@@ -192,10 +195,10 @@ export function DownloadSection() {
           </Field>
         </SettingRow>
 
-        <SettingRow title="分片大小">
+        <SettingRow title={t("settings.download.chunk")}>
           <Select
             value={String(download.chunk_size)}
-            ariaLabel="分片大小"
+            ariaLabel={t("settings.download.chunk")}
             options={DOWNLOAD_CHUNK_SIZES.map((bytes) => ({
               value: String(bytes),
               label: chunkLabel(bytes),
@@ -206,7 +209,10 @@ export function DownloadSection() {
           />
         </SettingRow>
 
-        <SettingRow title="重试次数" sub={retriesValid ? undefined : "取值范围 0–10"}>
+        <SettingRow
+          title={t("settings.download.retries")}
+          sub={retriesValid ? undefined : t("settings.download.retriesRange")}
+        >
           <Field invalid={!retriesValid}>
             <input
               type="number"
@@ -225,7 +231,7 @@ export function DownloadSection() {
 
         <div className="set-item set-item--stack">
           <div className="set-item__text">
-            <span className="set-item__title">自定义链接下载</span>
+            <span className="set-item__title">{t("settings.download.custom")}</span>
           </div>
           <div className="dl-add">
             <Field invalid={touched && !isHttpUrl(url)}>
@@ -248,7 +254,7 @@ export function DownloadSection() {
               disabled={!url.trim()}
               onClick={() => void submitCustom()}
             >
-              下载
+              {t("common.download")}
             </Button>
           </div>
         </div>
@@ -256,7 +262,7 @@ export function DownloadSection() {
         {app.downloads.length > 0 && (
           <div className="set-item set-item--stack">
             <div className="set-item__text">
-              <span className="set-item__title">下载任务</span>
+              <span className="set-item__title">{t("settings.download.tasks")}</span>
             </div>
             <div className="dl-tasks">
               {app.downloads.map((task) => (

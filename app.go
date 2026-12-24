@@ -382,7 +382,10 @@ func (a *App) RenameInstance(id, newName string) error {
 	if err := a.instanceManager().Rename(id, newName); err != nil {
 		return err
 	}
-	a.syncSelectedInstance(strings.TrimSpace(id), strings.TrimSpace(newName))
+	oldID, newID := strings.TrimSpace(id), strings.TrimSpace(newName)
+	a.syncSelectedInstance(oldID, newID)
+	// 整合包记录随实例改名迁移；写盘失败不影响改名结果。
+	_ = modpack.RenameRecord(a.dataDir, oldID, newID)
 	return nil
 }
 
@@ -397,6 +400,8 @@ func (a *App) DeleteInstance(id string) error {
 		return err
 	}
 	a.syncSelectedInstance(strings.TrimSpace(id), "")
+	// 实例不在了，整合包记录一并清理。
+	_ = modpack.DeleteRecord(a.dataDir, id)
 	return nil
 }
 
@@ -452,6 +457,26 @@ func (a *App) SetContentEnabled(instanceID, kind, fileName string, enabled bool)
 // DeleteContent 删除一项内容（模组 / 资源包 / 光影 / 截图 / 存档）。
 func (a *App) DeleteContent(instanceID, kind, fileName string) error {
 	return a.instanceManager().DeleteContent(instanceID, kind, fileName)
+}
+
+// BackupWorld 把一个存档打包备份到 <dataDir>/backups/<实例>/ 下，返回备份文件路径。
+func (a *App) BackupWorld(instanceID, world string) (string, error) {
+	return a.instanceManager().BackupWorld(instanceID, world)
+}
+
+// ListWorldBackups 列出实例的全部存档备份（最新的在前）。
+func (a *App) ListWorldBackups(instanceID string) ([]instance.WorldBackup, error) {
+	return a.instanceManager().WorldBackups(instanceID)
+}
+
+// RestoreWorldBackup 把备份恢复回实例的存档目录，返回恢复的存档名。
+func (a *App) RestoreWorldBackup(instanceID, backupPath string) (string, error) {
+	return a.instanceManager().RestoreWorldBackup(instanceID, backupPath)
+}
+
+// DeleteWorldBackup 删除一个存档备份文件。
+func (a *App) DeleteWorldBackup(instanceID, backupPath string) error {
+	return a.instanceManager().DeleteWorldBackup(instanceID, backupPath)
 }
 
 // syncSelectedInstance 在实例重命名或删除后同步配置里的选中实例。
@@ -1064,11 +1089,19 @@ func (a *App) GenerateLaunchScript(instanceID string) (string, error) {
 		return "", errors.New("窗口尚未就绪")
 	}
 
+	ext := ".bat"
+	displayName := "启动脚本 (*.bat)"
+	pattern := "*.bat"
+	if goruntime.GOOS != "windows" {
+		ext = ".sh"
+		displayName = "启动脚本 (*.sh)"
+		pattern = "*.sh"
+	}
 	selected, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
 		Title:           "保存启动脚本",
-		DefaultFilename: "启动脚本-" + id + ".bat",
+		DefaultFilename: "启动脚本-" + id + ext,
 		Filters: []runtime.FileFilter{
-			{DisplayName: "启动脚本 (*.bat)", Pattern: "*.bat"},
+			{DisplayName: displayName, Pattern: pattern},
 		},
 	})
 	if err != nil {
@@ -1077,7 +1110,11 @@ func (a *App) GenerateLaunchScript(instanceID string) (string, error) {
 	if selected == "" {
 		return "", nil
 	}
-	if err := os.WriteFile(selected, []byte(script), 0o644); err != nil {
+	mode := os.FileMode(0o644)
+	if goruntime.GOOS != "windows" {
+		mode = 0o755
+	}
+	if err := os.WriteFile(selected, []byte(script), mode); err != nil {
 		return "", fmt.Errorf("写入启动脚本失败：%w", err)
 	}
 	return selected, nil
@@ -1135,18 +1172,44 @@ func (a *App) prepareLaunch(instanceID string, testMode bool) (*launch.Plan, err
 	return launch.Prepare(&launch.Options{
 		GameDir:          settings.GameDir,
 		InstanceID:       instanceID,
+		InstanceName:     a.instanceName(settings.GameDir, instanceID),
 		JavaPath:         effective.JavaPath,
 		MaxMemoryMB:      effective.MaxMemoryMB,
+		MinMemoryMB:      settings.Launch.MinMemoryMB,
+		MetaspaceMB:      settings.Launch.MetaspaceMB,
 		JVMArgs:          effective.JVMArgs,
 		GameArgs:         effective.GameArgs,
 		JavaAgents:       agents,
+		Tuning:           settings.Launch.Tuning,
+		PreCommand:       settings.Launch.PreCommand,
+		PostCommand:      settings.Launch.PostCommand,
+		ProcessPriority:  settings.Launch.ProcessPriority,
+		UseJavaw:         settings.Launch.UseJavaw,
+		Proxy:            launch.ProxySettings{Mode: settings.Network.ProxyMode, URL: settings.Network.ProxyURL},
 		VersionIsolation: effective.VersionIsolation,
 		WindowWidth:      effective.WindowWidth,
 		WindowHeight:     effective.WindowHeight,
+		QuickPlayType:    effective.QuickPlayType,
+		QuickPlayTarget:  effective.QuickPlayTarget,
 		Account:          launchAccount,
 		TestMode:         testMode,
 		LauncherVersion:  version.Current(),
+		Language:         settings.Language,
 	})
+}
+
+// instanceName 返回实例的展示名（版本 JSON 的 id 字段，取不到时用实例 id）。
+func (a *App) instanceName(gameDir, instanceID string) string {
+	instances, err := game.Scan(filepath.Join(gameDir, "versions"))
+	if err != nil {
+		return instanceID
+	}
+	for _, inst := range instances {
+		if inst.ID == instanceID && strings.TrimSpace(inst.Name) != "" {
+			return inst.Name
+		}
+	}
+	return instanceID
 }
 
 // microsoftRefreshWindow 是微软令牌的提前刷新窗口：距过期不足该时长就先用
@@ -1543,6 +1606,39 @@ func (a *App) ImportModpack(path, instanceName string) error {
 		}
 		a.setSelectedInstance(instanceID)
 		return nil
+	})
+}
+
+// UpdateModpack 按导入时记录的整合包文件更新实例内容。
+//
+// 校验（实例存在、有整合包记录、整合包文件还在、没有其他安装任务）同步返回；
+// 通过后在后台执行，通过 install:progress / install:done / install:error /
+// install:canceled 事件汇报，事件里的 version 字段是实例 id。
+func (a *App) UpdateModpack(instanceID string) error {
+	id := strings.TrimSpace(instanceID)
+	if id == "" {
+		return errors.New("未指定要更新的实例")
+	}
+	if _, err := a.checkInstanceID(id); err != nil {
+		return err
+	}
+	record, ok, err := modpack.FindRecord(a.dataDir, id)
+	if err != nil {
+		return err
+	}
+	if !ok || strings.TrimSpace(record.SourcePath) == "" {
+		return errors.New("该实例没有整合包记录，无法更新")
+	}
+	if info, err := os.Stat(record.SourcePath); err != nil || info.IsDir() {
+		return errors.New("找不到整合包文件，无法更新")
+	}
+	opts, err := a.modpackOptions()
+	if err != nil {
+		return err
+	}
+	return a.runInstallTask(id, id, func(ctx context.Context, onProgress func(install.StageProgress)) error {
+		_, err := modpack.Update(ctx, id, opts, record, onProgress)
+		return err
 	})
 }
 

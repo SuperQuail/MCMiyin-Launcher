@@ -251,3 +251,80 @@ func TestStoreConcurrentWrites(t *testing.T) {
 		}
 	}
 }
+
+// TestQuickPlayValidation 断言快速进入设置的校验与清空规则。
+func TestQuickPlayValidation(t *testing.T) {
+	valid := []InstanceSettings{
+		{VersionIsolation: true, QuickPlayType: "singleplayer", QuickPlayTarget: "新的世界"},
+		{VersionIsolation: true, QuickPlayType: "multiplayer", QuickPlayTarget: "play.example.com"},
+		{VersionIsolation: true, QuickPlayType: "multiplayer", QuickPlayTarget: "play.example.com:25565"},
+		{VersionIsolation: true, QuickPlayType: "multiplayer", QuickPlayTarget: "[::1]:25565"},
+	}
+	for _, s := range valid {
+		got := s
+		if err := got.Normalize(); err != nil {
+			t.Errorf("%+v 应当合法，实际报错: %v", s, err)
+		}
+	}
+
+	// 类型为空时目标一并清空。
+	empty := InstanceSettings{VersionIsolation: true, QuickPlayTarget: "世界"}
+	if err := empty.Normalize(); err != nil {
+		t.Fatalf("清空类型应当合法: %v", err)
+	}
+	if empty.QuickPlayTarget != "" {
+		t.Errorf("类型为空时应清空目标，实际 %q", empty.QuickPlayTarget)
+	}
+
+	invalid := []InstanceSettings{
+		{VersionIsolation: true, QuickPlayType: "singleplayer"},
+		{VersionIsolation: true, QuickPlayType: "singleplayer", QuickPlayTarget: "../逃逸"},
+		{VersionIsolation: true, QuickPlayType: "multiplayer"},
+		{VersionIsolation: true, QuickPlayType: "multiplayer", QuickPlayTarget: "host:99999"},
+		{VersionIsolation: true, QuickPlayType: "multiplayer", QuickPlayTarget: "host:abc"},
+		{VersionIsolation: true, QuickPlayType: "multiplayer", QuickPlayTarget: "有 空格"},
+		{VersionIsolation: true, QuickPlayType: "realms", QuickPlayTarget: "x"},
+	}
+	for _, s := range invalid {
+		got := s
+		if err := got.Normalize(); err == nil {
+			t.Errorf("%+v 应当报错", s)
+		}
+	}
+}
+
+// TestMergeCarriesQuickPlay 断言快速进入是实例独有设置，合并后原样带入。
+func TestMergeCarriesQuickPlay(t *testing.T) {
+	s := InstanceSettings{
+		VersionIsolation: true,
+		QuickPlayType:    "multiplayer",
+		QuickPlayTarget:  "mc.example.com:25565",
+	}
+	got := s.Merge(Global{JavaPath: `C:\jdk17\bin\java.exe`, MaxMemoryMB: 2048})
+	if got.QuickPlayType != "multiplayer" || got.QuickPlayTarget != "mc.example.com:25565" {
+		t.Errorf("合并后快速进入设置丢失: %+v", got)
+	}
+	if got.MaxMemoryMB != 2048 || got.JavaPath == "" {
+		t.Errorf("全局设置未被沿用: %+v", got)
+	}
+}
+
+// TestStoreQuickPlayRoundTrip 断言快速进入设置能原样存取。
+func TestStoreQuickPlayRoundTrip(t *testing.T) {
+	store := NewStore(t.TempDir())
+	want := InstanceSettings{
+		VersionIsolation: true,
+		QuickPlayType:    "singleplayer",
+		QuickPlayTarget:  "新的世界",
+	}
+	if err := store.Set("1.20.1", want); err != nil {
+		t.Fatalf("Set 失败: %v", err)
+	}
+	got, err := NewStore(store.dataDir).Get("1.20.1")
+	if err != nil {
+		t.Fatalf("Get 失败: %v", err)
+	}
+	if got.QuickPlayType != want.QuickPlayType || got.QuickPlayTarget != want.QuickPlayTarget {
+		t.Errorf("快速进入设置未原样保存: %+v", got)
+	}
+}

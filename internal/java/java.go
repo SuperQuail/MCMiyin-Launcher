@@ -174,6 +174,40 @@ func Probe(path string) (Java, bool) {
 	return probe(path, false)
 }
 
+// VerifyExecutable 校验 path 指向的 java 可执行文件：必须存在、不是目录，且能实际
+// 运行一次并解析出主版本号。
+//
+// 与 Verify 的区别只在错误文案（这里不假定路径来自设置），用于手动添加 Java 路径
+// 这类场景。
+func VerifyExecutable(path string) (Java, error) {
+	p := strings.TrimSpace(path)
+	if p == "" {
+		return Java{}, errors.New("未指定 Java 路径")
+	}
+	info, err := os.Stat(p)
+	if err != nil {
+		return Java{}, fmt.Errorf("Java 路径不存在：%s", p)
+	}
+	if info.IsDir() {
+		return Java{}, fmt.Errorf("Java 路径是目录而不是可执行文件：%s", p)
+	}
+	j, ok := probe(p, true)
+	if !ok {
+		return Java{}, fmt.Errorf("Java 无法运行：%s", p)
+	}
+	return j, nil
+}
+
+// CanonicalPath 返回路径的真实路径（解析符号链接 / Windows 目录联接）并做规范化，
+// 用于对指向同一份 Java 的多个路径去重。
+func CanonicalPath(path string) string {
+	p := strings.TrimSpace(path)
+	if p == "" {
+		return ""
+	}
+	return canonicalPath(p)
+}
+
 // requirementText 生成「需要 Java N，」这样的前缀；requiredMajor<=0 时返回空串。
 func requirementText(requiredMajor int) string {
 	if requiredMajor <= 0 {

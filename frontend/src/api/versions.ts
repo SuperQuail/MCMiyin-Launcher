@@ -5,6 +5,7 @@
  * 过滤与标签都是纯函数，视图与测试共用同一份实现，避免两处口径不一致。
  */
 
+import { t, type MessageKey } from "../i18n";
 import { DECOR } from "./art";
 import type { GameFilter, GameVersion, GameVersionKind } from "./types";
 
@@ -12,20 +13,22 @@ import type { GameFilter, GameVersion, GameVersionKind } from "./types";
 const REGEX_QUERY_PREFIX = "regex:";
 
 /** 「版本类型」下拉的五档（顺序与 HMCL 一致）。 */
-export const GAME_FILTER_OPTIONS: { value: GameFilter; label: string }[] = [
-  { value: "all", label: "全部" },
-  { value: "release", label: "正式版" },
-  { value: "snapshot", label: "快照" },
-  { value: "april_fools", label: "愚人节" },
-  { value: "old", label: "远古版" },
-];
+export function gameFilterOptions(): { value: GameFilter; label: string }[] {
+  return [
+    { value: "all", label: t("versions.filter.all") },
+    { value: "release", label: t("versions.kind.release") },
+    { value: "snapshot", label: t("versions.kind.snapshot") },
+    { value: "april_fools", label: t("versions.kind.april_fools") },
+    { value: "old", label: t("versions.kind.old") },
+  ];
+}
 
-/** 版本类型的中文名（列表行上的胶囊标签）。 */
-export const GAME_KIND_LABEL: Record<GameVersionKind, string> = {
-  release: "正式版",
-  snapshot: "快照",
-  april_fools: "愚人节",
-  old: "远古版",
+/** 版本类型的文案键（列表行上的胶囊标签）。 */
+const GAME_KIND_KEYS: Record<GameVersionKind, MessageKey> = {
+  release: "versions.kind.release",
+  snapshot: "versions.kind.snapshot",
+  april_fools: "versions.kind.april_fools",
+  old: "versions.kind.old",
 };
 
 /**
@@ -40,7 +43,8 @@ export function gameKindIcon(kind: GameVersionKind): string {
 
 /** 版本类型的显示名。 */
 export function gameKindLabel(kind: GameVersionKind): string {
-  return GAME_KIND_LABEL[kind] ?? kind;
+  const key = GAME_KIND_KEYS[kind];
+  return key ? t(key) : kind;
 }
 
 /** 某个类型在不在筛选档里（`all` 全放行，其余一一对应）。 */

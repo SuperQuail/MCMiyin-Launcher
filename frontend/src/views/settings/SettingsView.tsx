@@ -2,11 +2,20 @@ import { useEffect, useState } from "react";
 
 import { formatBytes, formatDate, MIYIN, plainNotes } from "../../api/art";
 import { openExternal } from "../../api/bridge";
-import { joinJvmArgs, splitJvmArgs, type ProxyMode } from "../../api/types";
+import {
+  LANGUAGE_OPTIONS,
+  joinJvmArgs,
+  splitJvmArgs,
+  type Language,
+  type ProxyMode,
+} from "../../api/types";
+import { useI18n, type MessageKey } from "../../i18n";
 import { useAppState } from "../../state/AppState";
 import { Button, Checkbox, Disclosure, Field, Progress, Select } from "../../ui";
 import { BackgroundPicker } from "./BackgroundPicker";
 import { DownloadSection } from "./DownloadSection";
+import { JavaSection } from "./JavaSection";
+import { LaunchSection } from "./LaunchSection";
 import { SettingGroup, SettingRow } from "./rows";
 import "./settings.css";
 
@@ -14,24 +23,30 @@ import "./settings.css";
 const REPO_URL = "https://github.com/SuperQuail/MCMiyin-Launcher";
 
 /** 代理模式的三档。 */
-const PROXY_OPTIONS: { value: ProxyMode; label: string; hint: string }[] = [
-  { value: "auto", label: "自动", hint: "系统代理优先" },
-  { value: "off", label: "不使用", hint: "直接连接" },
-  { value: "manual", label: "手动指定", hint: "手动填写地址" },
+const PROXY_OPTIONS: { value: ProxyMode; label: MessageKey; hint: MessageKey }[] = [
+  { value: "auto", label: "settings.update.proxy.auto", hint: "settings.update.proxy.autoHint" },
+  { value: "off", label: "settings.update.proxy.off", hint: "settings.update.proxy.offHint" },
+  {
+    value: "manual",
+    label: "settings.update.proxy.manual",
+    hint: "settings.update.proxy.manualHint",
+  },
 ];
 
 /**
  * 启动器设置页（对齐 HMCL `SettingsPage`）：**纵向分组列表** ——
  * 分组小标题 + 每行左侧标题/副标题、右侧控件或开关。
  *
- * 六个分组：更新（检查 / 下载 / 安装 + 预发行开关 + 代理与镜像）、
- * 下载（多线程下载器 + 自定义链接 + 任务列表）、外观（自定义指针 + 背景缩略图网格）、
- * 账号（微软登录客户端 ID）、游戏（目录 / Java / 内存 / 虚拟机参数）、关于。
+ * 分组：更新（检查 / 下载 / 安装 + 预发行开关 + 代理与镜像）、
+ * 下载（多线程下载器 + 自定义链接 + 任务列表）、外观（语言 / 自定义指针 / 背景缩略图网格）、
+ * 账号（微软登录客户端 ID）、游戏（目录 / Java / 内存 / 虚拟机参数）、
+ * 启动（调优 / 内存上下限 / 前后置命令 / 优先级 / javaw）、Java 管理、关于。
  * 界面**固定夜间调色**，因此不提供主题选项。所有改动都提交到 `SaveSettings`，
  * 文本输入在失焦或回车时提交。
  */
 export function SettingsView() {
   const app = useAppState();
+  const { t } = useI18n();
   const { check, staged, progress, logs, checking, downloading } = app.update;
   const latest = check?.latest ?? null;
   const notes = plainNotes(latest?.notes);
@@ -97,23 +112,23 @@ export function SettingsView() {
 
   return (
     <div className="page settings">
-      <SettingGroup title="更新">
+      <SettingGroup title={t("settings.group.update")}>
         {latest && check?.available && (
           <section className="release card">
             <header className="release__head">
               <span className="release__version">{latest.version}</span>
-              {latest.prerelease && <span className="tag tag--warn">预发行</span>}
+              {latest.prerelease && <span className="tag tag--warn">{t("app.update.prerelease")}</span>}
               <span className="release__date">{formatDate(latest.published_at)}</span>
             </header>
             {notes && <p className="release__notes">{notes}</p>}
 
             {(downloading || progress) && (
               <Progress
-                label={downloading ? "正在下载更新" : "下载进度"}
+                label={downloading ? t("app.update.progressLabel") : t("settings.update.progress")}
                 detail={
                   progress && progress.total > 0
                     ? formatBytes(progress.done) + " / " + formatBytes(progress.total)
-                    : "下载中"
+                    : t("settings.update.downloadingShort")
                 }
                 value={percent}
               />
@@ -125,37 +140,44 @@ export function SettingsView() {
                 disabled={downloading}
                 onClick={() => void app.downloadUpdate(latest.version)}
               >
-                {downloading ? "下载中…" : staged ? "重新下载" : "下载更新"}
+                {downloading
+                  ? t("app.update.downloading")
+                  : staged
+                    ? t("settings.update.redownload")
+                    : t("app.update.download")}
               </Button>
               <Button variant="primary" disabled={!staged} onClick={() => void app.applyUpdate()}>
-                重启安装
+                {t("app.update.restart")}
               </Button>
-              {staged && <span className="set-hint">已就绪：{staged.version}</span>}
+              {staged && <span className="set-hint">{t("settings.update.ready", { version: staged.version })}</span>}
             </div>
           </section>
         )}
 
         <div className="set-list card">
           <SettingRow
-            title="当前版本"
+            title={t("settings.update.current")}
             sub={
               check?.error
-                ? "检查失败：" + check.error
+                ? t("settings.update.checkFailed", { error: check.error })
                 : check && !check.available
-                  ? "已是最新版本"
+                  ? t("settings.update.upToDate")
                   : undefined
             }
           >
             <span className="set-version">{app.version ? "v" + app.version : "…"}</span>
             <Button variant="tonal" loading={checking} onClick={() => void app.checkUpdate()}>
-              {checking ? "检查中…" : "检查更新"}
+              {checking ? t("settings.update.checking") : t("settings.update.check")}
             </Button>
             <Button onClick={() => openExternal(latest?.html_url || REPO_URL + "/releases")}>
-              发行页面
+              {t("settings.update.releases")}
             </Button>
           </SettingRow>
 
-          <SettingRow title="接收预发行版本" sub="将预发行版本纳入更新检查">
+          <SettingRow
+            title={t("settings.update.receivePrerelease")}
+            sub={t("settings.update.receivePrereleaseHint")}
+          >
             <Checkbox
               checked={app.settings.network.receive_prerelease_updates}
               onChange={(checked) =>
@@ -164,15 +186,19 @@ export function SettingsView() {
                 })
               }
             >
-              启用
+              {t("common.enable")}
             </Checkbox>
           </SettingRow>
 
-          <SettingRow title="代理">
+          <SettingRow title={t("settings.update.proxy")}>
             <Select
               value={app.settings.network.proxy_mode}
-              options={PROXY_OPTIONS}
-              ariaLabel="代理模式"
+              options={PROXY_OPTIONS.map((item) => ({
+                value: item.value,
+                label: t(item.label),
+                hint: t(item.hint),
+              }))}
+              ariaLabel={t("settings.update.proxyMode")}
               onChange={(value) =>
                 void app.patchSettings({
                   network: { ...app.settings.network, proxy_mode: value as ProxyMode },
@@ -182,7 +208,7 @@ export function SettingsView() {
           </SettingRow>
 
           {app.settings.network.proxy_mode === "manual" && (
-            <SettingRow title="代理地址">
+            <SettingRow title={t("settings.update.proxyAddress")}>
               <Field>
                 <input
                   type="text"
@@ -198,20 +224,20 @@ export function SettingsView() {
             </SettingRow>
           )}
 
-          <SettingRow title="GitHub 镜像加速" sub="下载更新时使用镜像源">
+          <SettingRow title={t("settings.update.mirror")} sub={t("settings.update.mirrorHint")}>
             <Checkbox
               checked={app.settings.network.use_mirrors}
               onChange={(checked) =>
                 void app.patchSettings({ network: { ...app.settings.network, use_mirrors: checked } })
               }
             >
-              启用
+              {t("common.enable")}
             </Checkbox>
           </SettingRow>
 
           {logs.length > 0 && (
             <div className="set-item set-item--stack">
-              <Disclosure title="更新日志">
+              <Disclosure title={t("settings.update.log")}>
                 <div className="set-log">
                   {logs.map((line, index) => (
                     <p key={index} className="set-log__line">
@@ -227,29 +253,38 @@ export function SettingsView() {
 
       <DownloadSection />
 
-      <SettingGroup title="外观">
+      <SettingGroup title={t("settings.group.appearance")}>
         <div className="set-list card">
-          <SettingRow title="自定义鼠标指针" sub="关闭后恢复系统指针">
+          <SettingRow title={t("settings.appearance.language")} sub={t("settings.appearance.languageHint")}>
+            <Select
+              value={app.settings.language}
+              options={LANGUAGE_OPTIONS}
+              ariaLabel={t("settings.appearance.language")}
+              onChange={(value) => void app.patchSettings({ language: value as Language })}
+            />
+          </SettingRow>
+
+          <SettingRow title={t("settings.appearance.cursor")} sub={t("settings.appearance.cursorHint")}>
             <Checkbox
               checked={app.settings.custom_cursor}
               onChange={(checked) => void app.setCustomCursor(checked)}
             >
-              启用
+              {t("common.enable")}
             </Checkbox>
           </SettingRow>
 
           <div className="set-item set-item--stack">
             <div className="set-item__text">
-              <span className="set-item__title">背景</span>
+              <span className="set-item__title">{t("settings.appearance.background")}</span>
             </div>
             <BackgroundPicker />
           </div>
         </div>
       </SettingGroup>
 
-      <SettingGroup title="账号">
+      <SettingGroup title={t("settings.group.accounts")}>
         <div className="set-list card">
-          <SettingRow title="微软登录客户端 ID" sub="微软账号登录所用的 Azure 应用 ID">
+          <SettingRow title={t("settings.accounts.clientId")} sub={t("settings.accounts.clientIdHint")}>
             <Field>
               <input
                 type="text"
@@ -266,9 +301,9 @@ export function SettingsView() {
         </div>
       </SettingGroup>
 
-      <SettingGroup title="游戏">
+      <SettingGroup title={t("settings.group.games")}>
         <div className="set-list card">
-          <SettingRow title="游戏目录">
+          <SettingRow title={t("settings.games.dir")}>
             <Field>
               <input
                 type="text"
@@ -282,11 +317,11 @@ export function SettingsView() {
               />
             </Field>
             <Button variant="tonal" onClick={() => void app.openGameDir()}>
-              打开
+              {t("common.open")}
             </Button>
           </SettingRow>
 
-          <SettingRow title="Java 路径" sub="留空则自动探测">
+          <SettingRow title={t("settings.games.javaPath")} sub={t("settings.games.javaPathHint")}>
             <Field>
               <input
                 type="text"
@@ -302,8 +337,8 @@ export function SettingsView() {
           </SettingRow>
 
           <SettingRow
-            title="最大内存"
-            sub={memoryValid ? "单位：MB" : "取值范围 256–65536"}
+            title={t("settings.games.maxMemory")}
+            sub={memoryValid ? t("settings.games.maxMemoryHint") : t("settings.games.maxMemoryRange")}
           >
             <Field invalid={!memoryValid}>
               <input
@@ -321,7 +356,7 @@ export function SettingsView() {
             </Field>
           </SettingRow>
 
-          <SettingRow title="Java 虚拟机参数" sub="以空格分隔">
+          <SettingRow title={t("settings.games.jvmArgs")} sub={t("settings.games.jvmArgsHint")}>
             <Field>
               <input
                 type="text"
@@ -338,17 +373,23 @@ export function SettingsView() {
         </div>
       </SettingGroup>
 
-      <SettingGroup title="关于">
+      <LaunchSection />
+
+      <JavaSection />
+
+      <SettingGroup title={t("settings.group.about")}>
         <section className="about card">
-          <img className="about__art" src={MIYIN.portrait} alt="弥音" />
+          <img className="about__art" src={MIYIN.portrait} alt={t("settings.about.artAlt")} />
           <div className="about__text">
-            <h4 className="about__name">弥音启动器</h4>
-            <p className="about__line">版本号：{app.version || "…"}</p>
-            <p className="about__line">后端：{app.desktop ? "Wails v2" : "浏览器演示模式"}</p>
-            <p className="about__note">本启动器与 Mojang / Microsoft 无关。</p>
+            <h4 className="about__name">{t("app.title")}</h4>
+            <p className="about__line">{t("settings.about.version", { version: app.version || "…" })}</p>
+            <p className="about__line">
+              {t("settings.about.backend", { name: app.desktop ? "Wails v2" : t("settings.about.demo") })}
+            </p>
+            <p className="about__note">{t("settings.about.note")}</p>
             <div className="row-actions">
               <Button variant="outline" onClick={() => openExternal(REPO_URL)}>
-                打开仓库
+                {t("settings.about.repo")}
               </Button>
             </div>
           </div>

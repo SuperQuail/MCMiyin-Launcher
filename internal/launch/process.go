@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -110,11 +111,12 @@ func (s *Session) Stop() {
 
 // launchExecutable 解析实际用于启动游戏的可执行文件。
 //
-// Windows 上若 java 路径指向 java.exe 且同目录存在 javaw.exe，则改用 javaw.exe：
-// GUI 子系统的进程不会弹出控制台窗口，也不会影响游戏窗口显示（对齐 HMCL 的处理）。
-// 返回的第二个值表示是否使用了 GUI 子系统可执行文件。
-func launchExecutable(javaPath string) (string, bool) {
-	if runtime.GOOS == "windows" {
+// Windows 上若允许使用 javaw（设置里的「使用 javaw.exe」，缺省开启）且 java 路径
+// 指向 java.exe 而同目录存在 javaw.exe，则改用 javaw.exe：GUI 子系统的进程不会
+// 弹出控制台窗口，也不会影响游戏窗口显示（对齐 HMCL 的处理）。返回的第二个值表示
+// 是否使用了 GUI 子系统可执行文件（false 时 Start 以 CREATE_NO_WINDOW 隐藏控制台）。
+func launchExecutable(javaPath string, useJavaw bool) (string, bool) {
+	if useJavaw && runtime.GOOS == "windows" {
 		if exe, ok := resolveJavaw(javaPath); ok {
 			return exe, true
 		}
@@ -136,8 +138,11 @@ func resolveJavaw(javaPath string) (string, bool) {
 
 // Start 启动游戏进程并立刻返回（进程的等待与日志读取在后台 goroutine 里做）。
 //
-// stdout 与 stderr 合并成逐行日志交给 sink.OnLog；进程退出后算出 Result 交给
-// sink.OnDone。ctx 被取消时进程会被终止（启动器退出时的兜底）。
+// 流程：执行启动前命令（PreCommand，非零退出即视为启动失败）→ 以 nice 前缀（非
+// Windows）或进程创建后设置优先级（Windows）创建游戏进程 → 写入游玩时间记录。
+// stdout 与 stderr 合并成逐行日志交给 sink.OnLog；进程退出后执行退出后命令
+// （PostCommand，失败只记日志），算出 Result 交给 sink.OnDone。ctx 被取消时进程
+// 会被终止（启动器退出时的兜底）。
 func Start(ctx context.Context, plan *Plan, sink Sink) (*Session, error) {
 	if plan == nil {
 		return nil, errors.New("launch: 缺少启动方案")
@@ -149,10 +154,15 @@ func Start(ctx context.Context, plan *Plan, sink Sink) (*Session, error) {
 		return nil, errors.New("launch: 缺少主类")
 	}
 
-	executable, guiBinary := launchExecutable(plan.Java.Path)
+	executable, guiBinary := executableOf(plan)
 	cmd := exec.CommandContext(ctx, executable, plan.Arguments...)
+	// 非 Windows 平台的进程优先级用 nice 前缀实现（对齐 HMCL 的 nice -n 包装）。
+	if prefix := niceArgs(plan.ProcessPriority, plan.OS); len(prefix) > 0 {
+		cmd = exec.CommandContext(ctx, prefix[0], append(append(prefix[1:], executable), plan.Arguments...)...)
+	}
 	cmd.Dir = plan.GameDir
 	configureProcess(cmd, guiBinary)
+	cmd.Env = mergeEnv(os.Environ(), plan.Env)
 
 	s := &Session{
 		InstanceID: plan.InstanceID,
@@ -170,6 +180,10 @@ func Start(ctx context.Context, plan *Plan, sink Sink) (*Session, error) {
 	cmd.Stdout = writer
 	cmd.Stderr = writer
 
+	if err := runPreCommand(plan); err != nil {
+		return nil, err
+	}
+
 	// 启动前记下 crash-reports 的状态，退出后靠它找出「本次新生成」的报告。
 	before := snapshotCrashReports(plan.GameDir)
 
@@ -177,9 +191,128 @@ func Start(ctx context.Context, plan *Plan, sink Sink) (*Session, error) {
 		return nil, fmt.Errorf("启动进程失败：%v", err)
 	}
 	s.pid = cmd.Process.Pid
+	_ = applyPriorityOf(s.pid, plan.ProcessPriority)
+	recordLastPlayed(plan.VersionDir)
 
 	go s.wait(writer, sink, before)
 	return s, nil
+}
+
+// executableOf 返回启动用的可执行文件：优先用 Prepare 算好的结果，方案里没写时
+// 按 Java 路径重新判定（保持对直接构造 Plan 的调用方兼容）。
+func executableOf(plan *Plan) (string, bool) {
+	exe := strings.TrimSpace(plan.Executable)
+	if exe == "" {
+		return launchExecutable(plan.Java.Path, true)
+	}
+	gui := !strings.EqualFold(filepath.Base(exe), "java.exe")
+	return exe, gui
+}
+
+// mergeEnv 把额外环境变量合并进进程环境（同名项以 extra 为准，写在最后）。
+func mergeEnv(base []string, extra map[string]string) []string {
+	if len(extra) == 0 {
+		return base
+	}
+	out := make([]string, 0, len(base)+len(extra))
+	out = append(out, base...)
+	keys := make([]string, 0, len(extra))
+	for k := range extra {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		out = append(out, k+"="+extra[k])
+	}
+	return out
+}
+
+// shellCommand 返回在系统 shell 里执行一条命令的 argv 与需要清空的首个参数处理：
+// Windows 用 cmd /c，其它平台用 /bin/sh -c（对齐 HMCL 用系统 shell 执行前后置命令）。
+func shellCommand(osName, command string) (string, []string) {
+	if osName == osWindows {
+		return "cmd", []string{"/c", command}
+	}
+	return "/bin/sh", []string{"-c", command}
+}
+
+// runPreCommand 执行启动前命令：空命令直接跳过，非零退出时返回带输出的错误。
+func runPreCommand(plan *Plan) error {
+	command := strings.TrimSpace(plan.PreCommand)
+	if command == "" {
+		return nil
+	}
+	shell, args := shellCommand(plan.OS, command)
+	cmd := exec.Command(shell, args...)
+	cmd.Dir = plan.GameDir
+	cmd.Env = mergeEnv(os.Environ(), plan.Env)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("启动前命令执行失败：%v（输出：%s）", err, lastLines(string(output), 5))
+	}
+	return nil
+}
+
+// runPostCommand 执行退出后命令：空命令直接跳过；失败只返回错误由调用方记日志。
+func runPostCommand(plan *Plan) error {
+	command := strings.TrimSpace(plan.PostCommand)
+	if command == "" {
+		return nil
+	}
+	shell, args := shellCommand(plan.OS, command)
+	cmd := exec.Command(shell, args...)
+	cmd.Dir = plan.GameDir
+	cmd.Env = mergeEnv(os.Environ(), plan.Env)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("退出后命令执行失败：%v（输出：%s）", err, lastLines(string(output), 5))
+	}
+	return nil
+}
+
+// lastLines 取输出的最后 n 行（用于错误提示）。
+func lastLines(text string, n int) string {
+	lines := strings.Split(strings.TrimRight(text, "\r\n"), "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	for i := range lines {
+		lines[i] = strings.TrimRight(lines[i], "\r")
+	}
+	return strings.Join(lines, " / ")
+}
+
+// recordLastPlayed 在实例目录写入游玩时间标记（Unix 毫秒时间戳文本）。
+//
+// 实例列表优先读这个文件作为「最后游玩时间」，读不到时退回目录修改时间。
+// 写入失败不影响启动。
+func recordLastPlayed(versionDir string) {
+	if strings.TrimSpace(versionDir) == "" {
+		return
+	}
+	stamp := strconv.FormatInt(time.Now().UnixMilli(), 10)
+	_ = os.WriteFile(filepath.Join(versionDir, lastPlayedFileName), []byte(stamp), 0o644)
+}
+
+// lastPlayedFileName 是实例目录里记录最后游玩时间的文件名（内容为 Unix 毫秒）。
+const lastPlayedFileName = ".lastplayed"
+
+// niceArgs 返回非 Windows 平台的进程优先级包装（对齐 HMCL 的 nice -n 取值）；
+// Windows 通过进程创建后的 SetPriorityClass 设置，normal 不包装。
+func niceArgs(priority, osName string) []string {
+	if osName == osWindows {
+		return nil
+	}
+	switch normalizePriority(priority) {
+	case priorityHigh:
+		return []string{"nice", "-n", "-5"}
+	case priorityBelowNormal:
+		return []string{"nice", "-n", "1"}
+	case priorityLow:
+		return []string{"nice", "-n", "5"}
+	default:
+		return nil
+	}
 }
 
 // wait 等进程退出，然后算结果、回调 sink.OnDone。
@@ -189,6 +322,14 @@ func (s *Session) wait(writer *lineWriter, sink Sink, before map[string]fileStam
 	_ = s.cmd.Wait()
 	// 输出最后一行（无换行结尾）的内容。
 	writer.Flush()
+
+	// 退出后命令：失败只记进日志，不改变本次启动的退出状态。
+	if err := runPostCommand(s.plan); err != nil {
+		s.addLog(err.Error())
+		if sink.OnLog != nil {
+			sink.OnLog(err.Error())
+		}
+	}
 
 	exitCode := 0
 	if s.cmd.ProcessState != nil {

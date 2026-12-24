@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 
 import { formatBytes, formatDate, MIYIN, plainNotes } from "../api/art";
+import { useI18n } from "../i18n";
 import { useAppState, type ViewId } from "../state/AppState";
 import { Button, Progress, Sheet, Toast } from "../ui";
 import { AccountsView } from "../views/accounts/AccountsView";
@@ -16,7 +17,7 @@ import { SettingsView } from "../views/settings/SettingsView";
 import { LaunchPane } from "./LaunchPane";
 import { Sidebar } from "./Sidebar";
 import { TitleBar } from "./TitleBar";
-import { VIEW_TITLES } from "./nav";
+import { viewTitle } from "./nav";
 
 /**
  * 外壳：标题栏 / 左侧导航 / 中间内容区 / 右下角启动区 / 全局提示与弹窗。
@@ -27,6 +28,8 @@ import { VIEW_TITLES } from "./nav";
  */
 export function AppShell() {
   const app = useAppState();
+  // 订阅语言：切换语言时外壳重渲染，整棵子树随之取到新文案
+  const { t } = useI18n();
   const [view, setView] = useState<ViewId>("home");
   const content = useRef<HTMLElement | null>(null);
 
@@ -40,7 +43,7 @@ export function AppShell() {
     return (
       <div className="boot">
         <div className="boot__spinner" aria-hidden="true" />
-        <p className="boot__title">正在启动…</p>
+        <p className="boot__title">{t("app.boot.starting")}</p>
       </div>
     );
   }
@@ -63,7 +66,7 @@ export function AppShell() {
         </div>
       )}
 
-      <TitleBar title={VIEW_TITLES[view]} />
+      <TitleBar title={viewTitle(view)} />
 
       <div className="app-body">
         <Sidebar view={view} onNavigate={go} />
@@ -104,14 +107,14 @@ export function AppShell() {
       {/* 更新提示：启动时发现新版本自动弹一次；下载完成后弹「重启安装」 */}
       {app.updatePrompt && latest && (
         <Sheet
-          title={staged ? "更新已就绪" : "发现新版本"}
+          title={staged ? t("app.update.ready") : t("app.update.found")}
           onClose={app.closeUpdatePrompt}
           actions={
             <>
-              <Button onClick={app.closeUpdatePrompt}>稍后</Button>
+              <Button onClick={app.closeUpdatePrompt}>{t("app.update.later")}</Button>
               {staged ? (
                 <Button variant="primary" onClick={() => void app.applyUpdate()}>
-                  重启安装
+                  {t("app.update.restart")}
                 </Button>
               ) : (
                 <Button
@@ -119,7 +122,7 @@ export function AppShell() {
                   disabled={downloading}
                   onClick={() => void app.downloadUpdate(latest.version)}
                 >
-                  {downloading ? "下载中…" : "下载更新"}
+                  {downloading ? t("app.update.downloading") : t("app.update.download")}
                 </Button>
               )}
             </>
@@ -127,18 +130,18 @@ export function AppShell() {
         >
           <p className="prompt__head">
             <strong className="prompt__version">{latest.version}</strong>
-            {latest.prerelease && <span className="tag tag--warn">预发行</span>}
+            {latest.prerelease && <span className="tag tag--warn">{t("app.update.prerelease")}</span>}
             <span className="prompt__date">{formatDate(latest.published_at)}</span>
           </p>
           {notes && <p className="prompt__notes">{notes}</p>}
 
           {downloading && (
             <Progress
-              label="正在下载更新"
+              label={t("app.update.progressLabel")}
               detail={
                 progress && progress.total > 0
                   ? formatBytes(progress.done) + " / " + formatBytes(progress.total)
-                  : "下载中"
+                  : t("app.update.progressDetail")
               }
               value={percent}
             />
@@ -146,11 +149,19 @@ export function AppShell() {
 
           {staged && (
             <p className="sheet__note">
-              新版本 {staged.version}
-              {staged.bytes ? "（" + formatBytes(staged.bytes) + "）" : ""} 已下载完成。
+              {staged.bytes
+                ? t("app.update.readyNoteSize", {
+                    version: staged.version,
+                    size: formatBytes(staged.bytes),
+                  })
+                : t("app.update.readyNote", { version: staged.version })}
             </p>
           )}
-          {staged && <p className="sheet__note">可执行文件：{staged.executable}</p>}
+          {staged && (
+            <p className="sheet__note">
+              {t("app.update.executable", { path: staged.executable })}
+            </p>
+          )}
         </Sheet>
       )}
     </div>

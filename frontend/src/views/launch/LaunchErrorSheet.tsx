@@ -1,3 +1,4 @@
+import { useI18n } from "../../i18n";
 import { useAppState } from "../../state/AppState";
 import { Icon } from "../../app/icons";
 import { Button, Sheet } from "../../ui";
@@ -10,6 +11,7 @@ import "./launch.css";
  */
 export function LaunchErrorSheet() {
   const app = useAppState();
+  const { t } = useI18n();
   const data = app.launchError;
   if (!data) return null;
 
@@ -18,19 +20,21 @@ export function LaunchErrorSheet() {
   return (
     <Sheet
       className="launch-err-sheet"
-      title="启动失败"
+      title={t("launch.status.failed")}
       onClose={app.dismissLaunchError}
       actions={
         <Button variant="primary" onClick={app.dismissLaunchError}>
-          关闭
+          {t("common.close")}
         </Button>
       }
     >
       <p className="launch-err__summary">
         <Icon name="warn" />
-        <span>{data.error || "未知错误"}</span>
+        <span>{data.error || t("common.unknownError")}</span>
       </p>
-      <p className="sheet__note">实例：{instance?.name ?? data.instanceId}</p>
+      <p className="sheet__note">
+        {t("launch.error.instance", { name: instance?.name ?? data.instanceId })}
+      </p>
     </Sheet>
   );
 }

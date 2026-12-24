@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -697,5 +698,48 @@ func assertJSONTags(t *testing.T, typ reflect.Type, want map[string]string) {
 		if tag != want[f.Name] {
 			t.Errorf("%s.%s 的 json 标签 = %q，期望 %q", typ.Name(), f.Name, tag, want[f.Name])
 		}
+	}
+}
+
+// TestScanLastPlayedFromMarker 断言实例目录里的 .lastplayed 标记优先于目录修改时间。
+func TestScanLastPlayedFromMarker(t *testing.T) {
+	root := newVersionsDir(t)
+	writeInstanceJSON(t, root, "1.20.1", "1.20.1.json", `{"id":"1.20.1"}`)
+
+	// 标记写的是 2024-05-06T07:08:09Z。
+	stamp := time.Date(2024, 5, 6, 7, 8, 9, 0, time.UTC).UnixMilli()
+	writeInstanceFile(t, root, "1.20.1", lastPlayedFileName, strconv.FormatInt(stamp, 10))
+
+	got, err := Scan(root)
+	if err != nil {
+		t.Fatalf("Scan 出错: %v", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("实例数 = %d，期望 1", len(got))
+	}
+	want := time.UnixMilli(stamp).UTC().Format(time.RFC3339)
+	if got[0].LastPlayed != want {
+		t.Errorf("LastPlayed = %q，期望 %q（优先读 .lastplayed）", got[0].LastPlayed, want)
+	}
+}
+
+// TestScanLastPlayedIgnoresBadMarker 断言标记内容不可解析时退回目录修改时间。
+func TestScanLastPlayedIgnoresBadMarker(t *testing.T) {
+	root := newVersionsDir(t)
+	writeInstanceJSON(t, root, "1.20.1", "1.20.1.json", `{"id":"1.20.1"}`)
+	writeInstanceFile(t, root, "1.20.1", lastPlayedFileName, "不是时间戳")
+
+	got, err := Scan(root)
+	if err != nil {
+		t.Fatalf("Scan 出错: %v", err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("实例数 = %d，期望 1", len(got))
+	}
+	if got[0].LastPlayed == "" {
+		t.Error("标记不可解析时应退回目录修改时间")
+	}
+	if _, err := time.Parse(time.RFC3339, got[0].LastPlayed); err != nil {
+		t.Errorf("LastPlayed 不是合法 RFC3339: %q", got[0].LastPlayed)
 	}
 }

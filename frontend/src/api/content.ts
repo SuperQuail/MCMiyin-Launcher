@@ -4,6 +4,7 @@
  * 纯函数，视图与测试共用：来源与排序的可选项、分类的中文名、下载量与日期的展示。
  */
 
+import { getLanguage, t } from "../i18n";
 import { formatDate, loaderLabel } from "./art";
 import type {
   ContentKindRemote,
@@ -14,19 +15,19 @@ import type {
   ContentVersion,
 } from "./types";
 
-/** 内容分类 → 中文名（对齐 HMCL 下载页的分类名）。 */
+/** 内容分类 → 显示名（对齐 HMCL 下载页的分类名）。 */
 export function contentKindLabel(kind: string): string {
   switch (kind) {
     case "mod":
-      return "模组";
+      return t("content.kind.mod");
     case "resourcepack":
-      return "资源包";
+      return t("content.kind.resourcepack");
     case "shader":
-      return "光影";
+      return t("content.kind.shader");
     case "world":
-      return "世界";
+      return t("content.kind.world");
     case "modpack":
-      return "整合包";
+      return t("content.kind.modpack");
     default:
       return kind;
   }
@@ -55,28 +56,32 @@ export function contentSourceOptions(kind: ContentKindRemote): { value: string; 
 }
 
 /** 排序方式的可选项（对齐 HMCL 搜索页的排序）。 */
-export const CONTENT_SORT_OPTIONS: { value: ContentSort; label: string }[] = [
-  { value: "relevance", label: "相关度" },
-  { value: "downloads", label: "下载量" },
-  { value: "updated", label: "最近更新" },
-];
+export function contentSortOptions(): { value: ContentSort; label: string }[] {
+  return [
+    { value: "relevance", label: t("content.sort.relevance") },
+    { value: "downloads", label: t("content.sort.downloads") },
+    { value: "updated", label: t("content.sort.updated") },
+  ];
+}
 
 /** 加载器下拉的可选项；空串表示不限制。 */
-export const CONTENT_LOADER_OPTIONS: { value: string; label: string }[] = [
-  { value: "", label: "不限制" },
-  { value: "fabric", label: loaderLabel("fabric") },
-  { value: "quilt", label: loaderLabel("quilt") },
-  { value: "forge", label: loaderLabel("forge") },
-  { value: "neoforge", label: loaderLabel("neoforge") },
-];
+export function contentLoaderOptions(): { value: string; label: string }[] {
+  return [
+    { value: "", label: t("content.loader.any") },
+    { value: "fabric", label: loaderLabel("fabric") },
+    { value: "quilt", label: loaderLabel("quilt") },
+    { value: "forge", label: loaderLabel("forge") },
+    { value: "neoforge", label: loaderLabel("neoforge") },
+  ];
+}
 
 /** 一页的条数。 */
 export const CONTENT_PAGE_SIZE = 12;
 
 /**
- * 下载量的简写：`>= 1 亿` 写作「x.x 亿」，`>= 1 万` 写作「x.x 万」，其余按整数。
+ * 下载量的简写。
  *
- * 小数位末尾的 `.0` 会去掉（`2 万` 而不是 `2.0 万`）。
+ * 中文按「亿 / 万」，英文按 `B / M / K`；小数位末尾的 `.0` 会去掉（`2 万` 而不是 `2.0 万`）。
  */
 export function formatDownloads(count: number): string {
   if (!Number.isFinite(count) || count <= 0) return "0";
@@ -84,8 +89,14 @@ export function formatDownloads(count: number): string {
     const text = value.toFixed(1).replace(/\.0$/, "");
     return text + " " + unit;
   };
-  if (count >= 100_000_000) return short(count / 100_000_000, "亿");
-  if (count >= 10_000) return short(count / 10_000, "万");
+  if (getLanguage() === "en-US") {
+    if (count >= 1_000_000_000) return short(count / 1_000_000_000, "B");
+    if (count >= 1_000_000) return short(count / 1_000_000, "M");
+    if (count >= 1_000) return short(count / 1_000, "K");
+    return String(Math.round(count));
+  }
+  if (count >= 100_000_000) return short(count / 100_000_000, t("content.unit.yi"));
+  if (count >= 10_000) return short(count / 10_000, t("content.unit.wan"));
   return String(Math.round(count));
 }
 
@@ -105,7 +116,7 @@ export function contentVersionMeta(version: ContentVersion): string {
 export function contentProjectMeta(project: ContentProject): string {
   return [
     project.author,
-    "下载 " + formatDownloads(project.downloads),
+    t("content.downloads", { count: formatDownloads(project.downloads) }),
     formatDate(project.updated),
   ]
     .filter(Boolean)

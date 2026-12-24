@@ -17,7 +17,7 @@ applyInitialTheme();
 applyInitialCursor();
 
 const container = document.getElementById("app");
-if (!container) throw new Error("找不到挂载点 #app");
+if (!container) throw new Error("Mount point #app not found");
 
 // 清除 index.html 中的静态占位（「正在启动…」），否则会被 React 内容推到下方
 container.textContent = "";

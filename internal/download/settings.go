@@ -9,7 +9,7 @@ const (
 	defaultChunkSize = 2 << 20
 	minChunkSize     = 256 << 10
 	maxChunkSize     = 32 << 20
-	defaultRetries   = 3
+	defaultRetries   = 5
 	minRetries       = 0
 	maxRetries       = 10
 )
@@ -24,7 +24,7 @@ type Settings struct {
 	Threads int `json:"threads"`
 	// ChunkSize 单个分片大小（字节），默认 2 MiB，范围 256 KiB..32 MiB。
 	ChunkSize int64 `json:"chunk_size"`
-	// Retries 每个分片的重试次数，默认 3，范围 0..10。
+	// Retries 每个分片的重试次数，默认 5（对齐 HMCL FetchTask 的 DEFAULT_RETRY），范围 0..10。
 	Retries int `json:"retries"`
 }
 
@@ -43,7 +43,7 @@ func DefaultSettings() Settings {
 // 与 internal/config 的 Normalize 保持同样的口径：
 //   - Threads <= 0 视为「没填」→ 默认 8，大于 32 截到 32；
 //   - ChunkSize <= 0 视为「没填」→ 默认 2 MiB，其余截到 [256 KiB, 32 MiB]；
-//   - Retries < 0 视为「没填」→ 默认 3，大于 10 截到 10（0 是合法值：不重试）；
+//   - Retries < 0 视为「没填」→ 默认 5，大于 10 截到 10（0 是合法值：不重试）；
 //   - Enabled 不做「纠正」：false 是合法且常见的选择（单线程），不能依默认值推断。
 func (s Settings) Normalized() Settings {
 	out := s

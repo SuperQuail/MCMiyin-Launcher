@@ -4,11 +4,12 @@ import { DECOR, formatDate } from "../../api/art";
 import { api } from "../../api/bridge";
 import { normalizeGameFilter, type ContentKindRemote, type GameVersion } from "../../api/types";
 import {
-  GAME_FILTER_OPTIONS,
   filterGameVersions,
+  gameFilterOptions,
   gameKindIcon,
   gameKindLabel,
 } from "../../api/versions";
+import { useI18n, type MessageKey } from "../../i18n";
 import { errorText, useAppState } from "../../state/AppState";
 import { Button, Choice, Field, Progress, Select } from "../../ui";
 import { Icon, type IconName } from "../../app/icons";
@@ -18,28 +19,64 @@ import "./download.css";
 
 interface Category {
   id: string;
-  label: string;
+  labelKey: MessageKey;
   icon: IconName;
   art: string;
-  hint: string;
+  hintKey: MessageKey;
 }
 
 /** 左侧分类的分组（对齐 HMCL `DownloadPage` 的「新游戏 / 游戏内容」两组）。 */
-const CATEGORY_GROUPS: { title: string; items: Category[] }[] = [
+const CATEGORY_GROUPS: { titleKey: MessageKey; items: Category[] }[] = [
   {
-    title: "新游戏",
+    titleKey: "download.group.newGame",
     items: [
-      { id: "game", label: "游戏", icon: "game", art: DECOR.grass, hint: "原版与加载器" },
-      { id: "pack", label: "整合包", icon: "pack", art: DECOR.chest, hint: "整合包文件" },
+      {
+        id: "game",
+        labelKey: "download.cat.game",
+        icon: "game",
+        art: DECOR.grass,
+        hintKey: "download.cat.gameHint",
+      },
+      {
+        id: "pack",
+        labelKey: "download.cat.pack",
+        icon: "pack",
+        art: DECOR.chest,
+        hintKey: "download.cat.packHint",
+      },
     ],
   },
   {
-    title: "游戏内容",
+    titleKey: "download.group.content",
     items: [
-      { id: "mod", label: "模组", icon: "mod", art: DECOR.furnace, hint: "模组文件" },
-      { id: "resourcepack", label: "资源包", icon: "pack", art: DECOR.unknownPack, hint: "资源包文件" },
-      { id: "shader", label: "光影", icon: "shader", art: DECOR.command, hint: "光影包文件" },
-      { id: "world", label: "世界", icon: "world", art: DECOR.unknownServer, hint: "地图存档" },
+      {
+        id: "mod",
+        labelKey: "download.cat.mod",
+        icon: "mod",
+        art: DECOR.furnace,
+        hintKey: "download.cat.modHint",
+      },
+      {
+        id: "resourcepack",
+        labelKey: "download.cat.resourcepack",
+        icon: "pack",
+        art: DECOR.unknownPack,
+        hintKey: "download.cat.resourcepackHint",
+      },
+      {
+        id: "shader",
+        labelKey: "download.cat.shader",
+        icon: "shader",
+        art: DECOR.command,
+        hintKey: "download.cat.shaderHint",
+      },
+      {
+        id: "world",
+        labelKey: "download.cat.world",
+        icon: "world",
+        art: DECOR.unknownServer,
+        hintKey: "download.cat.worldHint",
+      },
     ],
   },
 ];
@@ -57,6 +94,7 @@ const CATEGORIES: Category[] = CATEGORY_GROUPS.flatMap((group) => group.items);
  */
 function GamePanel({ art }: { art: string }) {
   const app = useAppState();
+  const { t } = useI18n();
   const { notify, install, settings } = app;
 
   const [versions, setVersions] = useState<GameVersion[]>([]);
@@ -78,11 +116,11 @@ function GamePanel({ art }: { art: string }) {
     } catch (error) {
       const message = errorText(error);
       setLoadError(message);
-      notify("error", "读取版本清单失败：" + message);
+      notify("error", t("download.manifestFailed", { error: message }));
     } finally {
       setLoading(false);
     }
-  }, [notify]);
+  }, [notify, t]);
 
   useEffect(() => {
     void load();
@@ -118,24 +156,24 @@ function GamePanel({ art }: { art: string }) {
   return (
     <>
       <div className="dl-search">
-        <span className="dl-search__label">名称</span>
+        <span className="dl-search__label">{t("download.searchLabel")}</span>
         <Field>
           <input
             type="text"
-            placeholder="输入版本名称进行搜索"
+            placeholder={t("download.searchPlaceholder")}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
         </Field>
-        <span className="dl-search__label">版本类型</span>
+        <span className="dl-search__label">{t("download.filterLabel")}</span>
         <Select
           value={filter}
-          options={GAME_FILTER_OPTIONS}
-          ariaLabel="版本类型"
+          options={gameFilterOptions()}
+          ariaLabel={t("download.filterLabel")}
           onChange={changeFilter}
         />
         <Button variant="tonal" loading={loading} onClick={() => void load()}>
-          刷新
+          {t("common.refresh")}
         </Button>
       </div>
 
@@ -146,15 +184,17 @@ function GamePanel({ art }: { art: string }) {
       ) : loadError && versions.length === 0 ? (
         <div className="dl-list__empty">
           <img className="dl-list__art" src={art} alt="" aria-hidden="true" />
-          <p className="dl-list__empty-title">加载数据失败</p>
+          <p className="dl-list__empty-title">{t("common.loadDataFailed")}</p>
           <Button variant="primary" onClick={() => void load()}>
-            重试
+            {t("common.retry")}
           </Button>
         </div>
       ) : visible.length === 0 ? (
         <div className="dl-list__empty">
           <img className="dl-list__art" src={art} alt="" aria-hidden="true" />
-          <p className="dl-list__empty-title">{searching ? "搜索无结果" : "暂无内容"}</p>
+          <p className="dl-list__empty-title">
+            {searching ? t("common.searchEmpty") : t("common.empty")}
+          </p>
         </div>
       ) : (
         <ul className="dl-vers" ref={list}>
@@ -181,7 +221,7 @@ function GamePanel({ art }: { art: string }) {
                 <span className="dl-tag">{gameKindLabel(version.kind)}</span>
                 <Button
                   variant="text"
-                  title="安装"
+                  title={t("common.install")}
                   loading={busy}
                   disabled={installingId !== null && !busy}
                   onClick={(event) => {
@@ -206,16 +246,17 @@ function GamePanel({ art }: { art: string }) {
  * 远程整合包浏览不在这一页提供，导入的预览与进度分别由预览弹窗与窗口级安装弹窗显示。
  */
 function PackPanel({ onImport, busy }: { onImport: () => void; busy: boolean }) {
+  const { t } = useI18n();
   return (
     <>
       <div className="dl-search">
         <Button variant="primary" loading={busy} onClick={onImport}>
-          导入整合包
+          {t("download.importModpack")}
         </Button>
       </div>
 
       <div className="dl-list__empty">
-        <p className="dl-list__empty-text">支持从本地导入 .mrpack、CurseForge 与 MultiMC 整合包。</p>
+        <p className="dl-list__empty-text">{t("download.importHint")}</p>
       </div>
     </>
   );
@@ -238,6 +279,7 @@ const CONTENT_KINDS: Record<string, ContentKindRemote> = {
  */
 export function DownloadView() {
   const app = useAppState();
+  const { t } = useI18n();
   const [active, setActive] = useState(CATEGORIES[0].id);
   const category = CATEGORIES.find((item) => item.id === active) ?? CATEGORIES[0];
   const modpack = useModpackImport();
@@ -247,9 +289,11 @@ export function DownloadView() {
     <div className="page download">
       <header className="page-head">
         <div>
-          <h2 className="page-head__title">下载</h2>
+          <h2 className="page-head__title">{t("common.download")}</h2>
           <p className="page-head__sub">
-            {app.selectedInstance ? "目标实例：" + app.selectedInstance.name : "未选择实例"}
+            {app.selectedInstance
+              ? t("download.targetInstance", { name: app.selectedInstance.name })
+              : t("common.noInstance")}
           </p>
         </div>
       </header>
@@ -259,16 +303,16 @@ export function DownloadView() {
         <div className="dtabs">
           {CATEGORY_GROUPS.map((group) => (
             <Choice
-              key={group.title}
+              key={group.titleKey}
               name="download-category"
-              label={group.title}
+              label={t(group.titleKey)}
               value={active}
               options={group.items.map((item) => ({
                 value: item.id,
                 label: (
                   <span className="dtabs__label">
                     <Icon name={item.icon} />
-                    {item.label}
+                    {t(item.labelKey)}
                   </span>
                 ),
               }))}
@@ -280,8 +324,8 @@ export function DownloadView() {
         {/* 右侧列表 */}
         <section className="dl-list card">
           <header className="dl-list__head">
-            <h3 className="dl-list__title">{category.label}</h3>
-            <span className="dl-list__hint">{category.hint}</span>
+            <h3 className="dl-list__title">{t(category.labelKey)}</h3>
+            <span className="dl-list__hint">{t(category.hintKey)}</span>
           </header>
 
           {active === "game" ? (

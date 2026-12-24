@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 
+import { t } from "../i18n";
 import { Button } from "../ui";
 
 /**
@@ -17,7 +18,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
   }
 
   override componentDidCatch(error: Error, info: ErrorInfo): void {
-    console.error("界面渲染失败：", error, info.componentStack);
+    console.error(t("app.error.log"), error, info.componentStack);
   }
 
   override render(): ReactNode {
@@ -27,15 +28,15 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
     return (
       <div className="boot-fail">
         <div className="boot-fail__card">
-          <h1 className="boot-fail__title">界面出错了</h1>
-          <p className="boot-fail__text">界面渲染失败，请复制以下信息用于反馈：</p>
+          <h1 className="boot-fail__title">{t("app.error.title")}</h1>
+          <p className="boot-fail__text">{t("app.error.hint")}</p>
           <pre className="boot-fail__reason">
             {error.message}
             {error.stack ? "\n\n" + error.stack : ""}
           </pre>
           <div>
             <Button variant="primary" onClick={() => window.location.reload()}>
-              重新加载
+              {t("app.error.reload")}
             </Button>
           </div>
         </div>

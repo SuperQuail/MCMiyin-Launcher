@@ -50,7 +50,9 @@ type reqRecord struct {
 	method string
 	// rangeHeader 是请求头 Range 的原值。
 	rangeHeader string
-	status      int
+	// acceptEncoding 是请求头 Accept-Encoding 的原值。
+	acceptEncoding string
+	status         int
 	// partial 表示返回了 206。
 	partial bool
 	// start / end 是本次响应的字节区间（含两端）。
@@ -174,11 +176,12 @@ func (s *testServer) handle(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
 			s.mu.Lock()
 			s.records = append(s.records, reqRecord{
-				method:      r.Method,
-				rangeHeader: rangeHeader,
-				status:      http.StatusRequestedRangeNotSatisfiable,
-				start:       0,
-				end:         -1,
+				method:         r.Method,
+				rangeHeader:    rangeHeader,
+				acceptEncoding: r.Header.Get("Accept-Encoding"),
+				status:         http.StatusRequestedRangeNotSatisfiable,
+				start:          0,
+				end:            -1,
 			})
 			s.mu.Unlock()
 			return
@@ -213,7 +216,15 @@ func (s *testServer) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(status)
 
-	rec := reqRecord{method: r.Method, rangeHeader: rangeHeader, status: status, partial: partial, start: start, end: end}
+	rec := reqRecord{
+		method:         r.Method,
+		rangeHeader:    rangeHeader,
+		acceptEncoding: r.Header.Get("Accept-Encoding"),
+		status:         status,
+		partial:        partial,
+		start:          start,
+		end:            end,
+	}
 	served := int64(0)
 	defer func() {
 		s.mu.Lock()

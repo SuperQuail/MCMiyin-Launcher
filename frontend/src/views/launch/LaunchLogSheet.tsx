@@ -8,6 +8,7 @@ import {
   showLaunchPrepare,
 } from "../../api/launch";
 import { useAppState } from "../../state/AppState";
+import { useI18n } from "../../i18n";
 import { Button, Checkbox, Progress, Sheet } from "../../ui";
 import "./launch.css";
 
@@ -22,6 +23,7 @@ import "./launch.css";
  */
 export function LaunchLogSheet() {
   const app = useAppState();
+  const { t } = useI18n();
   const instanceId = app.logDialog;
   const launch = instanceId ? app.launches[instanceId] : undefined;
   const instance = app.instances.find((item) => item.id === instanceId) ?? null;
@@ -44,16 +46,16 @@ export function LaunchLogSheet() {
   return (
     <Sheet
       className="launch-log-sheet"
-      title={"日志 - " + (instance?.name ?? instanceId)}
+      title={t("launch.log.title", { name: instance?.name ?? instanceId })}
       onClose={app.closeLogDialog}
-      actions={<Button onClick={app.closeLogDialog}>关闭</Button>}
+      actions={<Button onClick={app.closeLogDialog}>{t("common.close")}</Button>}
     >
       <div className="launch-log__bar">
         <Checkbox checked={autoScroll} onChange={setAutoScroll}>
-          自动滚动
+          {t("launch.log.autoscroll")}
         </Checkbox>
         <Checkbox checked={wrap} onChange={setWrap}>
-          自动换行
+          {t("launch.log.wrap")}
         </Checkbox>
         <span className="launch-log__status">{launchStatusLabel(launch)}</span>
         <span className="launch-log__spacer" />
@@ -62,14 +64,14 @@ export function LaunchLogSheet() {
           disabled={lines.length === 0}
           onClick={() => app.clearLaunchLog(instanceId)}
         >
-          清除
+          {t("launch.log.clear")}
         </Button>
         <Button
           variant="tonal"
           disabled={!running}
           onClick={() => void app.stopLaunch(instanceId)}
         >
-          结束游戏进程
+          {t("launch.log.terminate")}
         </Button>
       </div>
 
@@ -87,7 +89,7 @@ export function LaunchLogSheet() {
         className={"launch-log__view" + (wrap ? " launch-log__view--wrap" : "")}
         ref={view}
         role="log"
-        aria-label="游戏日志"
+        aria-label={t("launch.crash.log")}
       >
         {lines.length > 0
           ? lines.map((line, index) => (

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/auth"
@@ -32,21 +33,47 @@ type Account struct {
 	XUID string
 }
 
+// ProxySettings 是传给 JVM 的代理设置（与配置里的网络代理一一对应）。
+type ProxySettings struct {
+	// Mode 代理模式："auto" | "off" | "manual"。
+	Mode string
+	// URL 手动代理地址（http / https / socks5）。
+	URL string
+}
+
 // Options 是一次启动的全部输入。
 type Options struct {
 	// GameDir 游戏根目录（.minecraft）。
 	GameDir string
 	// InstanceID 实例 id（<gameDir>/versions/<id>/）。
 	InstanceID string
+	// InstanceName 实例的展示名（环境变量 INST_NAME 与 macOS 的 dock 名称）；
+	// 空表示用实例 id。
+	InstanceName string
 	// JavaPath 用户指定的 java 可执行文件；空表示自动探测。
 	JavaPath string
 	// MaxMemoryMB 最大内存（MB）；<= 0 时用默认 2048。
 	MaxMemoryMB int
+	// MinMemoryMB 初始内存（-Xms，MB）；0 表示不设置。
+	MinMemoryMB int
+	// MetaspaceMB 元空间 / 永久代大小（MB）；0 表示不设置。
+	MetaspaceMB int
 	// JVMArgs / GameArgs 是用户在设置里加的附加参数。
 	JVMArgs  []string
 	GameArgs []string
 	// JavaAgents 是以 -javaagent:<路径> 注入 JVM 的代理包（authlib-injector 等）。
 	JavaAgents []string
+	// Tuning 是否追加 JVM 调优参数（G1GC、JIT、代码缓存等，对齐 HMCL 的优化组）。
+	Tuning bool
+	// PreCommand / PostCommand 是启动前 / 游戏退出后执行的命令；空表示不执行。
+	PreCommand  string
+	PostCommand string
+	// ProcessPriority 进程优先级："normal" | "below_normal" | "low" | "high"。
+	ProcessPriority string
+	// UseJavaw Windows 上优先使用 javaw.exe；为 false 时用 java.exe 并隐藏控制台窗口。
+	UseJavaw bool
+	// Proxy 网络代理设置（转成 JVM 的代理参数）。
+	Proxy ProxySettings
 	// VersionIsolation 为 true 时游戏工作目录（${game_directory}、进程工作目录、
 	// 存档与模组目录）是 <gameDir>/versions/<id>，否则是 <gameDir>；
 	// 资源、依赖库、natives 与版本 JSON 始终在 <gameDir> 下的共享路径。
@@ -54,20 +81,30 @@ type Options struct {
 	// WindowWidth / WindowHeight 大于 0 时启用自定义分辨率（has_custom_resolution）。
 	WindowWidth  int
 	WindowHeight int
+	// QuickPlayType / QuickPlayTarget 快速进入：类型（"singleplayer" | "multiplayer"）
+	// 与目标（存档目录名 / 服务器地址）；类型为空表示不启用。
+	QuickPlayType   string
+	QuickPlayTarget string
 	// Account 启动账号。
 	Account Account
 	// TestMode 测试模式（HMCL 的「测试游戏」）：游戏参数追加 --demo。
 	TestMode bool
 	// LauncherVersion 写进 -Dminecraft.launcher.version 与 ${launcher_version}。
 	LauncherVersion string
+	// Language 是界面语言（${language} 的取值）；空表示 zh-CN。
+	Language string
 	// OS / Arch 主机平台，留空取当前运行时（单测里可以覆盖成 windows / x86_64）。
 	OS   string
 	Arch string
+	// OSVersion 系统版本（规则里的 os.version 匹配）；空表示取当前主机的探测结果。
+	OSVersion string
 }
 
 // Plan 是装配好的启动方案：Prepare 的全部产物，Start 与 GenerateScript 只依赖它。
 type Plan struct {
 	InstanceID string
+	// InstanceName 实例展示名（环境变量 INST_NAME 与 dock 名称）。
+	InstanceName string
 	// GameDir 实际工作目录：版本隔离时为 <RootDir>/versions/<instanceID>，
 	// 否则同 RootDir。进程工作目录与 crash-reports / logs 的查找都用它。
 	GameDir string
@@ -82,6 +119,8 @@ type Plan struct {
 	WindowHeight int
 	// Java 选中的 Java 运行时。
 	Java java.Java
+	// Executable 实际启动使用的可执行文件（Windows 上可能是同目录的 javaw.exe）。
+	Executable string
 	// RequiredJavaMajor 版本要求的 Java 主版本。
 	RequiredJavaMajor int
 	// MainClass 主类。
@@ -108,7 +147,15 @@ type Plan struct {
 	Arch string
 	// TestMode 是否是测试模式启动。
 	TestMode bool
-	// Warnings 不阻断启动的提示（例如虚拟资源目录缺失）。
+	// Env 传给游戏进程与前后置命令的环境变量（INST_NAME、INST_ID、INST_DIR、
+	// INST_MC_DIR、INST_JAVA、INST_CLASSPATH 等，见 envVars）。
+	Env map[string]string
+	// PreCommand / PostCommand 是替换过占位符的启动前 / 退出后命令；空表示不执行。
+	PreCommand  string
+	PostCommand string
+	// ProcessPriority 进程优先级（normal 表示不调整）。
+	ProcessPriority string
+	// Warnings 不阻断启动的提示（例如虚拟资源目录缺失、版本不支持快速进入）。
 	Warnings []string
 }
 
@@ -181,9 +228,11 @@ func Prepare(opts *Options) (*Plan, error) {
 	if strings.TrimSpace(rootID) == "" {
 		rootID = id
 	}
+	// 快速进入按基础版本（继承链根版本，也就是游戏版本）判断支持与否。
+	quickPlay := quickPlayOf(opts, rootID)
 
 	// 2. 主机环境（rules 求值 + natives 分类器过滤）。
-	e := hostEnvironment(featuresOf(opts))
+	e := hostEnvironment(featuresOf(opts, quickPlay))
 	if osName := strings.TrimSpace(opts.OS); osName != "" {
 		e.OS = normalizeOS(osName)
 	}
@@ -191,6 +240,9 @@ func Prepare(opts *Options) (*Plan, error) {
 		e.Arch = normalizeArchName(arch)
 	}
 	e.Bits = bitsOf(e.Arch)
+	if version := strings.TrimSpace(opts.OSVersion); version != "" {
+		e.OSVersion = version
+	}
 
 	// 3. 需要的 Java 主版本与具体 Java。
 	required := requiredJavaMajor(merged, id)
@@ -267,9 +319,16 @@ func Prepare(opts *Options) (*Plan, error) {
 		accountUUID = auth.OfflineUUID(accountName)
 	}
 	launcherVersion := strings.TrimSpace(opts.LauncherVersion)
+	instanceName := strings.TrimSpace(opts.InstanceName)
+	if instanceName == "" {
+		instanceName = id
+	}
+	javaArch := javaArchOf(selected)
 	ctx := &argsContext{
 		instanceID:         id,
+		instanceName:       instanceName,
 		gameDir:            runDir,
+		rootDir:            absGameDir,
 		nativesDir:         nativesDir,
 		librariesDir:       librariesDir,
 		classpath:          classpath,
@@ -282,9 +341,14 @@ func Prepare(opts *Options) (*Plan, error) {
 		arguments:          merged.Arguments,
 		env:                e,
 		maxMemoryMB:        opts.MaxMemoryMB,
+		minMemoryMB:        opts.MinMemoryMB,
+		metaspaceMB:        opts.MetaspaceMB,
 		userJVMArgs:        opts.JVMArgs,
 		userGameArgs:       opts.GameArgs,
 		javaAgents:         opts.JavaAgents,
+		tuning:             opts.Tuning,
+		proxyMode:          opts.Proxy.Mode,
+		proxyURL:           opts.Proxy.URL,
 		accountName:        accountName,
 		accountUUID:        accountUUID,
 		accountToken:       strings.TrimSpace(opts.Account.AccessToken),
@@ -293,23 +357,34 @@ func Prepare(opts *Options) (*Plan, error) {
 		accountXUID:        strings.TrimSpace(opts.Account.XUID),
 		windowWidth:        windowWidth,
 		windowHeight:       windowHeight,
+		quickPlayType:      quickPlay.kind,
+		quickPlayTarget:    quickPlay.target,
+		quickPlaySupported: quickPlay.supported,
 		logConfigPath:      logConfigPath,
 		logConfigArg:       logConfigArg,
 		javaMajor:          selected.Major,
+		javaVersion:        selected.Version,
+		javaArch:           javaArch,
+		java64:             javaIs64Bit(javaArch),
+		physicalMemory:     physicalMemoryOf(),
 		bootstrapVersion:   bootstrapVersionOf(merged.Libraries),
 		optiFine:           hasOptiFineLibrary(merged.Libraries),
 		forge:              hasForgeLibrary(merged.Libraries),
 		launcherName:       LauncherName,
 		launcherVersion:    launcherVersion,
 		testMode:           opts.TestMode,
+		language:           strings.TrimSpace(opts.Language),
 	}
 	if ctx.mainClass == "" {
 		return nil, fmt.Errorf("版本 %s 的版本描述文件里没有 mainClass，无法启动，请重新安装该版本", id)
 	}
 
-	warnings := make([]string, 0, 2)
+	warnings := make([]string, 0, 3)
 	if logConfigPath != "" && logConfigArg == "" {
 		warnings = append(warnings, fmt.Sprintf("日志配置文件 %s 不存在，本次启动不追加日志配置参数", logConfigPath))
+	}
+	if quickPlay.kind != "" && !quickPlay.supported {
+		warnings = append(warnings, fmt.Sprintf("版本 %s 不支持快速进入（需要 1.20 及以上），已忽略快速进入设置", rootID))
 	}
 	if assetsIndex != "" {
 		if index, err := readAssetIndex(filepath.Join(assetsDir, "indexes", assetsIndex+".json")); err == nil && index.needsVirtualAssets() {
@@ -320,8 +395,10 @@ func Prepare(opts *Options) (*Plan, error) {
 		}
 	}
 
-	return &Plan{
+	executable, _ := launchExecutable(selected.Path, opts.UseJavaw)
+	plan := &Plan{
 		InstanceID:        id,
+		InstanceName:      instanceName,
 		GameDir:           runDir,
 		RootDir:           absGameDir,
 		VersionDir:        versionDir,
@@ -329,6 +406,7 @@ func Prepare(opts *Options) (*Plan, error) {
 		WindowWidth:       windowWidth,
 		WindowHeight:      windowHeight,
 		Java:              selected,
+		Executable:        executable,
 		RequiredJavaMajor: required,
 		MainClass:         ctx.mainClass,
 		VersionType:       ctx.versionType,
@@ -342,8 +420,30 @@ func Prepare(opts *Options) (*Plan, error) {
 		OS:                e.OS,
 		Arch:              e.Arch,
 		TestMode:          opts.TestMode,
+		PreCommand:        strings.TrimSpace(opts.PreCommand),
+		PostCommand:       strings.TrimSpace(opts.PostCommand),
+		ProcessPriority:   normalizePriority(opts.ProcessPriority),
 		Warnings:          warnings,
-	}, nil
+	}
+	plan.Env = envVars(plan, merged.Libraries, rootID)
+	plan.PreCommand = substitutionWith(plan.PreCommand, plan.Env)
+	plan.PostCommand = substitutionWith(plan.PostCommand, plan.Env)
+	return plan, nil
+}
+
+// javaArchOf 返回选中 Java 的架构；探测不到时退回主机架构（Java 运行时与启动器
+// 运行在同一台机器上）。
+func javaArchOf(j java.Java) string {
+	if arch := normalizeArchName(j.Arch); arch != "" {
+		return arch
+	}
+	return hostArch()
+}
+
+// javaIs64Bit 判断 Java 是否是 64 位：只有明确是 32 位架构（x86）才按 32 位处理，
+// 其余（x86_64 / arm64 / 未知）都按 64 位处理。
+func javaIs64Bit(arch string) bool {
+	return normalizeArchName(arch) != "x86"
 }
 
 // hasOptiFineLibrary 判断依赖库里是否有 OptiFine（optifine / net.optifine 组，
@@ -415,20 +515,80 @@ func resolutionOf(opts *Options) (width, height int) {
 	return 0, 0
 }
 
+// quickPlayConfig 是整理后的快速进入设置：类型与目标只有都非空才生效。
+type quickPlayConfig struct {
+	kind      string
+	target    string
+	supported bool
+}
+
+// quickPlayOf 整理快速进入设置，并按基础版本判断是否支持。
+func quickPlayOf(opts *Options, gameVersion string) quickPlayConfig {
+	kind := strings.ToLower(strings.TrimSpace(opts.QuickPlayType))
+	target := strings.TrimSpace(opts.QuickPlayTarget)
+	if target == "" || (kind != quickPlaySingleplayer && kind != quickPlayMultiplayer) {
+		return quickPlayConfig{}
+	}
+	return quickPlayConfig{kind: kind, target: target, supported: quickPlaySupported(gameVersion)}
+}
+
+// snapshotVersionPattern 匹配快照版本号（如 23w14a）。
+var snapshotVersionPattern = regexp.MustCompile(`^(\d{2})w(\d{2})[a-z]$`)
+
+// quickPlaySupported 判断游戏版本是否支持快速进入：1.20（快照 23w14a）起。
+//
+// 正式版按版本号比较；快照按年份 + 周次比较（23w14a 及以后算支持）。
+// 无法识别的版本号按不支持处理。
+func quickPlaySupported(version string) bool {
+	v := strings.TrimSpace(version)
+	if v == "" {
+		return false
+	}
+	if java.GameVersionAtLeast(v, "1.20") {
+		return true
+	}
+	m := snapshotVersionPattern.FindStringSubmatch(strings.ToLower(v))
+	if m == nil {
+		return false
+	}
+	year := int(m[1][0]-'0')*10 + int(m[1][1]-'0')
+	week := int(m[2][0]-'0')*10 + int(m[2][1]-'0')
+	if year != 23 {
+		return year > 23
+	}
+	return week >= 14
+}
+
 // featuresOf 生成规则求值用的特性开关。
 //
 // 自定义分辨率在宽高都大于 0 时启用（此时版本 JSON 里带 has_custom_resolution
-// 规则的 --width / --height 参数生效）；快速进入尚未实现，相关特性一律 false；
-// 测试模式下 is_demo 为 true，让带 {"features":{"is_demo":true}} 规则的参数生效。
-func featuresOf(opts *Options) map[string]bool {
+// 规则的 --width / --height 参数生效）；快速进入按类型开启对应的 is_quick_play_*
+// 特性（版本不支持时全部保持 false）；测试模式下 is_demo 为 true，让带
+// {"features":{"is_demo":true}} 规则的参数生效。
+func featuresOf(opts *Options, qp quickPlayConfig) map[string]bool {
 	width, height := resolutionOf(opts)
+	enabled := qp.kind != "" && qp.supported
 	return map[string]bool{
 		"has_custom_resolution":      width > 0 && height > 0,
-		"has_quick_plays_support":    false,
-		"is_quick_play_singleplayer": false,
-		"is_quick_play_multiplayer":  false,
+		"has_quick_plays_support":    enabled,
+		"is_quick_play_singleplayer": enabled && qp.kind == quickPlaySingleplayer,
+		"is_quick_play_multiplayer":  enabled && qp.kind == quickPlayMultiplayer,
 		"is_quick_play_realms":       false,
 		"is_demo":                    opts.TestMode,
+	}
+}
+
+// normalizePriority 把进程优先级规整成合法取值；无法识别时按 normal 处理。
+func normalizePriority(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case priorityBelowNormal:
+		return priorityBelowNormal
+	case priorityLow:
+		return priorityLow
+	case priorityHigh:
+		return priorityHigh
+	default:
+		return priorityNormal
 	}
 }
 
