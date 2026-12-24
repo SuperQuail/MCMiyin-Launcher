@@ -371,6 +371,10 @@
   object-fit: cover;
 }
 
+.nav__avatar-img {
+  image-rendering: pixelated;
+}
+
 .nav__instance-icon {
   flex: none;
   display: grid;

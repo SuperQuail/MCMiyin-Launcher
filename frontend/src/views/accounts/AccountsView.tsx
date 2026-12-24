@@ -1,8 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 
-import { pendingAvatarIds, pruneAvatars } from "../../api/accountAvatar";
 import { MIYIN } from "../../api/art";
-import { api } from "../../api/bridge";
+import { useAccountAvatars } from "../../api/useAccountAvatars";
 import type { Account } from "../../api/types";
 import { accountTypeTag } from "../../app/Sidebar";
 import { useI18n } from "../../i18n";
@@ -30,39 +29,7 @@ export function AccountsView() {
   const [login, setLogin] = useState<LoginSheet>(null);
 
   /** 账号 id → 头像 data URL；缺失时渲染首字母。 */
-  const [avatars, setAvatars] = useState<Record<string, string>>({});
-  /** 已发出请求的账号 id（含在途与已完成），避免重复拉取。 */
-  const requested = useRef(new Set<string>());
-  /** 组件是否仍然挂载：卸载后忽略迟到的头像结果。 */
-  const alive = useRef(true);
-
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    const present = new Set(app.accounts.map((account) => account.id));
-    for (const id of [...requested.current]) {
-      if (!present.has(id)) requested.current.delete(id);
-    }
-    setAvatars((current) => pruneAvatars(current, app.accounts));
-
-    for (const id of pendingAvatarIds(app.accounts, avatars, requested.current)) {
-      requested.current.add(id);
-      void api
-        .getAccountAvatar(id)
-        .then((src) => {
-          if (!alive.current || !src) return;
-          setAvatars((current) => ({ ...current, [id]: src }));
-        })
-        .catch(() => {
-          // 离线账号或读取失败时保留首字母兜底，不提示错误
-        });
-    }
-  }, [app.accounts, avatars]);
+  const avatars = useAccountAvatars(app.accounts);
 
   const trimmed = name.trim();
   const duplicated = app.accounts.some(

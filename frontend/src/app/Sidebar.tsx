@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 
 import { DECOR, loaderIcon, MIYIN } from "../api/art";
 import { cycleAccountId, instanceSubtitle } from "../api/instances";
+import { useAccountAvatars } from "../api/useAccountAvatars";
 import { t, useI18n } from "../i18n";
 import { useAppState, type ViewId } from "../state/AppState";
 import { Button } from "../ui";
@@ -78,6 +79,8 @@ export function Sidebar({ view, onNavigate }: { view: ViewId; onNavigate: (view:
   const instance = app.selectedInstance;
   const instanceIcon = instance ? loaderIcon(instance.loader) : null;
   const accountCard = useRef<HTMLDivElement | null>(null);
+  const avatars = useAccountAvatars(app.accounts);
+  const accountAvatar = account ? avatars[account.id] ?? "" : "";
 
   // 账号卡滚轮切换：要 preventDefault 只能挂非被动监听
   const { accounts, settings, selectAccount } = app;
@@ -106,7 +109,16 @@ export function Sidebar({ view, onNavigate }: { view: ViewId; onNavigate: (view:
             <Button variant="text" onClick={() => onNavigate("accounts")}>
               <span className="nav__avatar">
                 {account ? (
-                  account.name.slice(0, 1).toUpperCase()
+                  accountAvatar ? (
+                    <img
+                      className="nav__avatar-img"
+                      src={accountAvatar}
+                      alt=""
+                      draggable={false}
+                    />
+                  ) : (
+                    account.name.slice(0, 1).toUpperCase()
+                  )
                 ) : (
                   <img src={MIYIN.avatar} alt="" aria-hidden="true" />
                 )}
