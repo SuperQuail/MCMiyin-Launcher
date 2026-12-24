@@ -130,6 +130,7 @@ export const api = {
   // 后端桥（bridge.ts）
   "bridge.notReady": "The Wails backend is not ready",
   "bridge.methodMissing": "Backend method {name} does not exist",
+  "bridge.badResult": "The backend did not return a valid result",
 
   // 设置项里的枚举标签（types.ts）
   "api.processPriority.normal.label": "Normal",

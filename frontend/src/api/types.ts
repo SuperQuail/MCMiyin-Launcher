@@ -1109,6 +1109,10 @@ export interface Account {
   auth_server?: string;
   /** 微软登录使用的设备标识。 */
   client_token?: string;
+  /** 登录时使用的用户名（与外置登录选中的角色名可能不同）；仅后端使用。 */
+  login_name?: string;
+  /** 认证服务器返回的角色属性（如 textures）；仅后端使用。 */
+  user_properties?: Record<string, string>;
 }
 
 /** 微软登录流程：`browser` 在系统浏览器完成授权，`device` 用二维码与用户码。 */
@@ -1186,19 +1190,9 @@ export interface MicrosoftLoginEvent {
 /** 微软登录结果归一化。 */
 export function normalizeMicrosoftLoginEvent(raw: unknown): MicrosoftLoginEvent {
   const value = (raw ?? {}) as { ok?: unknown; account?: unknown; error?: unknown };
-  const account = (value.account ?? null) as Partial<Account> | null;
   return {
     ok: value.ok === true,
-    account:
-      account && typeof account === "object" && account.id
-        ? {
-            id: String(account.id),
-            type: String(account.type ?? "microsoft"),
-            name: String(account.name ?? ""),
-            uuid: String(account.uuid ?? ""),
-            selected: account.selected === true,
-          }
-        : null,
+    account: normalizeAccountValue(value.account, "microsoft"),
     error: String(value.error ?? ""),
   };
 }
@@ -1223,6 +1217,67 @@ export function normalizeAuthServers(raw: unknown): AuthServer[] {
       };
     })
     .filter((item) => item.url !== "");
+}
+
+/** 认证服务器上的一个可选角色（`id` 是带连字符的 UUID）。 */
+export interface AuthProfile {
+  id: string;
+  name: string;
+}
+
+/**
+ * `BeginAuthlibLogin` 的结果。
+ *
+ * `account` 有值表示登录已完成；否则 `ticket` 与 `profiles` 表示需要先选一个角色，
+ * 再用 `CompleteAuthlibLogin` 收尾。
+ */
+export interface AuthlibLoginResult {
+  account?: Account | null;
+  profiles: AuthProfile[];
+  ticket?: string;
+}
+
+/** 账号值归一化：缺少 `id` 时返回 `null`。 */
+export function normalizeAccountValue(raw: unknown, fallbackType: string): Account | null {
+  const account = (raw ?? null) as Partial<Account> | null;
+  if (!account || typeof account !== "object" || !account.id) return null;
+  const loginName = String(account.login_name ?? "");
+  const authServer = String(account.auth_server ?? "");
+  const properties =
+    account.user_properties && typeof account.user_properties === "object"
+      ? Object.fromEntries(
+          Object.entries(account.user_properties).map(([key, value]) => [key, String(value ?? "")]),
+        )
+      : undefined;
+  return {
+    id: String(account.id),
+    type: String(account.type ?? fallbackType),
+    name: String(account.name ?? ""),
+    uuid: String(account.uuid ?? ""),
+    selected: account.selected === true,
+    ...(loginName === "" ? {} : { login_name: loginName }),
+    ...(authServer === "" ? {} : { auth_server: authServer }),
+    ...(properties === undefined ? {} : { user_properties: properties }),
+  };
+}
+
+/** 外置登录结果归一化：角色列表逐项 trim，空 id 的角色丢弃。 */
+export function normalizeAuthlibLoginResult(raw: unknown): AuthlibLoginResult {
+  const value = (raw ?? {}) as { account?: unknown; profiles?: unknown; ticket?: unknown };
+  const profiles: AuthProfile[] = Array.isArray(value.profiles)
+    ? value.profiles
+        .map((item) => {
+          const entry = (item ?? {}) as Partial<AuthProfile>;
+          return { id: String(entry.id ?? "").trim(), name: String(entry.name ?? "").trim() };
+        })
+        .filter((profile) => profile.id !== "")
+    : [];
+  const ticket = String(value.ticket ?? "").trim();
+  return {
+    account: normalizeAccountValue(value.account, "authlib"),
+    profiles,
+    ticket: ticket === "" ? undefined : ticket,
+  };
 }
 
 /** 整合包格式。 */
@@ -1468,10 +1523,23 @@ export interface LauncherApi {
   listAuthServers(): Promise<AuthServer[]>;
   /** 添加一个外置登录认证服务器。 */
   addAuthServer(url: string): Promise<AuthServer>;
-  /** 移除一个外置登录认证服务器。 */
+  /** 移除一个外置登录认证服务器（后端同时清理该服务器上的外置账号）。 */
   removeAuthServer(url: string): Promise<void>;
   /** 用认证服务器、用户名与密码登录外置账号。 */
   addAuthlibAccount(serverUrl: string, username: string, password: string): Promise<Account>;
+  /**
+   * 外置登录第一步：返回已完成的账号，或返回 `ticket` 与候选角色等待选择。
+   *
+   * 认证服务器上的账号没有直接绑定角色时（多个角色或未选中角色），需要再用
+   * `completeAuthlibLogin` 收尾。
+   */
+  beginAuthlibLogin(
+    serverUrl: string,
+    username: string,
+    password: string,
+  ): Promise<AuthlibLoginResult>;
+  /** 外置登录第二步：用 `ticket` 与选中的角色 id 完成登录。 */
+  completeAuthlibLogin(ticket: string, profileId: string): Promise<Account>;
 
   /** 打开文件选择框选择整合包文件；用户取消返回空串。 */
   pickModpackFile(): Promise<string>;

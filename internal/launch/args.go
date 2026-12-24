@@ -65,6 +65,8 @@ type argsContext struct {
 	userJVMArgs  []string
 	userGameArgs []string
 	javaAgents   []string
+	// extraJVMArgs 是账号级固定 JVM 参数（authlib-injector 的 -Dauthlibinjector.* 等）。
+	extraJVMArgs []string
 
 	// tuning 为 true 时追加 JVM 调优参数（G1GC、JIT、代码缓存等）。
 	tuning bool
@@ -72,12 +74,13 @@ type argsContext struct {
 	proxyMode string
 	proxyURL  string
 
-	accountName     string
-	accountUUID     string
-	accountToken    string
-	accountUserType string
-	accountClientID string
-	accountXUID     string
+	accountName      string
+	accountUUID      string
+	accountToken     string
+	accountUserType  string
+	accountClientID  string
+	accountXUID      string
+	accountUserProps string
 
 	// windowWidth / windowHeight 是自定义分辨率；都为 0 表示不启用。
 	windowWidth  int
@@ -128,8 +131,9 @@ type argsContext struct {
 //
 // 顺序对齐 HMCL DefaultLauncher.generateCommandLine：
 //  1. -Xmx<MB>m（设置里的最大内存，<=0 时用默认 2048）
-//  2. 用户附加 JVM 参数（settings.JVMArgs）
-//  3. -javaagent:<路径>（JavaAgents，authlib-injector 等代理包）
+//  2. -javaagent:<路径>（JavaAgents，authlib-injector 等代理包）
+//  3. 账号级固定 JVM 参数（ExtraJVMArgs，authlib-injector 的 -Dauthlibinjector.* 等）
+//     3.1 用户附加 JVM 参数（settings.JVMArgs）
 //  4. 默认 JVM 属性：-Djava.library.path / -Dminecraft.launcher.brand /
 //     -Dminecraft.launcher.version / -Dminecraft.client.jar，legacy 版本（没有
 //     arguments 段）追加的平台默认参数，日志配置参数
@@ -176,17 +180,24 @@ func buildArguments(c *argsContext) []string {
 		args = appendDefaultProp(args, nil, key, key+strconv.Itoa(c.metaspaceMB)+"m")
 	}
 
-	// 2. 用户附加 JVM 参数（原样追加，不做占位符替换）。
-	for _, a := range c.userJVMArgs {
+	// 2. Java 代理包（authlib-injector 等）：必须在主类之前注入。
+	for _, agent := range c.javaAgents {
+		if a := strings.TrimSpace(agent); a != "" {
+			args = append(args, "-javaagent:"+a)
+		}
+	}
+
+	// 3. 账号级固定 JVM 参数（authlib-injector 的 -Dauthlibinjector.* 等）。
+	for _, a := range c.extraJVMArgs {
 		if strings.TrimSpace(a) != "" {
 			args = append(args, a)
 		}
 	}
 
-	// 3. Java 代理包（authlib-injector 等）：必须在主类之前注入。
-	for _, agent := range c.javaAgents {
-		if a := strings.TrimSpace(agent); a != "" {
-			args = append(args, "-javaagent:"+a)
+	// 3.1 用户附加 JVM 参数（原样追加，不做占位符替换）。
+	for _, a := range c.userJVMArgs {
+		if strings.TrimSpace(a) != "" {
+			args = append(args, a)
 		}
 	}
 
@@ -783,7 +794,8 @@ func exactIgnoreList(list string, classpath []string, clientJar string) string {
 //
 // 取值对齐 HMCL DefaultLauncher.getConfigurations：
 //   - 离线账号：${auth_access_token} / ${auth_session} 用 "0"，${user_type} 用 "legacy"，
-//     ${user_properties} 用 "{}"；提供了 AccessToken / UserType 时按账号取值；
+//     ${user_properties} 用 "{}"；提供了 AccessToken / UserType 时按账号取值，
+//     UserProperties 非空时取该 JSON 串（外置账号把 Yggdrasil 的 user.properties 用上）；
 //   - ${clientid} / ${auth_xuid} 只在账号给出对应字段时提供（微软登录），否则保持原样；
 //   - ${game_assets}：老版本（virtual / map_to_resources 索引）用 assets/virtual/<index>，
 //     该目录存在时才用，否则退回 assets_root（对齐 HMCL getActualAssetDirectory）；
@@ -820,6 +832,10 @@ func placeholderValues(c *argsContext) map[string]string {
 	if userType == "" {
 		userType = "legacy"
 	}
+	userProperties := strings.TrimSpace(c.accountUserProps)
+	if userProperties == "" {
+		userProperties = "{}"
+	}
 	resolutionWidth, resolutionHeight := defaultResolutionWidth, defaultResolutionHeight
 	if c.windowWidth > 0 && c.windowHeight > 0 {
 		resolutionWidth = strconv.Itoa(c.windowWidth)
@@ -840,7 +856,7 @@ func placeholderValues(c *argsContext) map[string]string {
 		"${version_type}":        versionType,
 		"${game_directory}":      c.gameDir,
 		"${user_type}":           userType,
-		"${user_properties}":     "{}",
+		"${user_properties}":     userProperties,
 		"${assets_root}":         assetsRoot,
 		"${game_assets}":         gameAssets,
 		"${assets_index_name}":   assetsIndex,

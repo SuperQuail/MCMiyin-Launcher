@@ -31,6 +31,9 @@ type Account struct {
 	ClientID string
 	// XUID Xbox 用户 id（${auth_xuid}）；空表示不提供该占位符。
 	XUID string
+	// UserProperties 账号的用户属性（${user_properties} 的取值）：已序列化成 JSON 字符串，
+	// 形如 {"name":["value"]}（对齐 HMCL YggdrasilSession.toAuthInfo）；空表示取 "{}"。
+	UserProperties string
 }
 
 // ProxySettings 是传给 JVM 的代理设置（与配置里的网络代理一一对应）。
@@ -68,6 +71,10 @@ type Options struct {
 	GameArgs []string
 	// JavaAgents 是以 -javaagent:<路径> 注入 JVM 的代理包（authlib-injector 等）。
 	JavaAgents []string
+	// ExtraJVMArgs 是账号级固定 JVM 参数（例如 authlib-injector 的
+	// -Dauthlibinjector.side=client 与 -Dauthlibinjector.yggdrasil.prefetched），
+	// 追加在 -javaagent 之后、用户附加 JVM 参数之前。
+	ExtraJVMArgs []string
 	// Tuning 是否追加 JVM 调优参数（G1GC、JIT、代码缓存等，对齐 HMCL 的优化组）。
 	Tuning bool
 	// PreCommand / PostCommand 是启动前 / 游戏退出后执行的命令；空表示不执行。
@@ -376,6 +383,7 @@ func Prepare(opts *Options) (*Plan, error) {
 		userJVMArgs:        opts.JVMArgs,
 		userGameArgs:       opts.GameArgs,
 		javaAgents:         opts.JavaAgents,
+		extraJVMArgs:       opts.ExtraJVMArgs,
 		tuning:             opts.Tuning,
 		proxyMode:          opts.Proxy.Mode,
 		proxyURL:           opts.Proxy.URL,
@@ -385,6 +393,7 @@ func Prepare(opts *Options) (*Plan, error) {
 		accountUserType:    strings.TrimSpace(opts.Account.UserType),
 		accountClientID:    strings.TrimSpace(opts.Account.ClientID),
 		accountXUID:        strings.TrimSpace(opts.Account.XUID),
+		accountUserProps:   strings.TrimSpace(opts.Account.UserProperties),
 		windowWidth:        windowWidth,
 		windowHeight:       windowHeight,
 		quickPlayType:      quickPlay.kind,

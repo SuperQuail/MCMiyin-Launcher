@@ -11,6 +11,8 @@ import {
   demoModpackPreview,
   demoReleases,
   DEMO_GAME_VERSIONS,
+  DEMO_AUTHLIB_PROFILES,
+  DEMO_AUTHLIB_TICKET,
   DEMO_JAVA_MAX_AVAILABLE,
   DEMO_MICROSOFT_ACCOUNT_NAME,
   DEMO_MICROSOFT_BROWSER_LOGIN,
@@ -1204,6 +1206,74 @@ describe("演示后端：微软登录与外置登录", () => {
     await api.removeAuthServer(added.url);
     expect((await api.listAuthServers()).some((item) => item.url === added.url)).toBe(false);
     await expect(api.removeAuthServer(added.url)).rejects.toThrow();
+  });
+
+  it("外置登录：BeginAuthlibLogin 直接返回账号", async () => {
+    const api = createDemoApi();
+    const [server] = await api.listAuthServers();
+
+    const result = await api.beginAuthlibLogin(server.url, "Alex", "secret");
+    expect(result.account).not.toBeNull();
+    expect(result.account?.name).toBe("Alex");
+    expect(result.account?.type).toBe("authlib");
+    expect(result.account?.auth_server).toBe(server.url);
+    expect(result.profiles).toHaveLength(0);
+    expect(result.ticket).toBeUndefined();
+
+    const accounts = await api.listAccounts();
+    expect(accounts.some((item) => item.id === result.account?.id)).toBe(true);
+
+    await expect(api.beginAuthlibLogin(server.url, "  ", "secret")).rejects.toThrow();
+    await expect(api.beginAuthlibLogin(server.url, "Alex", "")).rejects.toThrow();
+    await expect(api.beginAuthlibLogin("https://missing.example", "Alex", "secret")).rejects.toThrow();
+  });
+
+  it("外置登录：多角色账号返回 ticket，CompleteAuthlibLogin 选中角色后建号", async () => {
+    const api = createDemoApi();
+    const [server] = await api.listAuthServers();
+
+    const result = await api.beginAuthlibLogin(server.url, "Multi", "secret");
+    expect(result.account ?? null).toBeNull();
+    expect(result.ticket).toBe(DEMO_AUTHLIB_TICKET);
+    expect(result.profiles).toHaveLength(DEMO_AUTHLIB_PROFILES.length);
+    expect(result.profiles.map((item) => item.name)).toEqual([...DEMO_AUTHLIB_PROFILES]);
+    // 选角前不应建号
+    expect((await api.listAccounts()).some((item) => item.type === "authlib")).toBe(false);
+
+    const [alice, bob] = result.profiles;
+    await expect(api.completeAuthlibLogin(result.ticket!, "missing-profile")).rejects.toThrow();
+    await expect(api.completeAuthlibLogin("missing-ticket", alice.id)).rejects.toThrow();
+
+    const account = await api.completeAuthlibLogin(result.ticket!, bob.id);
+    expect(account.name).toBe("Bob");
+    expect(account.type).toBe("authlib");
+    expect(account.uuid).toBe(bob.id);
+    expect(account.auth_server).toBe(server.url);
+    expect(account.id).toBe("authlib:bob");
+    expect((await api.listAccounts()).some((item) => item.id === account.id)).toBe(true);
+
+    // ticket 用过即失效
+    await expect(api.completeAuthlibLogin(result.ticket!, alice.id)).rejects.toThrow();
+  });
+
+  it("外置登录：删除认证服务器会清理该服账号并同步选中项", async () => {
+    const api = createDemoApi();
+    const [first, second] = await api.listAuthServers();
+    const kept = await api.addAuthlibAccount(second.url, "Kept", "secret");
+    const removed = await api.addAuthlibAccount(first.url, "Gone", "secret");
+    await api.selectAccount(removed.id);
+    expect((await api.getSettings()).selected_account).toBe(removed.id);
+
+    await api.removeAuthServer(first.url);
+
+    const accounts = await api.listAccounts();
+    expect(accounts.some((item) => item.id === removed.id)).toBe(false);
+    expect(accounts.some((item) => item.id === kept.id)).toBe(true);
+    const selected = (await api.getSettings()).selected_account;
+    expect(selected).not.toBe(removed.id);
+    expect(accounts.some((item) => item.id === selected)).toBe(true);
+    // 剩下的账号里只有新选中的那个带 selected 标记
+    expect(accounts.filter((item) => item.selected)).toHaveLength(1);
   });
 
   it("打开链接只接受 http / https", async () => {

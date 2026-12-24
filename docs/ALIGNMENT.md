@@ -38,6 +38,7 @@
 | 24 | `internal/avatar`、`app_avatar.go` | 账号列表只显示名字首字母，没有真实头像 | 新增 `GetAccountAvatar`：按会话服务器查档案纹理、下载皮肤、按 `drawAvatar` 规则裁成 64×64（脸部放大 + 帽子层叠加），缓存到 `<dataDir>/cache/avatars`（6 小时） | HMCL `TexturesLoader` 的 `loadTexture` / `drawAvatar` |
 | 25 | `internal/launch`、`internal/instance`、`internal/config`、`app_memory.go` | 最大内存只能手填，不看设备物理内存；取不到可用内存时也无从判断 | 全局设置新增 `auto_memory`（缺省 true，对齐 HMCL 的 `autoMemory` 默认开启）；实例设置用 `auto_memory` 三态（`nil` 沿用 / `true` 自动 / `false` 手动）覆盖，判定顺序为「实例 `auto_memory` → 实例 `max_memory_mb`（填了具体内存仍按手动）→ 全局 `auto_memory`」；新增 `QueryPhysicalMemory`（Windows `GlobalMemoryStatusEx`、Linux `/proc/meminfo`、macOS `sysctl` + `vm_stat`）与 `AutoAllocateMemoryMB`（256 MiB 预留、8 / 16 GiB 分段 0.8 / 0.4 / 0.2、按 1 MiB 对齐、32 位 768 MiB 上限与 256 MiB 下限、64 位 24 GiB 上限与 512 MiB 下限），无法计算时回退实例或全局的 `max_memory_mb`，用户或版本 JSON 已写 `-Xmx` 时不追加默认值；绑定 `GetSystemMemory` 供界面展示设备内存与建议值 | HMCL `PhysicalMemoryStatus`、`HMCLGameRepository.getAutoAllocatedMemory`、`GameSettings.autoMemory`（默认 true） |
 | 26 | `internal/config`、`app.go` | 设置界面里的游戏目录总是绝对路径，看不出哪一个是「默认目录」 | `GetSettings().GameDir` 按展示形式返回：默认目录是相对值 `.minecraft`（与 `settings.json` 一致），自定义目录是绝对路径；内部逻辑仍用绝对路径，`SaveSettings` 收到 `.minecraft` / 空串 / 默认目录绝对路径都解析回当前启动器下的默认目录 | HMCL 设置页用 `PortablePath` 展示与保存游戏目录 |
+| 27 | `internal/auth`、`internal/launch`、`app.go` | 外置登录只做到「用户名密码登录 + 一个账号一条记录」：没有角色选择、不保存登录名与用户属性、启动只注入 `-javaagent`、元数据不缓存、删除认证服务器会留下悬空账号 | 新增 `AuthenticateSession` / `RefreshWithProfile` 与绑定 `BeginAuthlibLogin` / `CompleteAuthlibLogin`（服务器没选定角色时返回待选角色与票据，选角时在 refresh 请求里带 `selectedProfile`）；账号新增 `login_name` 与 `user_properties`（Yggdrasil `user.properties` 解析成 map），角色 UUID 统一规整成带连字符小写；启动参数补齐三件套（`-javaagent:<jar>=<url>`、`-Dauthlibinjector.side=client`、`-Dauthlibinjector.yggdrasil.prefetched=<元数据 Base64>`），`${user_properties}` 取 `{name:[value]}` 形态的 JSON；元数据原文缓存到 `<dataDir>/cache/authlib-metadata` 并在启动时优先联网、失败退回缓存；删除认证服务器时清理它名下的账号与待选会话并同步选中项；注入器清单或下载失败时沿用本地可用 jar | HMCL `YggdrasilAccount`（选角再 refresh）、`YggdrasilSession.toAuthInfo`、`AuthlibInjectorAccount.getLaunchArguments`、`AuthlibInjectorServer` 的元数据缓存、`Accounts.removeDanglingAuthlibInjectorAccounts` |
 
 ---
 
@@ -51,6 +52,7 @@
 | `${auth_access_token}` / `${auth_session}` | 每次登录生成的随机紧凑 UUID | 离线账号固定 `"0"`；账号提供 `AccessToken` 时 `${auth_session}` 取 `token:<令牌>:<UUID>` | 离线账号不联网校验；固定值让启动脚本与日志可复现 |
 | `${user_type}` | `msa` | 离线账号 `legacy`；账号提供 `UserType` 时取该值 | `legacy` 不触发客户端向 Mojang 用户 API 发请求，离线更干净 |
 | `${clientid}` / `${auth_xuid}` | 未提供（占位符原样保留） | 账号提供 `ClientID` / `XUID` 时取值，否则保持占位符原样 | 账号记录不保存这两个字段（`docs/M5.md` §6.1） |
+| JVM 参数顺序（账号级参数） | 用户 / 版本 jvm 参数 → 账号的 `-javaagent:` 与 `-Dauthlibinjector.*` → `options.javaAgents` | `-javaagent:`（`JavaAgents`）→ 账号级 `-Dauthlibinjector.*`（`ExtraJVMArgs`）→ 用户附加 JVM 参数 → 默认参数 | 三类参数都在主类之前，顺序对 JVM 行为无影响；这样账号级参数紧跟在注入器之后便于排查 |
 | 调优参数开关 | 只有整组开关（`noGeneratedOptimizingJVMArgs`） | 同样整组开关，但默认**开启**，设置里可关闭（`settings.launch.tuning`） | 默认开启对齐 HMCL；保留开关便于排查启动问题 |
 | `-Xss` 写法 | `addDefault("-Xss","1m")` → 拼成 `-Xss1m` | 同左（单个参数） | 与 HMCL 一致；拆成两个参数会让 JVM 把 `1m` 当成主类 |
 | `--illegal-access=permit` / `--sun-misc-unsafe-memory-access=allow` | 与调优开关无关，总是按 Java 版本追加 | 归入调优开关（关闭时不追加） | 只影响少数 Java 版本，跟调优开关一起更简单 |
@@ -108,6 +110,7 @@
 | `arguments.jvm` 的 rules 与占位符全集 | 已对齐（`${launcher_name}` / `${launcher_version}` / `${classpath}` / `${classpath_separator}` / `${library_directory}` / `${natives_directory}` / `${version_name}` 等） |
 | 离线账号参数 | 与官方启动器一致，差异见 §2.1 |
 | 微软登录 | 内置公共客户端 ID（与 HMCL 官方包一致）；浏览器授权码 + 设备码双流程；本地回调 29111–29115 同时监听 IPv4 与 IPv6 回环地址（HMCL 只绑第一个可用地址）；授权完成后推送 `auth:microsoft-progress` |
+| 外置登录 | 认证服务器元数据（含 `x-authlib-injector-api-location`）→ 登录会话（`selectedProfile` / `availableProfiles` / `user.properties`）→ 需要时选角（票据 + `refresh` 带 `selectedProfile`）→ 账号保存选中；启动前三件套 `-javaagent:<jar>=<url>`、`-Dauthlibinjector.side=client`、`-Dauthlibinjector.yggdrasil.prefetched`；元数据缓存与失败回退；令牌失效才刷新并保留登录名与用户属性；删除认证服务器清理悬空账号；注入器清单 / 下载失败沿用本地 jar（第 27 项） |
 | CurseForge 接口密钥 | 内置公共常量（与 HMCL 内置的一致），设置里没有对应字段 |
 | 游戏目录 / 版本隔离 | 隔离开启时 `--gameDir` 与 `${game_directory}` 指向 `versions/<id>`，关闭时是 `.minecraft` |
 | rules 的 `os.name` / `os.arch` / `os.version` / `features` / 缺省 `action` | 已对齐（第 4、5 项）；`os.version` 在没有系统版本信息时忽略 |

@@ -54,6 +54,64 @@ type AuthServer struct {
 	RegisterURL string `json:"register_url"`
 }
 
+// AuthProfile 是 Yggdrasil 认证服务器上的一个角色（游戏档案）。
+type AuthProfile struct {
+	// ID 角色 UUID，8-4-4-4-12 小写带连字符。
+	ID string `json:"id"`
+	// Name 角色名。
+	Name string `json:"name"`
+}
+
+// AuthlibSession 是一次 Yggdrasil 认证（登录或刷新）的结果。
+type AuthlibSession struct {
+	// ServerURL 认证服务器根地址（带结尾斜杠）。
+	ServerURL string
+	// AccessToken 访问令牌。
+	AccessToken string
+	// ClientToken 客户端令牌（服务器没返回时用请求里的取值）。
+	ClientToken string
+	// SelectedProfile 服务器选定的角色；nil 表示还没有选定角色。
+	SelectedProfile *AuthProfile
+	// AvailableProfiles 账号下可用的角色列表（刷新请求的响应里通常为空）。
+	AvailableProfiles []AuthProfile
+	// UserProperties 用户属性（响应 user.properties 的 name → value）。
+	UserProperties map[string]string
+}
+
+// AuthlibLoginResult 是外置账号登录的结果：直接得到账号，或需要先选角色。
+type AuthlibLoginResult struct {
+	// Account 已经选好角色的账号并保存、设为选中项；需要选角时为 nil。
+	Account *Account `json:"account,omitempty"`
+	// Profiles 待选角色列表；已直接得到账号时为空。
+	Profiles []AuthProfile `json:"profiles,omitempty"`
+	// Ticket 待选角色会话的票据，选角时回传给 CompleteAuthlibLogin。
+	Ticket string `json:"ticket,omitempty"`
+}
+
+// canonicalUUID 把 Yggdrasil 的紧凑 UUID 或带连字符的 UUID 规整成账号记录约定形式：
+// 8-4-4-4-12 小写带连字符。无法识别时返回去掉首尾空白的小写原值。
+func canonicalUUID(value string) string {
+	cleaned := strings.ToLower(strings.TrimSpace(value))
+	if cleaned == "" {
+		return ""
+	}
+	compact := strings.ReplaceAll(cleaned, "-", "")
+	if len(compact) != 32 {
+		return cleaned
+	}
+	for _, r := range compact {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return cleaned
+		}
+	}
+	return compact[0:8] + "-" + compact[8:12] + "-" + compact[12:16] + "-" + compact[16:20] + "-" + compact[20:32]
+}
+
+// compactUUID 去掉 UUID 里的连字符（Yggdrasil 请求体里的角色 id 用 32 位紧凑写法）。
+func compactUUID(value string) string {
+	return strings.ReplaceAll(canonicalUUID(value), "-", "")
+}
+
 // AuthServersPath 返回认证服务器列表文件路径 <dataDir>/authlib_servers.json。
 func AuthServersPath(dataDir string) string {
 	return filepath.Join(dataDir, authServersFileName)
@@ -140,6 +198,11 @@ func writeAuthServers(dataDir string, servers []AuthServer) error {
 	return writeFileAtomic(AuthServersPath(dataDir), data)
 }
 
+// SameAuthServerURL 判断两个认证服务器地址是否指向同一台服务器（忽略结尾斜杠）。
+func SameAuthServerURL(a, b string) bool {
+	return sameAuthServer(a, b)
+}
+
 // sameAuthServer 判断两个认证服务器地址是否指向同一台服务器（忽略结尾斜杠）。
 func sameAuthServer(a, b string) bool {
 	return normalizeServerURL(a) == normalizeServerURL(b)
@@ -222,31 +285,23 @@ func NewAuthlibClient(httpClient *http.Client) *AuthlibClient {
 // meta.serverName 是服务器名，meta.links.register 是注册页面；响应头
 // x-authlib-injector-api-location 给出规范地址时改用它。
 func (c *AuthlibClient) LocateServer(ctx context.Context, rawURL string) (AuthServer, error) {
+	server, _, err := c.LocateServerWithMetadata(ctx, rawURL)
+	return server, err
+}
+
+// LocateServerWithMetadata 与 LocateServer 行为相同，同时返回元数据原文。
+//
+// 元数据原文用于启动外置账号时的 -Dauthlibinjector.yggdrasil.prefetched 参数
+// （对齐 HMCL 保存并预取认证服务器元数据的做法），调用方可以把它写入缓存。
+func (c *AuthlibClient) LocateServerWithMetadata(ctx context.Context, rawURL string) (AuthServer, []byte, error) {
 	serverURL := normalizeServerURL(rawURL)
 	if serverURL == "" {
-		return AuthServer{}, errors.New("认证服务器地址无效，请填写 http/https 开头的地址")
+		return AuthServer{}, nil, errors.New("认证服务器地址无效，请填写 http/https 开头的地址")
 	}
 
-	status, body, header, err := c.get(ctx, serverURL)
+	serverURL, body, err := c.fetchRoot(ctx, serverURL)
 	if err != nil {
-		return AuthServer{}, fmt.Errorf("无法连接认证服务器：%w", err)
-	}
-	if status != http.StatusOK {
-		return AuthServer{}, fmt.Errorf("无法连接认证服务器：HTTP %d", status)
-	}
-
-	// 服务器给出的规范地址（例如省略了结尾斜杠或做了重定向）：按它再取一次元数据。
-	if location := strings.TrimSpace(header.Get("x-authlib-injector-api-location")); location != "" {
-		if resolved := resolveLocation(serverURL, location); resolved != "" && !sameAuthServer(resolved, serverURL) {
-			status, body, _, err = c.get(ctx, resolved)
-			if err != nil {
-				return AuthServer{}, fmt.Errorf("无法连接认证服务器：%w", err)
-			}
-			if status != http.StatusOK {
-				return AuthServer{}, fmt.Errorf("无法连接认证服务器：HTTP %d", status)
-			}
-			serverURL = resolved
-		}
+		return AuthServer{}, nil, err
 	}
 
 	var meta struct {
@@ -258,7 +313,7 @@ func (c *AuthlibClient) LocateServer(ctx context.Context, rawURL string) (AuthSe
 		} `json:"meta"`
 	}
 	if err := json.Unmarshal(body, &meta); err != nil {
-		return AuthServer{}, errors.New("无法连接认证服务器：返回的不是 authlib-injector 元数据")
+		return AuthServer{}, nil, errors.New("无法连接认证服务器：返回的不是 authlib-injector 元数据")
 	}
 
 	name := strings.TrimSpace(meta.Meta.ServerName)
@@ -269,7 +324,97 @@ func (c *AuthlibClient) LocateServer(ctx context.Context, rawURL string) (AuthSe
 		URL:         serverURL,
 		Name:        name,
 		RegisterURL: strings.TrimSpace(meta.Meta.Links.Register),
-	}, nil
+	}, body, nil
+}
+
+// FetchMetadata 取认证服务器的元数据原文（Yggdrasil API root 响应）。
+func (c *AuthlibClient) FetchMetadata(ctx context.Context, rawURL string) ([]byte, error) {
+	serverURL := normalizeServerURL(rawURL)
+	if serverURL == "" {
+		return nil, errors.New("认证服务器地址无效")
+	}
+	_, body, err := c.fetchRoot(ctx, serverURL)
+	if err != nil {
+		return nil, err
+	}
+	return body, nil
+}
+
+// fetchRoot 请求认证服务器根地址的元数据，并按响应头 x-authlib-injector-api-location
+// 给出的规范地址重新请求；返回最终地址与元数据原文。
+func (c *AuthlibClient) fetchRoot(ctx context.Context, serverURL string) (string, []byte, error) {
+	status, body, header, err := c.get(ctx, serverURL)
+	if err != nil {
+		return "", nil, fmt.Errorf("无法连接认证服务器：%w", err)
+	}
+	if status != http.StatusOK {
+		return "", nil, fmt.Errorf("无法连接认证服务器：HTTP %d", status)
+	}
+
+	// 服务器给出的规范地址（例如省略了结尾斜杠或做了重定向）：按它再取一次元数据。
+	if location := strings.TrimSpace(header.Get("x-authlib-injector-api-location")); location != "" {
+		if resolved := resolveLocation(serverURL, location); resolved != "" && !sameAuthServer(resolved, serverURL) {
+			status, body, _, err = c.get(ctx, resolved)
+			if err != nil {
+				return "", nil, fmt.Errorf("无法连接认证服务器：%w", err)
+			}
+			if status != http.StatusOK {
+				return "", nil, fmt.Errorf("无法连接认证服务器：HTTP %d", status)
+			}
+			serverURL = resolved
+		}
+	}
+	if !isJSONObject(body) {
+		return "", nil, errors.New("无法连接认证服务器：返回的不是 authlib-injector 元数据")
+	}
+	return serverURL, body, nil
+}
+
+// MetadataCachePath 返回认证服务器元数据缓存的路径：
+// <dataDir>/cache/authlib-metadata/<sha256(规范化地址)>.json。
+func MetadataCachePath(dataDir, serverURL string) string {
+	sum := sha256.Sum256([]byte(normalizeServerURL(serverURL)))
+	return filepath.Join(dataDir, "cache", "authlib-metadata", hex.EncodeToString(sum[:])+".json")
+}
+
+// SaveMetadataCache 把元数据原文写入缓存（临时文件 + rename 原子写）。
+func SaveMetadataCache(dataDir, serverURL string, data []byte) error {
+	if normalizeServerURL(serverURL) == "" {
+		return errors.New("认证服务器地址无效")
+	}
+	if !isJSONObject(data) {
+		return errors.New("认证服务器元数据不是合法的 JSON 对象")
+	}
+	path := MetadataCachePath(dataDir, serverURL)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return fmt.Errorf("auth: 创建元数据缓存目录失败: %w", err)
+	}
+	return writeFileAtomic(path, data)
+}
+
+// LoadMetadataCache 读取认证服务器的元数据缓存；文件缺失或内容损坏时返回 false。
+func LoadMetadataCache(dataDir, serverURL string) ([]byte, bool) {
+	if normalizeServerURL(serverURL) == "" {
+		return nil, false
+	}
+	data, err := os.ReadFile(MetadataCachePath(dataDir, serverURL))
+	if err != nil || !isJSONObject(data) {
+		return nil, false
+	}
+	return data, true
+}
+
+// isJSONObject 判断字节串是否是合法的 JSON 对象。
+func isJSONObject(data []byte) bool {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return false
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &obj); err != nil {
+		return false
+	}
+	return obj != nil
 }
 
 // resolveLocation 把响应头里的地址解析成绝对地址（忽略非法值）。
@@ -285,20 +430,21 @@ func resolveLocation(base, location string) string {
 	return normalizeServerURL(baseURL.ResolveReference(ref).String())
 }
 
-// Authenticate 用用户名密码登录外置认证服务器，返回待保存的账号记录。
+// AuthenticateSession 用用户名密码登录外置认证服务器，返回完整认证会话。
 //
 // 请求体对齐 Yggdrasil 协议：agent 为 Minecraft/1、requestUser 为 true。
-// 认证失败（凭证错误、账号被封禁等）时返回中文提示。
-func (c *AuthlibClient) Authenticate(ctx context.Context, serverURL, username, password string) (Account, error) {
+// 认证失败（凭证错误、账号被封禁等）时返回中文提示。会话里可能还没有选定角色，
+// 需要让用户在可用角色里选一个再用 RefreshWithProfile 选定。
+func (c *AuthlibClient) AuthenticateSession(ctx context.Context, serverURL, username, password string) (AuthlibSession, error) {
 	server := normalizeServerURL(serverURL)
 	if server == "" {
-		return Account{}, errors.New("认证服务器地址无效")
+		return AuthlibSession{}, errors.New("认证服务器地址无效")
 	}
 	if strings.TrimSpace(username) == "" {
-		return Account{}, errors.New("请填写外置账号的用户名（邮箱）")
+		return AuthlibSession{}, errors.New("请填写外置账号的用户名（邮箱）")
 	}
 	if password == "" {
-		return Account{}, errors.New("请填写外置账号的密码")
+		return AuthlibSession{}, errors.New("请填写外置账号的密码")
 	}
 
 	clientToken := newClientToken()
@@ -314,28 +460,67 @@ func (c *AuthlibClient) Authenticate(ctx context.Context, serverURL, username, p
 	}
 	session, err := c.authenticateRequest(ctx, server+"authserver/authenticate", payload, clientToken)
 	if err != nil {
+		return AuthlibSession{}, err
+	}
+	return session.authlibSession(server, clientToken), nil
+}
+
+// Authenticate 用用户名密码登录外置认证服务器，返回待保存的账号记录。
+//
+// 服务器已经选定角色时直接用该角色；没有选定角色时取第一个可用角色。
+func (c *AuthlibClient) Authenticate(ctx context.Context, serverURL, username, password string) (Account, error) {
+	session, err := c.AuthenticateSession(ctx, serverURL, username, password)
+	if err != nil {
 		return Account{}, err
 	}
-
-	acc := session.account(server)
-	if strings.TrimSpace(acc.UUID) == "" || strings.TrimSpace(acc.Name) == "" {
+	profile := session.ChosenProfile()
+	if profile == nil {
 		return Account{}, errors.New("认证服务器没有返回可用的角色，请先在服务器上创建角色")
 	}
-	acc.ID = acc.UUID
-	acc.Type = TypeAuthlib
-	acc.AuthServer = server
-	acc.ClientToken = session.ClientToken
-	return acc, nil
+	return session.AccountFor(*profile, strings.TrimSpace(username)), nil
 }
 
 // Refresh 用 accessToken + clientToken 刷新外置账号的登录令牌。
 func (c *AuthlibClient) Refresh(ctx context.Context, serverURL, accessToken, clientToken string) (Account, error) {
+	session, err := c.refreshSession(ctx, serverURL, accessToken, clientToken, nil)
+	if err != nil {
+		return Account{}, err
+	}
+	profile := session.ChosenProfile()
+	if profile == nil {
+		return Account{}, errors.New("认证服务器没有返回可用的角色，请先在服务器上创建角色")
+	}
+	return session.AccountFor(*profile, ""), nil
+}
+
+// RefreshWithProfile 用 accessToken + clientToken 刷新会话并指定角色。
+//
+// 首次登录时服务器还没有选定角色，请求体里带上 selectedProfile 让服务器选定
+// （对齐 HMCL YggdrasilAccount 先选角色再 refresh 的做法）。响应里的 selectedProfile
+// 必须与请求的角色一致，否则返回「选择角色失败」。
+func (c *AuthlibClient) RefreshWithProfile(ctx context.Context, serverURL, accessToken, clientToken string, profile AuthProfile) (Account, error) {
+	if strings.TrimSpace(profile.ID) == "" {
+		return Account{}, errors.New("选择角色失败，请重新登录")
+	}
+	session, err := c.refreshSession(ctx, serverURL, accessToken, clientToken, &profile)
+	if err != nil {
+		return Account{}, err
+	}
+	chosen := session.SelectedProfile
+	if chosen == nil || compactUUID(chosen.ID) != compactUUID(profile.ID) {
+		return Account{}, errors.New("选择角色失败，请重新登录")
+	}
+	return session.AccountFor(*chosen, ""), nil
+}
+
+// refreshSession 发一次 Yggdrasil 刷新请求；profile 非 nil 时请求里指定角色。
+func (c *AuthlibClient) refreshSession(ctx context.Context, serverURL, accessToken, clientToken string, profile *AuthProfile) (AuthlibSession, error) {
 	server := normalizeServerURL(serverURL)
 	if server == "" {
-		return Account{}, errors.New("认证服务器地址无效")
+		return AuthlibSession{}, errors.New("认证服务器地址无效")
 	}
 	if strings.TrimSpace(accessToken) == "" || strings.TrimSpace(clientToken) == "" {
-		return Account{}, errors.New("外置账号登录已过期，请重新登录")
+		return AuthlibSession{}, errors.New("外置账号登录已过期，请重新登录")
 	}
 
 	payload := map[string]any{
@@ -343,17 +528,48 @@ func (c *AuthlibClient) Refresh(ctx context.Context, serverURL, accessToken, cli
 		"clientToken": clientToken,
 		"requestUser": true,
 	}
+	if profile != nil {
+		payload["selectedProfile"] = map[string]any{
+			"id":   compactUUID(profile.ID),
+			"name": profile.Name,
+		}
+	}
 	session, err := c.authenticateRequest(ctx, server+"authserver/refresh", payload, clientToken)
 	if err != nil {
-		return Account{}, err
+		return AuthlibSession{}, err
 	}
+	return session.authlibSession(server, clientToken), nil
+}
 
-	acc := session.account(server)
-	acc.ID = acc.UUID
-	acc.Type = TypeAuthlib
-	acc.AuthServer = server
-	acc.ClientToken = session.ClientToken
-	return acc, nil
+// ChosenProfile 返回会话里可以直接使用的角色：优先服务器选定的角色，
+// 其次是第一个可用角色；都没有时返回 nil。
+func (s AuthlibSession) ChosenProfile() *AuthProfile {
+	if s.SelectedProfile != nil {
+		profile := *s.SelectedProfile
+		return &profile
+	}
+	if len(s.AvailableProfiles) > 0 {
+		profile := s.AvailableProfiles[0]
+		return &profile
+	}
+	return nil
+}
+
+// AccountFor 把会话与选定的角色转成账号记录；loginName 是登录时用的用户名。
+func (s AuthlibSession) AccountFor(profile AuthProfile, loginName string) Account {
+	uuid := canonicalUUID(profile.ID)
+	acc := Account{
+		ID:             uuid,
+		Type:           TypeAuthlib,
+		Name:           strings.TrimSpace(profile.Name),
+		UUID:           uuid,
+		AccessToken:    strings.TrimSpace(s.AccessToken),
+		AuthServer:     s.ServerURL,
+		ClientToken:    strings.TrimSpace(s.ClientToken),
+		LoginName:      strings.TrimSpace(loginName),
+		UserProperties: s.UserProperties,
+	}
+	return acc
 }
 
 // Validate 校验外置账号的访问令牌是否仍然有效。
@@ -395,6 +611,7 @@ type yggdrasilSession struct {
 	ClientToken   string          `json:"clientToken"`
 	SelectedRole  *yggdrasilRole  `json:"selectedProfile"`
 	AvailableRole []yggdrasilRole `json:"availableProfiles"`
+	User          *yggdrasilUser  `json:"user"`
 }
 
 // yggdrasilRole 是 Yggdrasil 返回的角色（id 为不带横线的 UUID）。
@@ -403,23 +620,61 @@ type yggdrasilRole struct {
 	Name string `json:"name"`
 }
 
-// account 把会话转成账号记录（令牌与角色）。
-func (s yggdrasilSession) account(serverURL string) Account {
-	acc := Account{
-		Type:        TypeAuthlib,
-		AccessToken: strings.TrimSpace(s.AccessToken),
-		AuthServer:  serverURL,
-		ClientToken: strings.TrimSpace(s.ClientToken),
+// yggdrasilUser 是 Yggdrasil 响应里的 user 字段（requestUser 为 true 时返回）。
+type yggdrasilUser struct {
+	Properties []yggdrasilProperty `json:"properties"`
+}
+
+// yggdrasilProperty 是用户属性的一项（name → value）。
+type yggdrasilProperty struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+// profile 把角色转成带连字符小写 UUID 的 AuthProfile。
+func (r yggdrasilRole) profile() AuthProfile {
+	return AuthProfile{ID: canonicalUUID(r.ID), Name: strings.TrimSpace(r.Name)}
+}
+
+// authlibSession 把响应转成认证会话（令牌、角色与用户属性）。
+func (s yggdrasilSession) authlibSession(serverURL, fallbackClientToken string) AuthlibSession {
+	clientToken := strings.TrimSpace(s.ClientToken)
+	if clientToken == "" {
+		clientToken = fallbackClientToken
 	}
-	role := s.SelectedRole
-	if role == nil && len(s.AvailableRole) > 0 {
-		role = &s.AvailableRole[0]
+	out := AuthlibSession{
+		ServerURL:      serverURL,
+		AccessToken:    strings.TrimSpace(s.AccessToken),
+		ClientToken:    clientToken,
+		UserProperties: s.userProperties(),
 	}
-	if role != nil {
-		acc.UUID = strings.TrimSpace(role.ID)
-		acc.Name = strings.TrimSpace(role.Name)
+	if s.SelectedRole != nil {
+		profile := s.SelectedRole.profile()
+		out.SelectedProfile = &profile
 	}
-	return acc
+	for _, role := range s.AvailableRole {
+		out.AvailableProfiles = append(out.AvailableProfiles, role.profile())
+	}
+	return out
+}
+
+// userProperties 把响应里的 user.properties 数组转成 map；没有时返回 nil。
+func (s yggdrasilSession) userProperties() map[string]string {
+	if s.User == nil || len(s.User.Properties) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(s.User.Properties))
+	for _, property := range s.User.Properties {
+		name := strings.TrimSpace(property.Name)
+		if name == "" {
+			continue
+		}
+		out[name] = property.Value
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // yggdrasilError 是 Yggdrasil 的错误响应。
@@ -564,12 +819,17 @@ type injectorArtifact struct {
 // EnsureInjector 确保 <dataDir>/authlib-injector.jar 是最新版本，返回它的绝对路径。
 //
 // 已存在的 jar 的 Build-Number 与清单一致时跳过下载；否则下载并校验 sha256 后原子替换。
+// 版本清单获取、下载或校验失败时，如果本地 jar 仍是可用的 authlib-injector（能读到
+// Build-Number）就沿用它，离线也能启动外置账号。
 func (c *AuthlibClient) EnsureInjector(ctx context.Context, dataDir string) (string, error) {
 	if strings.TrimSpace(dataDir) == "" {
 		return "", errors.New("未指定启动器数据目录")
 	}
 	artifact, err := c.fetchInjectorArtifact(ctx)
 	if err != nil {
+		if existing, ok := usableInjectorAt(dataDir); ok {
+			return existing, nil
+		}
 		return "", err
 	}
 
@@ -587,16 +847,25 @@ func (c *AuthlibClient) EnsureInjector(ctx context.Context, dataDir string) (str
 	}
 
 	if strings.TrimSpace(artifact.DownloadURL) == "" {
+		if existing, ok := usableInjector(dest); ok {
+			return existing, nil
+		}
 		return "", errors.New("authlib-injector 版本清单缺少下载地址")
 	}
 
 	data, err := c.downloadInjector(ctx, artifact.DownloadURL)
 	if err != nil {
+		if existing, ok := usableInjector(dest); ok {
+			return existing, nil
+		}
 		return "", err
 	}
 	if want := strings.ToLower(strings.TrimSpace(artifact.Checksums.SHA256)); want != "" {
 		sum := sha256.Sum256(data)
 		if got := hex.EncodeToString(sum[:]); got != want {
+			if existing, ok := usableInjector(dest); ok {
+				return existing, nil
+			}
 			return "", fmt.Errorf("authlib-injector 校验失败：期望 %s，实际 %s", want, got)
 		}
 	}
@@ -604,6 +873,23 @@ func (c *AuthlibClient) EnsureInjector(ctx context.Context, dataDir string) (str
 		return "", fmt.Errorf("保存 authlib-injector 失败：%w", err)
 	}
 	return dest, nil
+}
+
+// usableInjectorAt 返回数据目录里已有的可用注入器 jar 的绝对路径。
+func usableInjectorAt(dataDir string) (string, bool) {
+	dir, err := filepath.Abs(dataDir)
+	if err != nil {
+		dir = dataDir
+	}
+	return usableInjector(filepath.Join(dir, injectorFileName))
+}
+
+// usableInjector 判断本地文件是否是可用的 authlib-injector（能读到 MANIFEST 的 Build-Number）。
+func usableInjector(path string) (string, bool) {
+	if _, err := injectorBuildNumber(path); err != nil {
+		return "", false
+	}
+	return path, true
 }
 
 // downloadInjector 按候选地址下载 authlib-injector 的 jar。

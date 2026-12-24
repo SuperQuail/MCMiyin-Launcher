@@ -211,6 +211,11 @@ export const views = {
   "accounts.authlib.serverRequired": "请选择认证服务器",
   "accounts.authlib.usernameRequired": "请输入用户名",
   "accounts.authlib.passwordRequired": "请输入密码",
+  "accounts.authlib.register": "注册账号",
+  "accounts.authlib.selectCharacter": "选择角色",
+  "accounts.authlib.confirmCharacter": "确认选择",
+  "accounts.authlib.back": "返回",
+  "accounts.authlib.noProfiles": "认证服务器没有返回可选角色",
 
   // ---------- 实例管理 ----------
   "instances.toolbar.installGame": "安装新游戏",

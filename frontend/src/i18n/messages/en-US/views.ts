@@ -211,6 +211,11 @@ export const views = {
   "accounts.authlib.serverRequired": "Please select an auth server",
   "accounts.authlib.usernameRequired": "Please enter a username",
   "accounts.authlib.passwordRequired": "Please enter a password",
+  "accounts.authlib.register": "Register account",
+  "accounts.authlib.selectCharacter": "Select character",
+  "accounts.authlib.confirmCharacter": "Confirm selection",
+  "accounts.authlib.back": "Back",
+  "accounts.authlib.noProfiles": "The auth server returned no selectable characters",
 
   // ---------- 实例管理 ----------
   "instances.toolbar.installGame": "Install new game",

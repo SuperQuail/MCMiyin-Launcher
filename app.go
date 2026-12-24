@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"mime"
@@ -57,6 +60,13 @@ type App struct {
 
 	// microsoftNewClient 构造微软登录客户端；nil 时用 auth.NewMicrosoftClient。
 	microsoftNewClient func(*http.Client) *auth.MicrosoftClient
+
+	// authlibMu 保护待选角色的外置登录会话（票据 → 会话）。
+	authlibMu      sync.Mutex
+	authlibPending map[string]pendingAuthlibLogin
+
+	// authlibNewClient 构造外置登录客户端；nil 时用默认配置（网络代理 + 镜像偏好）。
+	authlibNewClient func(*http.Client) *auth.AuthlibClient
 
 	// avatarNewClient 构造账号头像客户端；nil 时用默认配置（缓存目录 + 网络代理设置）。
 	avatarNewClient func(*http.Client) *avatar.Client
@@ -196,7 +206,11 @@ func (a *App) microsoftClient() *auth.MicrosoftClient {
 // 并按「优先使用镜像源」决定注入器的下载顺序）。
 func (a *App) authlibClient() *auth.AuthlibClient {
 	settings := a.settingsRaw()
-	client := auth.NewAuthlibClient(httpClientFor(settings.Network))
+	httpClient := httpClientFor(settings.Network)
+	if a.authlibNewClient != nil {
+		return a.authlibNewClient(httpClient)
+	}
+	client := auth.NewAuthlibClient(httpClient)
 	client.PreferMirror = settings.Network.UseMirrors
 	return client
 }
@@ -780,28 +794,122 @@ func (a *App) ListAuthServers() ([]auth.AuthServer, error) {
 
 // AddAuthServer 添加一个外置登录认证服务器：请求它的元数据拿到名称与注册地址后保存。
 //
-// 地址已存在时更新它的名称与注册地址（按 URL 去重）。
+// 地址已存在时更新它的名称与注册地址（按 URL 去重）。元数据原文同时写入缓存，
+// 启动外置账号时随 -Dauthlibinjector.yggdrasil.prefetched 传给游戏。
 func (a *App) AddAuthServer(rawURL string) (auth.AuthServer, error) {
 	client := a.authlibClient()
 	ctx, cancel := context.WithTimeout(a.baseCtx(), authRequestTimeout)
 	defer cancel()
 
-	server, err := client.LocateServer(ctx, rawURL)
+	server, metadata, err := client.LocateServerWithMetadata(ctx, rawURL)
 	if err != nil {
 		return auth.AuthServer{}, err
 	}
 	if _, err := auth.SaveAuthServer(a.dataDir, server); err != nil {
 		return auth.AuthServer{}, err
 	}
+	// 元数据缓存写入失败不影响服务器添加：启动时会重新拉取元数据。
+	_ = auth.SaveMetadataCache(a.dataDir, server.URL, metadata)
 	return server, nil
 }
 
-// RemoveAuthServer 删除一个外置登录认证服务器。
+// RemoveAuthServer 删除一个外置登录认证服务器，并清理它名下的外置账号与待选角色会话。
+//
+// 认证服务器被删掉后，它名下的账号无法再刷新令牌，因此与 HMCL 一样一并移除，
+// 并把选中账号同步到配置。
 func (a *App) RemoveAuthServer(rawURL string) error {
-	return auth.RemoveAuthServer(a.dataDir, rawURL)
+	if err := auth.RemoveAuthServer(a.dataDir, rawURL); err != nil {
+		return err
+	}
+	a.dropAuthlibPendingForServer(rawURL)
+	if err := auth.RemoveAuthlibAccountsForServer(a.dataDir, rawURL); err != nil {
+		return err
+	}
+	a.syncSelectedAccount()
+	return nil
+}
+
+// BeginAuthlibLogin 用用户名密码登录外置认证服务器。
+//
+// 服务器已经选定角色时直接返回保存后的账号并设为选中；服务器没有选定角色时返回
+// 待选角色列表与票据，改由 CompleteAuthlibLogin 完成选角。凭证错误报「用户名或密码错误」。
+func (a *App) BeginAuthlibLogin(serverURL, username, password string) (auth.AuthlibLoginResult, error) {
+	client := a.authlibClient()
+	ctx, cancel := context.WithTimeout(a.baseCtx(), authRequestTimeout)
+	defer cancel()
+
+	session, err := client.AuthenticateSession(ctx, serverURL, username, password)
+	if err != nil {
+		return auth.AuthlibLoginResult{}, err
+	}
+	loginName := strings.TrimSpace(username)
+	if session.SelectedProfile != nil {
+		saved, err := a.saveAuthlibAccount(session.AccountFor(*session.SelectedProfile, loginName))
+		if err != nil {
+			return auth.AuthlibLoginResult{}, err
+		}
+		return auth.AuthlibLoginResult{Account: &saved}, nil
+	}
+	if len(session.AvailableProfiles) == 0 {
+		return auth.AuthlibLoginResult{}, errors.New("认证服务器没有返回可用的角色，请先在服务器上创建角色")
+	}
+	ticket, err := a.storeAuthlibPending(pendingAuthlibLogin{
+		serverURL:   session.ServerURL,
+		accessToken: session.AccessToken,
+		clientToken: session.ClientToken,
+		loginName:   loginName,
+		profiles:    session.AvailableProfiles,
+	})
+	if err != nil {
+		return auth.AuthlibLoginResult{}, err
+	}
+	return auth.AuthlibLoginResult{Profiles: session.AvailableProfiles, Ticket: ticket}, nil
+}
+
+// CompleteAuthlibLogin 用票据与选定的角色完成外置登录。
+//
+// 按选定的角色刷新令牌（请求体里带 selectedProfile），保存账号并设为选中账号。
+// 票据不存在或已过期报「登录会话已过期，请重新登录」；角色不在列表里报
+// 「所选角色不存在，请重新登录」。
+func (a *App) CompleteAuthlibLogin(ticket, profileID string) (auth.Account, error) {
+	pending, ok := a.peekAuthlibPending(ticket)
+	if !ok {
+		return auth.Account{}, errors.New("登录会话已过期，请重新登录")
+	}
+	want := compactUUID(profileID)
+	var target *auth.AuthProfile
+	for i := range pending.profiles {
+		if compactUUID(pending.profiles[i].ID) == want {
+			profile := pending.profiles[i]
+			target = &profile
+			break
+		}
+	}
+	if target == nil {
+		return auth.Account{}, errors.New("所选角色不存在，请重新登录")
+	}
+
+	client := a.authlibClient()
+	ctx, cancel := context.WithTimeout(a.baseCtx(), authRequestTimeout)
+	defer cancel()
+
+	account, err := client.RefreshWithProfile(ctx, pending.serverURL, pending.accessToken, pending.clientToken, *target)
+	if err != nil {
+		return auth.Account{}, err
+	}
+	account.LoginName = pending.loginName
+	saved, err := a.saveAuthlibAccount(account)
+	if err != nil {
+		return auth.Account{}, err
+	}
+	a.dropAuthlibPending(ticket)
+	return saved, nil
 }
 
 // AddAuthlibAccount 用用户名密码登录外置认证服务器，保存账号并设为选中账号。
+//
+// 服务器已经选定角色时用该角色，否则取第一个可用角色；需要选角时改用
+// BeginAuthlibLogin / CompleteAuthlibLogin。
 func (a *App) AddAuthlibAccount(serverURL, username, password string) (auth.Account, error) {
 	client := a.authlibClient()
 	ctx, cancel := context.WithTimeout(a.baseCtx(), authRequestTimeout)
@@ -811,12 +919,93 @@ func (a *App) AddAuthlibAccount(serverURL, username, password string) (auth.Acco
 	if err != nil {
 		return auth.Account{}, err
 	}
+	return a.saveAuthlibAccount(account)
+}
+
+// saveAuthlibAccount 保存外置账号并把账号列表里的选中项同步到配置。
+func (a *App) saveAuthlibAccount(account auth.Account) (auth.Account, error) {
 	saved, err := auth.Upsert(a.dataDir, account)
 	if err != nil {
 		return auth.Account{}, err
 	}
 	a.syncSelectedAccount()
 	return saved, nil
+}
+
+// authlibPendingTTL 是外置登录待选角色会话的有效期。
+const authlibPendingTTL = 10 * time.Minute
+
+// pendingAuthlibLogin 是一次已通过密码校验、等待玩家选择角色的外置登录会话。
+type pendingAuthlibLogin struct {
+	serverURL   string
+	accessToken string
+	clientToken string
+	loginName   string
+	profiles    []auth.AuthProfile
+	createdAt   time.Time
+}
+
+// storeAuthlibPending 登记一次待选角色会话，返回对应的票据（16 字节随机数的十六进制）。
+func (a *App) storeAuthlibPending(pending pendingAuthlibLogin) (string, error) {
+	buf := make([]byte, 16)
+	if _, err := rand.Read(buf); err != nil {
+		return "", fmt.Errorf("生成登录票据失败：%w", err)
+	}
+	ticket := hex.EncodeToString(buf)
+	now := time.Now()
+	pending.createdAt = now
+
+	a.authlibMu.Lock()
+	defer a.authlibMu.Unlock()
+	if a.authlibPending == nil {
+		a.authlibPending = make(map[string]pendingAuthlibLogin)
+	}
+	for key, item := range a.authlibPending {
+		if now.Sub(item.createdAt) > authlibPendingTTL {
+			delete(a.authlibPending, key)
+		}
+	}
+	a.authlibPending[ticket] = pending
+	return ticket, nil
+}
+
+// peekAuthlibPending 按票据取待选角色会话；不存在或已过期时返回 false。
+func (a *App) peekAuthlibPending(ticket string) (pendingAuthlibLogin, bool) {
+	a.authlibMu.Lock()
+	defer a.authlibMu.Unlock()
+	pending, ok := a.authlibPending[ticket]
+	if !ok {
+		return pendingAuthlibLogin{}, false
+	}
+	if time.Since(pending.createdAt) > authlibPendingTTL {
+		delete(a.authlibPending, ticket)
+		return pendingAuthlibLogin{}, false
+	}
+	return pending, true
+}
+
+// dropAuthlibPending 删除指定票据的待选角色会话。
+func (a *App) dropAuthlibPending(ticket string) {
+	a.authlibMu.Lock()
+	defer a.authlibMu.Unlock()
+	delete(a.authlibPending, ticket)
+}
+
+// dropAuthlibPendingForServer 删除属于指定认证服务器的待选角色会话（服务器被移除时清理）。
+func (a *App) dropAuthlibPendingForServer(serverURL string) {
+	a.authlibMu.Lock()
+	defer a.authlibMu.Unlock()
+	for key, item := range a.authlibPending {
+		if auth.SameAuthServerURL(item.serverURL, serverURL) {
+			delete(a.authlibPending, key)
+		}
+	}
+}
+
+// compactUUID 把 UUID 规整成 32 位小写十六进制（去掉连字符），用于角色 id 比较。
+func compactUUID(value string) string {
+	cleaned := strings.ToLower(strings.TrimSpace(value))
+	return strings.ReplaceAll(cleaned, "-", "")
 }
 
 // OpenURL 用系统浏览器打开外部链接（只接受 http/https）。
@@ -1285,7 +1474,7 @@ func (a *App) prepareLaunch(instanceID string, testMode bool) (*launch.Plan, err
 	if err != nil {
 		return nil, err
 	}
-	launchAccount, agents, err := a.prepareAccount(account)
+	launchAccount, agents, extraJVMArgs, err := a.prepareAccount(account)
 	if err != nil {
 		return nil, err
 	}
@@ -1305,6 +1494,7 @@ func (a *App) prepareLaunch(instanceID string, testMode bool) (*launch.Plan, err
 		JVMArgs:          effective.JVMArgs,
 		GameArgs:         effective.GameArgs,
 		JavaAgents:       agents,
+		ExtraJVMArgs:     extraJVMArgs,
 		Tuning:           settings.Launch.Tuning,
 		PreCommand:       settings.Launch.PreCommand,
 		PostCommand:      settings.Launch.PostCommand,
@@ -1357,13 +1547,14 @@ const microsoftRefreshWindow = 5 * time.Minute
 // prepareAccount 把启动器账号转成启动参数里的账号，并按需刷新令牌、准备注入器。
 //
 // 离线账号沿用原有参数（AccessToken 为空即 "0"、UserType 为空即 "legacy"）；微软账号
-// 与 HMCL 一致使用 userType=msa；外置账号额外追加 authlib-injector 的 -javaagent。
-func (a *App) prepareAccount(account auth.Account) (launch.Account, []string, error) {
+// 与 HMCL 一致使用 userType=msa；外置账号额外追加 authlib-injector 的 -javaagent、
+// -Dauthlibinjector.side=client 与预取的认证服务器元数据（-Dauthlibinjector.yggdrasil.prefetched）。
+func (a *App) prepareAccount(account auth.Account) (launch.Account, []string, []string, error) {
 	switch account.Type {
 	case auth.TypeMicrosoft:
 		refreshed, err := a.ensureMicrosoftToken(account)
 		if err != nil {
-			return launch.Account{}, nil, err
+			return launch.Account{}, nil, nil, err
 		}
 		return launch.Account{
 			Name:        refreshed.Name,
@@ -1371,32 +1562,81 @@ func (a *App) prepareAccount(account auth.Account) (launch.Account, []string, er
 			AccessToken: refreshed.AccessToken,
 			// 对齐 HMCL MicrosoftSession.toAuthInfo：微软账号的 userType 是 msa。
 			UserType: "msa",
-		}, nil, nil
+		}, nil, nil, nil
 
 	case auth.TypeAuthlib:
 		refreshed, err := a.ensureAuthlibToken(account)
 		if err != nil {
-			return launch.Account{}, nil, err
+			return launch.Account{}, nil, nil, err
 		}
 		server := strings.TrimSpace(refreshed.AuthServer)
 		if server == "" {
-			return launch.Account{}, nil, errors.New("外置账号缺少认证服务器地址，请重新登录")
+			return launch.Account{}, nil, nil, errors.New("外置账号缺少认证服务器地址，请重新登录")
 		}
 		jar, err := a.ensureInjector()
 		if err != nil {
-			return launch.Account{}, nil, err
+			return launch.Account{}, nil, nil, err
+		}
+		metadata, err := a.authlibMetadata(server)
+		if err != nil {
+			return launch.Account{}, nil, nil, err
+		}
+		extra := []string{
+			"-Dauthlibinjector.side=client",
+			"-Dauthlibinjector.yggdrasil.prefetched=" + base64.StdEncoding.EncodeToString(metadata),
 		}
 		return launch.Account{
 			Name:        refreshed.Name,
 			UUID:        refreshed.UUID,
 			AccessToken: refreshed.AccessToken,
 			// 对齐 HMCL YggdrasilSession.toAuthInfo：外置账号的 userType 同样是 msa。
-			UserType: "msa",
-		}, []string{jar + "=" + server}, nil
+			UserType:       "msa",
+			UserProperties: authlibUserPropertiesJSON(refreshed.UserProperties),
+		}, []string{jar + "=" + server}, extra, nil
 
 	default:
-		return launch.Account{Name: account.Name, UUID: account.UUID}, nil, nil
+		return launch.Account{Name: account.Name, UUID: account.UUID}, nil, nil, nil
 	}
+}
+
+// authlibMetadataTimeout 是启动前预取认证服务器元数据的超时。
+const authlibMetadataTimeout = 10 * time.Second
+
+// authlibMetadata 取认证服务器的元数据原文：优先联网取最新的一份并写入缓存，
+// 请求失败时退回缓存（对齐 HMCL 启动前预取元数据、缓存元数据的做法）。
+func (a *App) authlibMetadata(server string) ([]byte, error) {
+	client := a.authlibClient()
+	ctx, cancel := context.WithTimeout(a.baseCtx(), authlibMetadataTimeout)
+	defer cancel()
+
+	data, err := client.FetchMetadata(ctx, server)
+	if err == nil {
+		_ = auth.SaveMetadataCache(a.dataDir, server, data)
+		return data, nil
+	}
+	if cached, ok := auth.LoadMetadataCache(a.dataDir, server); ok {
+		return cached, nil
+	}
+	return nil, fmt.Errorf("获取认证服务器元数据失败：%v", err)
+}
+
+// authlibUserPropertiesJSON 把账号的用户属性转成 ${user_properties} 的取值。
+//
+// 对齐 HMCL YggdrasilSession.toAuthInfo：输出 {"name":["value"]} 形态的 JSON
+// （每个属性名对应单元素数组）；没有属性时输出 "{}"。
+func authlibUserPropertiesJSON(props map[string]string) string {
+	if len(props) == 0 {
+		return "{}"
+	}
+	out := make(map[string][]string, len(props))
+	for name, value := range props {
+		out[name] = []string{value}
+	}
+	data, err := json.Marshal(out)
+	if err != nil {
+		return "{}"
+	}
+	return string(data)
 }
 
 // ensureMicrosoftToken 在微软账号的令牌已过期或即将过期时用 refresh_token 换新令牌。
@@ -1433,7 +1673,8 @@ func (a *App) ensureMicrosoftToken(account auth.Account) (auth.Account, error) {
 // ensureAuthlibToken 在外置账号的令牌失效时用 clientToken 刷新。
 //
 // 先校验令牌：有效或校验请求本身失败（网络问题）时沿用原令牌；服务器明确判定失效时
-// 用 refresh 换新令牌并写回账号文件，刷新失败提示重新登录。
+// 用 refresh 换新令牌并写回账号文件，刷新失败提示重新登录。刷新只覆盖令牌、角色与
+// 用户属性，登录名等账号字段保持不变。
 func (a *App) ensureAuthlibToken(account auth.Account) (auth.Account, error) {
 	server := strings.TrimSpace(account.AuthServer)
 	if server == "" {
@@ -1462,9 +1703,16 @@ func (a *App) ensureAuthlibToken(account auth.Account) (auth.Account, error) {
 	updated := account
 	updated.AccessToken = refreshed.AccessToken
 	updated.ClientToken = refreshed.ClientToken
-	updated.UUID = refreshed.UUID
-	updated.Name = refreshed.Name
+	if strings.TrimSpace(refreshed.UUID) != "" {
+		updated.UUID = refreshed.UUID
+	}
+	if strings.TrimSpace(refreshed.Name) != "" {
+		updated.Name = refreshed.Name
+	}
 	updated.AuthServer = server
+	if len(refreshed.UserProperties) > 0 {
+		updated.UserProperties = refreshed.UserProperties
+	}
 	if saved, err := auth.Update(a.dataDir, updated); err == nil {
 		return saved, nil
 	}

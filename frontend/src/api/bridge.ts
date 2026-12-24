@@ -14,6 +14,7 @@ import { t } from "../i18n";
 import { createDemoApi } from "./demo";
 import {
   normalizeAuthServers,
+  normalizeAuthlibLoginResult,
   normalizeContentSearchResult,
   normalizeContentVersions,
   normalizeGameManifest,
@@ -40,6 +41,7 @@ import {
   normalizeSystemMemory,
   normalizeWorldBackups,
   type Account,
+  type AuthlibLoginResult,
   type AuthServer,
   type ContentKind,
   type ContentSearchRequest,
@@ -227,6 +229,19 @@ function createDesktopApi(): LauncherApi {
 
     addAuthlibAccount: (serverUrl, username, password) =>
       call<Account>("AddAuthlibAccount", serverUrl, username, password),
+
+    beginAuthlibLogin: async (serverUrl, username, password): Promise<AuthlibLoginResult> =>
+      normalizeAuthlibLoginResult(
+        await call("BeginAuthlibLogin", serverUrl, username, password),
+      ),
+
+    async completeAuthlibLogin(ticket: string, profileId: string): Promise<Account> {
+      const account = await call<Account>("CompleteAuthlibLogin", ticket, profileId);
+      if (!account || typeof account !== "object" || !account.id) {
+        throw new Error(t("bridge.badResult"));
+      }
+      return account;
+    },
 
     // 文件选择框：用户取消时返回空串，这里统一成「一定是字符串」
     async pickModpackFile(): Promise<string> {

@@ -130,6 +130,7 @@ export const api = {
   // 后端桥（bridge.ts）
   "bridge.notReady": "Wails 后端尚未就绪",
   "bridge.methodMissing": "后端方法 {name} 不存在",
+  "bridge.badResult": "后端没有返回有效结果",
 
   // 设置项里的枚举标签（types.ts）
   "api.processPriority.normal.label": "中",

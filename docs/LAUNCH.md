@@ -214,8 +214,10 @@ java
 ├─ -Xmx<MaxMemoryMB>m                      （合并后的 MaxMemoryMB；<=0 用 2048；自动内存见 §4.4.1）
 ├─ -Xms<MinMemoryMB>m                      （设置里的初始内存；未设置时不加）
 ├─ -XX:MetaspaceSize=<MB>m                 （设置里的元空间；Java 8 之前写 -XX:PermSize=）
-├─ 用户附加 JVM 参数                        （合并后的 JVMArgs，原样追加）
 ├─ -javaagent:<路径>                        （JavaAgents，authlib-injector 等代理包）
+├─ 账号级固定 JVM 参数                      （ExtraJVMArgs：外置账号的 -Dauthlibinjector.side=client 与
+│                                             -Dauthlibinjector.yggdrasil.prefetched=<元数据 Base64>）
+├─ 用户附加 JVM 参数                        （合并后的 JVMArgs，原样追加）
 ├─ -Djava.library.path=<natives>           ┐
 ├─ -Dminecraft.launcher.brand=MCMiyin-Launcher │
 ├─ -Dminecraft.launcher.version=<version>  │ 版本 JSON 的 arguments.jvm 里已经写了同名参数就不重复
@@ -252,8 +254,10 @@ java
   （对齐 HMCL `DefaultLauncher.getFeatures` 的「宽高都非零」判定），版本 JSON 里带该特性规则
   的 `--width ${resolution_width} --height ${resolution_height}` 因此生效；老版本 JSON 没有这段
   参数时由这里补上，参数里已经有 `--width` 就不重复。
-- Java 代理包：`Options.JavaAgents` 里的每一项写成 `-javaagent:<路径>`，紧跟在用户 JVM 参数之后、
-  默认 JVM 属性与版本 JSON 的 jvm 参数之前；空白项忽略，列表为空时什么都不加。
+- Java 代理包：`Options.JavaAgents` 里的每一项写成 `-javaagent:<路径>`，排在内存参数之后、
+  账号级固定参数与用户 JVM 参数之前；空白项忽略，列表为空时什么都不加。
+- 账号级固定参数：`Options.ExtraJVMArgs` 原样追加在 `-javaagent` 之后、用户附加 JVM 参数之前，
+  用于外置账号的 `-Dauthlibinjector.side=client` 与 `-Dauthlibinjector.yggdrasil.prefetched`。
 - 内存、JVM 参数与游戏参数都是**合并后**的取值：实例独立设置覆盖全局设置，未覆盖项沿用全局
   （见 `docs/M5.md` §3）。
 - 内存上下限与元空间来自启动器设置（全局，不按实例区分）；`MinMemoryMB` 大于 `MaxMemoryMB`
@@ -272,7 +276,7 @@ java
 | `${auth_access_token}` | 账号 `AccessToken`；离线账号（未提供）取 `"0"` |
 | `${auth_session}` | 离线账号取 `"0"`；提供了 `AccessToken` 时取 `token:<AccessToken>:<UUID>`（官方启动器的旧版写法） |
 | `${user_type}` | 账号 `UserType`；离线账号（未提供）取 `legacy` |
-| `${user_properties}` | `{}` |
+| `${user_properties}` | 账号 `UserProperties`（外置账号把 Yggdrasil 的 `user.properties` 序列化成 `{"name":["value"]}`）；没有时取 `{}` |
 | `${clientid}` / `${auth_xuid}` | 账号的 `ClientID` / `XUID`（微软登录）；未提供时保持 `${...}` 原文 |
 | `${version_name}` | 实例 id |
 | `${version_type}` | 版本 JSON 的 `type`，缺省 `release` |
@@ -705,10 +709,12 @@ pause
 ## 8. 已知边界
 
 - **账号类型**：离线 / 微软 / authlib-injector 外置登录（契约见 `docs/M5.md` §6.1）。
-  `launch.Account` 支持 `AccessToken` / `UserType` / `ClientID` / `XUID` 四个字段（占位符随之
-  取值）；微软账号与外置账号的 `userType` 都是 `msa`（对齐 HMCL），外置账号额外注入
-  `-javaagent:<authlib-injector.jar>=<认证服务器>`。`${clientid}` / `${auth_xuid}` 目前不提供
-  （占位符原样保留）。
+  `launch.Account` 支持 `AccessToken` / `UserType` / `ClientID` / `XUID` / `UserProperties` 五个
+  字段（占位符随之取值）；微软账号与外置账号的 `userType` 都是 `msa`（对齐 HMCL）。外置账号
+  额外注入三件套：`-javaagent:<authlib-injector.jar>=<认证服务器>`（`Options.JavaAgents`）、
+  `-Dauthlibinjector.side=client` 与 `-Dauthlibinjector.yggdrasil.prefetched=<认证服务器元数据
+  的 Base64>`（`Options.ExtraJVMArgs`，排在 `-javaagent` 之后、用户附加 JVM 参数之前）。
+  `${clientid}` / `${auth_xuid}` 目前不提供（占位符原样保留）。
 - **补全只覆盖原版与加载器库文件**：版本描述文件、客户端 jar、依赖库、natives 包、资源索引与
   资源对象；模组、`config/` 等实例内容不在补全范围内（由内容管理与整合包流程负责）。
 - **补全不校验 jar 内部结构**：`integrityCheck` 只比对大小与 sha1，不做 HMCL 那样的 zip 完整性检查。
@@ -754,7 +760,8 @@ pause
   - `GenerateScript`（.bat 引号 / CRLF / 前缀、sh、命令过长报错）与 `LogRing`（容量、覆盖、并发）；
   - 版本隔离（`--gameDir` 与 `${game_directory}` 指向实例目录，资源与库仍在根目录）、
     自定义分辨率（特性开关、`--width/--height` 不重复、老版本补参数）、
-    `-javaagent:` 注入顺序、账号字段对占位符的影响（离线默认 `0` / `legacy`、`token:<令牌>:<UUID>`）、
+    `-javaagent:` 注入顺序、账号级固定参数（`ExtraJVMArgs`）排在 `-javaagent` 之后与用户参数之前、
+    账号字段对占位符的影响（离线默认 `0` / `legacy`、`token:<令牌>:<UUID>`、`${user_properties}`）、
     BootstrapLauncher 的 `-DignoreList` 修正（新版补文件名、旧版换成精确路径）；
   - 启动参数调优（开启时各参数组、关闭时不追加优化组但保留基础参数、Java 8 / 32 位 / 16 / 21 /
     24 / 25 的版本分支、用户已指定选项时不覆盖、内存上下限与 Java 7 的 PermSize）、

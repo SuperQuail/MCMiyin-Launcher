@@ -84,6 +84,11 @@ type Account struct {
 	AuthServer string `json:"auth_server,omitempty"`
 	// ClientToken 外置账号的 Yggdrasil clientToken（刷新令牌时带上）。
 	ClientToken string `json:"client_token,omitempty"`
+	// LoginName 外置账号的登录名（邮箱或用户名，对齐 HMCL 的 loginName）；其它类型为空。
+	LoginName string `json:"login_name,omitempty"`
+	// UserProperties 外置账号的用户属性（Yggdrasil 响应 user.properties 的 name → value）；
+	// 其它类型为空。
+	UserProperties map[string]string `json:"user_properties,omitempty"`
 }
 
 // validPlayerName 判断玩家名是否只由字母、数字与下划线组成（对齐 HMCL 的
@@ -209,6 +214,45 @@ func Remove(dataDir, id string) error {
 	}
 
 	return save(dataDir, accounts)
+}
+
+// RemoveAuthlibAccountsForServer 删除属于指定认证服务器的外置账号。
+//
+// 认证服务器被移除后，它名下已保存的账号无法再刷新令牌（对齐 HMCL
+// removeDanglingAuthlibInjectorAccounts 清理悬空账号）。被删账号里有当前选中项时，
+// 按「删除账号」的规则把选中状态交给剩余列表的第一个账号；没有匹配账号时不改动文件。
+func RemoveAuthlibAccountsForServer(dataDir, serverURL string) error {
+	accounts, err := load(dataDir)
+	if err != nil {
+		return err
+	}
+
+	out := make([]Account, 0, len(accounts))
+	removed := false
+	removedSelected := false
+	for _, acc := range accounts {
+		if acc.Type == TypeAuthlib && sameAuthServer(acc.AuthServer, serverURL) {
+			removed = true
+			if acc.Selected {
+				removedSelected = true
+			}
+			continue
+		}
+		out = append(out, acc)
+	}
+	if !removed {
+		return nil
+	}
+
+	if removedSelected {
+		for i := range out {
+			out[i].Selected = false
+		}
+		if len(out) > 0 {
+			out[0].Selected = true
+		}
+	}
+	return save(dataDir, out)
 }
 
 // Select 把指定 id 的账号设为唯一选中项。

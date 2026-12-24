@@ -21,6 +21,7 @@ import {
   javaPhaseLabel,
   normalizeGameManifest,
   type Account,
+  type AuthProfile,
   type AuthServer,
   type ContentItem,
   type ContentKind,
@@ -336,6 +337,15 @@ export const DEMO_MICROSOFT_LOGIN_MS = 1800;
 
 /** 演示里登录成功后新增的微软账号名。 */
 export const DEMO_MICROSOFT_ACCOUNT_NAME = "MiyinMC";
+
+/** 演示里外置登录选择角色时使用的 `ticket`。 */
+export const DEMO_AUTHLIB_TICKET = "demo-ticket";
+
+/** 演示里触发多角色选择的用户名（不区分大小写）。 */
+export const DEMO_AUTHLIB_MULTI_USER = "multi";
+
+/** 演示里多角色账号的候选角色名。 */
+export const DEMO_AUTHLIB_PROFILES = ["Alice", "Bob"];
 
 /** 演示用的整合包预览（`PreviewModpack`）。 */
 export function demoModpackPreview(): ModpackPreview {
@@ -1522,6 +1532,34 @@ export function createDemoApi(): LauncherApi {
   let microsoftProgressTimer: ReturnType<typeof setTimeout> | null = null;
   let authServers: AuthServer[] = demoAuthServers();
 
+  /** 等待选角色的外置登录会话（`ticket` → 服务器与候选角色）。 */
+  const authlibTickets = new Map<string, { serverUrl: string; profiles: AuthProfile[] }>();
+
+  /** 演示用外置登录凭据校验：服务器存在、用户名与密码非空。 */
+  function demoAuthlibServer(serverUrl: string): AuthServer {
+    const server = authServers.find((item) => item.url === serverUrl);
+    if (!server) throw new Error(t("demo.error.authServerRequired"));
+    return server;
+  }
+
+  /** 新建或更新外置账号；`uuid` 缺省时按离线规则生成。 */
+  function saveAuthlibAccount(
+    server: AuthServer,
+    name: string,
+    uuid: string = demoUuid(name),
+  ): Account {
+    const account: Account = {
+      id: "authlib:" + name.toLowerCase(),
+      type: "authlib",
+      name,
+      uuid,
+      access_token: "demo-access-token",
+      auth_server: server.url,
+    };
+    accounts = [...accounts.filter((item) => item.id !== account.id), account];
+    return account;
+  }
+
   function emitMicrosoftLogin(event: MicrosoftLoginEvent): void {
     for (const handler of microsoftLoginHandlers) handler(event);
   }
@@ -1810,25 +1848,58 @@ export function createDemoApi(): LauncherApi {
       const next = authServers.filter((item) => item.url !== url);
       if (next.length === authServers.length) throw new Error(t("demo.error.authServerMissing"));
       authServers = next;
+      for (const [ticket, pending] of [...authlibTickets]) {
+        if (pending.serverUrl === url) authlibTickets.delete(ticket);
+      }
+      accounts = accounts.filter(
+        (account) => !(account.type === "authlib" && account.auth_server === url),
+      );
+      if (!accounts.some((account) => account.id === settings.selected_account)) {
+        settings = { ...settings, selected_account: accounts[0]?.id ?? "" };
+      }
+      accounts = accounts.map((account) => ({ ...account, selected: isSelected(account) }));
       emitLog(t("demo.log.authServerRemoved", { url }));
     },
 
     async addAuthlibAccount(serverUrl: string, username: string, password: string) {
-      const server = authServers.find((item) => item.url === serverUrl);
-      if (!server) throw new Error(t("demo.error.authServerRequired"));
+      const server = demoAuthlibServer(serverUrl);
       const name = username.trim();
       if (!name) throw new Error(t("demo.error.usernameRequired"));
       if (!password) throw new Error(t("demo.error.passwordRequired"));
-      const account: Account = {
-        id: "authlib:" + name.toLowerCase(),
-        type: "authlib",
-        name,
-        uuid: demoUuid(name),
-        access_token: "demo-access-token",
-        auth_server: server.url,
-      };
-      accounts = [...accounts.filter((item) => item.id !== account.id), account];
+      const account = saveAuthlibAccount(server, name);
       emitLog(t("demo.log.authlibOk", { name }));
+      return { ...account, selected: isSelected(account) };
+    },
+
+    async beginAuthlibLogin(serverUrl: string, username: string, password: string) {
+      const server = demoAuthlibServer(serverUrl);
+      const name = username.trim();
+      if (!name) throw new Error(t("demo.error.usernameRequired"));
+      if (!password) throw new Error(t("demo.error.passwordRequired"));
+      // 演示用的多角色账号：返回选角会话，由 CompleteAuthlibLogin 收尾
+      if (name.toLowerCase() === DEMO_AUTHLIB_MULTI_USER) {
+        const profiles: AuthProfile[] = DEMO_AUTHLIB_PROFILES.map((profile) => ({
+          id: demoUuid(profile),
+          name: profile,
+        }));
+        authlibTickets.set(DEMO_AUTHLIB_TICKET, { serverUrl: server.url, profiles });
+        emitLog(t("demo.log.authlibSelect", { count: profiles.length }));
+        return { profiles: profiles.map((item) => ({ ...item })), ticket: DEMO_AUTHLIB_TICKET };
+      }
+      const account = saveAuthlibAccount(server, name);
+      emitLog(t("demo.log.authlibOk", { name }));
+      return { account: { ...account, selected: isSelected(account) }, profiles: [], ticket: undefined };
+    },
+
+    async completeAuthlibLogin(ticket: string, profileId: string) {
+      const pending = authlibTickets.get(ticket);
+      if (!pending) throw new Error(t("demo.error.authlibTicket"));
+      const profile = pending.profiles.find((item) => item.id === profileId);
+      if (!profile) throw new Error(t("demo.error.authlibProfile"));
+      const server = demoAuthlibServer(pending.serverUrl);
+      authlibTickets.delete(ticket);
+      const account = saveAuthlibAccount(server, profile.name, profile.id);
+      emitLog(t("demo.log.authlibOk", { name: account.name }));
       return { ...account, selected: isSelected(account) };
     },
 

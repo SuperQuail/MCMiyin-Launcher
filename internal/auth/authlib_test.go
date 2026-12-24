@@ -153,7 +153,7 @@ func TestAuthlibAuthenticate(t *testing.T) {
 	if account.Type != TypeAuthlib || account.AccessToken != "ygg-token" || account.Name != "Alex" {
 		t.Errorf("账号记录不符: %+v", account)
 	}
-	if account.UUID != "069a79f444e94726a5befca90e38aaf5" || account.ID != account.UUID {
+	if account.UUID != "069a79f4-44e9-4726-a5be-fca90e38aaf5" || account.ID != account.UUID {
 		t.Errorf("角色 UUID 不符: %+v", account)
 	}
 	if account.ClientToken != "client-token" || account.AuthServer != server.URL+"/" {

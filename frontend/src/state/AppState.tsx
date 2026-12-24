@@ -32,6 +32,7 @@ import {
   FIXED_THEME,
   defaultSettings,
   type Account,
+  type AuthlibLoginResult,
   type AuthServer,
   type ContentSearchRequest,
   type ContentSearchResult,
@@ -162,6 +163,17 @@ export interface AppStateValue {
   removeAuthServer: (url: string) => Promise<void>;
   /** 外置登录：成功时刷新并选中新账号；失败抛出（弹窗内展示错误）。 */
   addAuthlibAccount: (serverUrl: string, username: string, password: string) => Promise<Account>;
+  /**
+   * 外置登录第一步：已直接拿到账号时刷新并选中；返回 `ticket` 与候选角色时原样透传，
+   * 由弹窗让用户选角色后再调 {@link completeAuthlibLogin}。
+   */
+  beginAuthlibLogin: (
+    serverUrl: string,
+    username: string,
+    password: string,
+  ) => Promise<AuthlibLoginResult>;
+  /** 外置登录第二步：用 `ticket` 与选中的角色完成登录，成功后刷新并选中账号。 */
+  completeAuthlibLogin: (ticket: string, profileId: string) => Promise<Account>;
 
   /** 打开文件选择框选择整合包文件；取消返回空串。 */
   pickModpackFile: () => Promise<string>;
@@ -475,9 +487,13 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       const [nextInstances, nextAccounts] = await Promise.all([api.listInstances(), api.listAccounts()]);
       setInstances(nextInstances ?? []);
       setAccounts(nextAccounts ?? []);
-      // 后端在扫描实际实例后会按 .minecraft/versions 校正选中项并写回配置，这里同步回来。
+      // 后端在扫描实际实例后会按 .minecraft/versions 校正选中项并写回配置；
+      // 账号或认证服务器被移除时也可能改写选中账号，这里一并同步回来。
       const nextSettings = await api.getSettings();
-      if (nextSettings.selected_instance !== settingsRef.current.selected_instance) {
+      if (
+        nextSettings.selected_instance !== settingsRef.current.selected_instance ||
+        nextSettings.selected_account !== settingsRef.current.selected_account
+      ) {
         applySettings(nextSettings);
       }
     } catch (error) {
@@ -1414,17 +1430,50 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
 
   const listAuthServers = useCallback(() => api.listAuthServers(), []);
   const addAuthServer = useCallback((url: string) => api.addAuthServer(url), []);
-  const removeAuthServer = useCallback((url: string) => api.removeAuthServer(url), []);
 
-  const addAuthlibAccount = useCallback(
-    async (serverUrl: string, username: string, password: string): Promise<Account> => {
-      const account = await api.addAuthlibAccount(serverUrl, username, password);
+  /** 删除认证服务器后后端会一并清理该服的外置账号，重新读取账号与选中项。 */
+  const removeAuthServer = useCallback(
+    async (url: string) => {
+      await api.removeAuthServer(url);
+      await refresh();
+    },
+    [refresh],
+  );
+
+  /** 外置账号登录完成后的收尾：刷新列表、选中新账号并提示。 */
+  const finishAuthlibLogin = useCallback(
+    async (account: Account): Promise<Account> => {
       setAccounts(await api.listAccounts());
       await selectAccount(account.id);
       notify("success", t("notify.authlibAdded", { name: account.name }));
       return account;
     },
     [notify, selectAccount],
+  );
+
+  const addAuthlibAccount = useCallback(
+    async (serverUrl: string, username: string, password: string): Promise<Account> =>
+      finishAuthlibLogin(await api.addAuthlibAccount(serverUrl, username, password)),
+    [finishAuthlibLogin],
+  );
+
+  const beginAuthlibLogin = useCallback(
+    async (
+      serverUrl: string,
+      username: string,
+      password: string,
+    ): Promise<AuthlibLoginResult> => {
+      const result = await api.beginAuthlibLogin(serverUrl, username, password);
+      if (result.account) await finishAuthlibLogin(result.account);
+      return result;
+    },
+    [finishAuthlibLogin],
+  );
+
+  const completeAuthlibLogin = useCallback(
+    async (ticket: string, profileId: string): Promise<Account> =>
+      finishAuthlibLogin(await api.completeAuthlibLogin(ticket, profileId)),
+    [finishAuthlibLogin],
   );
 
   // 微软登录的结果由后端推送：弹窗关掉之后才到达也要刷新账号并选中
@@ -1571,6 +1620,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       addAuthServer,
       removeAuthServer,
       addAuthlibAccount,
+      beginAuthlibLogin,
+      completeAuthlibLogin,
       pickModpackFile,
       previewModpack,
       importModpack,
@@ -1661,6 +1712,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       addAuthServer,
       removeAuthServer,
       addAuthlibAccount,
+      beginAuthlibLogin,
+      completeAuthlibLogin,
       pickModpackFile,
       previewModpack,
       importModpack,
