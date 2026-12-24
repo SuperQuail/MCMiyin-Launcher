@@ -129,6 +129,7 @@ export const app = {
   "notify.deleteAccountFailed": "Failed to delete the account: {error}",
   "notify.cancelMicrosoftFailed": "Failed to cancel Microsoft login: {error}",
   "notify.openUrlFailed": "Failed to open the link: {error}",
+  "notify.copyFailed": "Copy failed",
   "notify.authlibAdded": "Authlib account added: {name}",
   "notify.microsoftAdded": "Microsoft account added: {name}",
   "notify.loadAccountsFailed": "Failed to load accounts: {error}",

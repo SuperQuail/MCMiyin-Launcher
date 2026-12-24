@@ -32,6 +32,7 @@ import {
   normalizeLoaders,
   normalizeMicrosoftLogin,
   normalizeMicrosoftLoginEvent,
+  normalizeMicrosoftLoginProgress,
   normalizeModpackPreview,
   normalizeNBTFiles,
   normalizeNBTNode,
@@ -64,6 +65,8 @@ import {
   type LoaderOption,
   type MicrosoftLogin,
   type MicrosoftLoginEvent,
+  type MicrosoftLoginFlow,
+  type MicrosoftLoginProgress,
   type ModpackPreview,
   type NBTFileEntry,
   type NBTNode,
@@ -108,6 +111,7 @@ export const INSTALL_ERROR_EVENT = "install:error";
 export const INSTALL_CANCELED_EVENT = "install:canceled";
 export const DOWNLOAD_UPDATE_EVENT = "download:update";
 export const MICROSOFT_LOGIN_EVENT = "auth:microsoft-login";
+export const MICROSOFT_PROGRESS_EVENT = "auth:microsoft-progress";
 export const LAUNCH_PROGRESS_EVENT = "launch:progress";
 export const LAUNCH_LOG_EVENT = "launch:log";
 export const LAUNCH_DONE_EVENT = "launch:done";
@@ -196,8 +200,8 @@ function createDesktopApi(): LauncherApi {
 
     selectAccount: (id) => call<void>("SelectAccount", id),
 
-    async startMicrosoftLogin(): Promise<MicrosoftLogin> {
-      return normalizeMicrosoftLogin(await call("StartMicrosoftLogin"));
+    async startMicrosoftLogin(flow: MicrosoftLoginFlow): Promise<MicrosoftLogin> {
+      return normalizeMicrosoftLogin(await call("StartMicrosoftLogin", flow));
     },
 
     cancelMicrosoftLogin: () => call<void>("CancelMicrosoftLogin"),
@@ -403,6 +407,10 @@ function createDesktopApi(): LauncherApi {
 
     onMicrosoftLogin: eventChannel<MicrosoftLoginEvent>(MICROSOFT_LOGIN_EVENT, (payload) =>
       normalizeMicrosoftLoginEvent(payload),
+    ),
+
+    onMicrosoftProgress: eventChannel<MicrosoftLoginProgress>(MICROSOFT_PROGRESS_EVENT, (payload) =>
+      normalizeMicrosoftLoginProgress(payload),
     ),
 
     onLaunchProgress: eventChannel<LaunchProgress>(LAUNCH_PROGRESS_EVENT, (payload) =>

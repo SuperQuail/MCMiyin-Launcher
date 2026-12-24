@@ -1031,8 +1031,6 @@ export interface Settings {
   selected_instance: string;
   /** 选中账号的 id；没选时为空串。 */
   selected_account: string;
-  /** 微软登录使用的客户端 ID（Azure 应用的公开客户端）。 */
-  microsoft_client_id: string;
   network: NetworkSettings;
   /** 多线程下载器设置。 */
   download: DownloadSettings;
@@ -1076,32 +1074,67 @@ export interface Account {
   client_token?: string;
 }
 
-/** 微软设备码登录的会话信息（`StartMicrosoftLogin` 的结果）。 */
+/** 微软登录流程：`browser` 在系统浏览器完成授权，`device` 用二维码与用户码。 */
+export type MicrosoftLoginFlow = "browser" | "device";
+
+/** 一次微软登录会话（`StartMicrosoftLogin` 的结果）。 */
 export interface MicrosoftLogin {
-  device_code: string;
-  /** 用户在登录页面填写的验证码。 */
-  user_code: string;
-  /** 登录页面地址。 */
-  verification_uri: string;
-  /** 后端轮询间隔（秒）。 */
-  interval: number;
-  /** 会话有效期（秒）。 */
-  expires_in: number;
+  /** 本次会话使用的流程。 */
+  flow: MicrosoftLoginFlow;
+  /** 授权页地址（`browser`）或验证页地址（`device`）。 */
+  url: string;
+  /** 用户在验证页填写的用户码（`device`）。 */
+  user_code?: string;
+  /** 验证页地址（`device`）。 */
+  verification_uri?: string;
+  /** 二维码内容（`device`）。 */
+  qr_data?: string;
+  /** 会话有效期（秒，`device`）。 */
+  expires_in?: number;
+  /** 后端轮询间隔（秒，`device`）。 */
+  interval?: number;
 }
 
 /** 微软登录会话归一化。 */
 export function normalizeMicrosoftLogin(raw: unknown): MicrosoftLogin {
   const value = (raw ?? {}) as Partial<MicrosoftLogin>;
-  const number = (input: unknown): number => {
+  const number = (input: unknown): number | undefined => {
     const parsed = Number(input);
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
   };
+  const text = (input: unknown): string | undefined => {
+    const result = String(input ?? "");
+    return result === "" ? undefined : result;
+  };
+  const verificationUri = text(value.verification_uri);
   return {
-    device_code: String(value.device_code ?? ""),
-    user_code: String(value.user_code ?? ""),
-    verification_uri: String(value.verification_uri ?? ""),
-    interval: number(value.interval),
+    flow: value.flow === "device" ? "device" : "browser",
+    url: String(value.url ?? verificationUri ?? ""),
+    user_code: text(value.user_code),
+    verification_uri: verificationUri,
+    qr_data: text(value.qr_data),
     expires_in: number(value.expires_in),
+    interval: number(value.interval),
+  };
+}
+
+/** `auth:microsoft-progress` 的阶段：授权已完成，后端正在换取账号。 */
+export type MicrosoftLoginStage = "device-authorized" | "browser-authorized";
+
+/** `auth:microsoft-progress` 的载荷：登录流程的中间进度。 */
+export interface MicrosoftLoginProgress {
+  flow: MicrosoftLoginFlow;
+  /** 未知阶段归一化为空串。 */
+  stage: MicrosoftLoginStage | "";
+}
+
+/** 微软登录进度归一化。 */
+export function normalizeMicrosoftLoginProgress(raw: unknown): MicrosoftLoginProgress {
+  const value = (raw ?? {}) as { flow?: unknown; stage?: unknown };
+  const stage = value.stage === "device-authorized" || value.stage === "browser-authorized" ? value.stage : "";
+  return {
+    flow: value.flow === "device" ? "device" : "browser",
+    stage,
   };
 }
 
@@ -1378,12 +1411,12 @@ export interface LauncherApi {
   selectAccount(id: string): Promise<void>;
 
   /**
-   * 开始微软设备码登录：返回验证码与登录页面地址。
+   * 开始微软登录：`browser` 返回授权页地址，`device` 返回用户码与二维码内容。
    *
-   * 后端在后台轮询登录结果，完成后推送 `auth:microsoft-login` 并保存、选中账号。
-   * 未配置客户端 ID 等情况会 reject。
+   * 后端在后台完成授权与换取账号，中途推送 `auth:microsoft-progress`，
+   * 最终推送 `auth:microsoft-login` 并保存、选中账号。会话启动失败会 reject。
    */
-  startMicrosoftLogin(): Promise<MicrosoftLogin>;
+  startMicrosoftLogin(flow: MicrosoftLoginFlow): Promise<MicrosoftLogin>;
   /** 取消正在等待的微软登录会话。 */
   cancelMicrosoftLogin(): Promise<void>;
   /** 用系统浏览器打开外部链接（只接受 http / https）。 */
@@ -1547,6 +1580,8 @@ export interface LauncherApi {
   onDownloadUpdate(handler: (task: DownloadTask) => void): () => void;
   /** 订阅微软登录结果；返回退订函数。 */
   onMicrosoftLogin(handler: (event: MicrosoftLoginEvent) => void): () => void;
+  /** 订阅微软登录进度（授权已完成）；返回退订函数。 */
+  onMicrosoftProgress(handler: (event: MicrosoftLoginProgress) => void): () => void;
   /** 订阅启动前补全游戏文件的进度；返回退订函数。 */
   onLaunchProgress(handler: (event: LaunchProgress) => void): () => void;
   /** 订阅游戏日志；返回退订函数。 */
@@ -1584,7 +1619,6 @@ export function defaultSettings(): Settings {
     jvm_args: [],
     selected_instance: "",
     selected_account: "",
-    microsoft_client_id: "",
     network: {
       proxy_mode: "auto",
       proxy_url: null,
@@ -1620,7 +1654,6 @@ export function normalizeSettings(raw: unknown): Settings {
       : base.jvm_args,
     selected_instance: value.selected_instance ?? base.selected_instance,
     selected_account: value.selected_account ?? base.selected_account,
-    microsoft_client_id: value.microsoft_client_id ?? base.microsoft_client_id,
     network: {
       proxy_mode: normalizeProxyMode(value.network?.proxy_mode),
       proxy_url: value.network?.proxy_url ?? null,

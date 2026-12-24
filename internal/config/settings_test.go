@@ -228,6 +228,31 @@ func TestLoadUnknownFieldsAreIgnored(t *testing.T) {
 	}
 }
 
+// TestLoadIgnoresRemovedMicrosoftClientID 断言旧配置里的 microsoft_client_id 读取时忽略，
+// 再次保存后不再写出（微软登录使用内置的公共客户端 ID）。
+func TestLoadIgnoresRemovedMicrosoftClientID(t *testing.T) {
+	dir := t.TempDir()
+	writeRaw(t, dir, `{"theme":"light","microsoft_client_id":"legacy-id"}`)
+
+	got, err := Load(dir)
+	if err != nil {
+		t.Fatalf("旧字段不该导致失败: %v", err)
+	}
+	if got.Theme != "light" {
+		t.Errorf("Theme = %q，期望 light", got.Theme)
+	}
+	if err := Save(dir, got); err != nil {
+		t.Fatalf("保存失败: %v", err)
+	}
+	data, err := os.ReadFile(SettingsPath(dir))
+	if err != nil {
+		t.Fatalf("读取保存后的配置失败: %v", err)
+	}
+	if strings.Contains(string(data), "microsoft_client_id") {
+		t.Errorf("保存后的配置不应包含 microsoft_client_id: %s", data)
+	}
+}
+
 func TestSaveRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 

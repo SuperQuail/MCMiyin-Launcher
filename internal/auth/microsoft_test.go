@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -20,14 +22,36 @@ type microsoftStub struct {
 	xerr int64
 	// noProfile 为 true 时 Minecraft 档案接口返回 404。
 	noProfile bool
+	// noLicense 为 true 时拥有权接口返回 404。
+	noLicense bool
 	// refreshExpired 为 true 时刷新令牌接口返回 invalid_grant。
 	refreshExpired bool
+	// authExpired 为 true 时授权码换令牌接口返回 AADSTS70000。
+	authExpired bool
 
 	// 记录收到的请求，供断言。
 	lastXboxRps    string
 	lastIdentity   string
 	lastProfileKey string
 	tokenCalls     atomic.Int32
+	xboxCalls      atomic.Int32
+
+	mu       sync.Mutex
+	authForm url.Values
+}
+
+// lastAuthForm 返回最近一次授权码换令牌请求的表单（副本）。
+func (s *microsoftStub) lastAuthForm() url.Values {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.authForm == nil {
+		return nil
+	}
+	clone := url.Values{}
+	for k, v := range s.authForm {
+		clone[k] = append([]string(nil), v...)
+	}
+	return clone
 }
 
 // newMicrosoftStub 启动假服务并返回它的客户端。
@@ -48,6 +72,26 @@ func newMicrosoftStub(t *testing.T) (*microsoftStub, *MicrosoftClient) {
 			"verification_uri": "https://example.test/device",
 			"interval":         1,
 			"expires_in":       900,
+		})
+	})
+
+	mux.HandleFunc("/livetoken", func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		stub.mu.Lock()
+		stub.authForm = r.PostForm
+		stub.mu.Unlock()
+		if stub.authExpired {
+			w.WriteHeader(http.StatusBadRequest)
+			writeJSON(w, map[string]any{
+				"error":             "invalid_grant",
+				"error_description": "AADSTS70000: The provided value for the 'code' is not valid.",
+			})
+			return
+		}
+		writeJSON(w, map[string]any{
+			"access_token":  "ms-access-code",
+			"refresh_token": "ms-refresh-code",
+			"expires_in":    3600,
 		})
 	})
 
@@ -83,6 +127,7 @@ func newMicrosoftStub(t *testing.T) (*microsoftStub, *MicrosoftClient) {
 	})
 
 	mux.HandleFunc("/user/authenticate", func(w http.ResponseWriter, r *http.Request) {
+		stub.xboxCalls.Add(1)
 		var payload struct {
 			Properties struct {
 				RpsTicket string `json:"RpsTicket"`
@@ -117,6 +162,14 @@ func newMicrosoftStub(t *testing.T) (*microsoftStub, *MicrosoftClient) {
 		writeJSON(w, map[string]any{"access_token": "mc-token", "expires_in": 86400})
 	})
 
+	mux.HandleFunc("/entitlements/mcstore", func(w http.ResponseWriter, r *http.Request) {
+		if stub.noLicense {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		writeJSON(w, map[string]any{"items": []map[string]string{{"name": "game_minecraft"}}})
+	})
+
 	mux.HandleFunc("/minecraft/profile", func(w http.ResponseWriter, r *http.Request) {
 		stub.lastProfileKey = r.Header.Get("Authorization")
 		if stub.noProfile {
@@ -132,12 +185,15 @@ func newMicrosoftStub(t *testing.T) (*microsoftStub, *MicrosoftClient) {
 	client := NewMicrosoftClient(stub.server.Client())
 	client.ClientID = "client-id"
 	client.Endpoints = MicrosoftEndpoints{
-		DeviceCode:       stub.server.URL + "/devicecode",
-		Token:            stub.server.URL + "/token",
-		XboxLive:         stub.server.URL + "/user/authenticate",
-		XSTS:             stub.server.URL + "/xsts/authorize",
-		MinecraftLogin:   stub.server.URL + "/login_with_xbox",
-		MinecraftProfile: stub.server.URL + "/minecraft/profile",
+		Authorize:             stub.server.URL + "/oauth20_authorize.srf",
+		LiveToken:             stub.server.URL + "/livetoken",
+		DeviceCode:            stub.server.URL + "/devicecode",
+		Token:                 stub.server.URL + "/token",
+		XboxLive:              stub.server.URL + "/user/authenticate",
+		XSTS:                  stub.server.URL + "/xsts/authorize",
+		MinecraftLogin:        stub.server.URL + "/login_with_xbox",
+		MinecraftEntitlements: stub.server.URL + "/entitlements/mcstore",
+		MinecraftProfile:      stub.server.URL + "/minecraft/profile",
 	}
 	client.intervalUnit = time.Millisecond
 	return stub, client
@@ -149,12 +205,26 @@ func writeJSON(w http.ResponseWriter, payload any) {
 	_ = json.NewEncoder(w).Encode(payload)
 }
 
-// TestMicrosoftDeviceCodeRequiresClientID 断言未配置客户端 ID 时不能开始登录。
-func TestMicrosoftDeviceCodeRequiresClientID(t *testing.T) {
-	client := NewMicrosoftClient(nil)
-	if _, err := client.StartDeviceCode(context.Background()); err == nil ||
-		!strings.Contains(err.Error(), "未配置微软登录客户端 ID") {
-		t.Fatalf("缺少客户端 ID 时应报错，实际: %v", err)
+// TestMicrosoftDefaultClientID 断言未显式配置客户端 ID 时使用内置的公共客户端 ID。
+func TestMicrosoftDefaultClientID(t *testing.T) {
+	stub, client := newMicrosoftStub(t)
+	stub.pending.Store(0)
+	client.ClientID = ""
+
+	if _, err := client.StartDeviceCode(context.Background()); err != nil {
+		t.Fatalf("按内置客户端 ID 申请设备码失败: %v", err)
+	}
+	if _, err := client.Refresh(context.Background(), "ms-refresh"); err != nil {
+		t.Fatalf("按内置客户端 ID 刷新令牌失败: %v", err)
+	}
+	if got := client.effectiveClientID(); got != DefaultMicrosoftClientID {
+		t.Fatalf("默认客户端 ID = %q，期望内置常量", got)
+	}
+
+	// 显式配置的客户端 ID 优先。
+	client.ClientID = "custom-id"
+	if got := client.effectiveClientID(); got != "custom-id" {
+		t.Fatalf("显式客户端 ID 未生效: %q", got)
 	}
 }
 
@@ -211,9 +281,13 @@ func TestMicrosoftXErrMessage(t *testing.T) {
 		code int64
 		want string
 	}{
-		{xerrMissingXboxAccount, "没有 Xbox 账户"},
+		{xerrMissingXboxAccount, "创建游戏档案"},
 		{xerrAddFamily, "家庭组"},
 		{xerrBanned, "封禁"},
+		{xerrCountryUnavailable, "不支持 Xbox Live"},
+		{xerrMinorVerification, "成年验证"},
+		{xerrMinorVerification2, "成年验证"},
+		{2148916299, "未知错误（错误码 2148916299）"},
 	}
 	for _, tc := range cases {
 		stub, client := newMicrosoftStub(t)
@@ -238,8 +312,21 @@ func TestMicrosoftNoProfile(t *testing.T) {
 	stub.noProfile = true
 
 	if _, err := client.Authenticate(context.Background(), "ms-access", "ms-refresh"); err == nil ||
-		!strings.Contains(err.Error(), "没有 Minecraft Java 版档案") {
+		!strings.Contains(err.Error(), "尚未创建游戏档案") {
 		t.Fatalf("没有档案时应报错，实际: %v", err)
+	}
+}
+
+// TestMicrosoftNoLicense 断言拥有权检查失败时给出可操作的中文提示。
+func TestMicrosoftNoLicense(t *testing.T) {
+	stub, client := newMicrosoftStub(t)
+	stub.pending.Store(0)
+	stub.noLicense = true
+
+	if _, err := client.Authenticate(context.Background(), "ms-access", "ms-refresh"); err == nil ||
+		!strings.Contains(err.Error(), "未找到 Minecraft 购买记录") ||
+		!strings.Contains(err.Error(), "HTTP 404") {
+		t.Fatalf("没有购买记录时应报错，实际: %v", err)
 	}
 }
 
@@ -296,5 +383,97 @@ func TestMicrosoftRefreshWithoutToken(t *testing.T) {
 	if _, err := client.Refresh(context.Background(), ""); err == nil ||
 		!strings.Contains(err.Error(), "请重新登录") {
 		t.Fatalf("缺少 refresh_token 时应提示重新登录，实际: %v", err)
+	}
+}
+
+// TestMicrosoftDeviceLoginOnAuthorized 断言拿到微软令牌后、进入 Xbox Live 认证链前
+// 调用授权完成回调。
+func TestMicrosoftDeviceLoginOnAuthorized(t *testing.T) {
+	stub, client := newMicrosoftStub(t)
+	stub.pending.Store(0)
+
+	code, err := client.StartDeviceCode(context.Background())
+	if err != nil {
+		t.Fatalf("StartDeviceCode 失败: %v", err)
+	}
+	authorized := false
+	session, err := client.WaitForDeviceLogin(context.Background(), code, func() {
+		authorized = true
+		if calls := stub.xboxCalls.Load(); calls != 0 {
+			t.Errorf("授权完成回调应在 Xbox Live 认证之前调用，此时已调用 %d 次", calls)
+		}
+	})
+	if err != nil {
+		t.Fatalf("WaitForDeviceLogin 失败: %v", err)
+	}
+	if !authorized {
+		t.Fatal("未调用授权完成回调")
+	}
+	if session.AccessToken != "mc-token" {
+		t.Errorf("Minecraft 令牌 = %q", session.AccessToken)
+	}
+}
+
+// TestMicrosoftDeviceLoginTimeout 断言等待超过设备码有效期时按过期处理。
+func TestMicrosoftDeviceLoginTimeout(t *testing.T) {
+	stub, client := newMicrosoftStub(t)
+	stub.pending.Store(1 << 20) // 一直 pending
+	client.intervalUnit = time.Millisecond
+	client.expiryUnit = time.Millisecond
+
+	code := DeviceCode{DeviceCode: "device-1", UserCode: "ABCD-1234", Interval: 1, ExpiresIn: 3}
+	start := time.Now()
+	if _, err := client.WaitForLogin(context.Background(), code); err == nil ||
+		!strings.Contains(err.Error(), "已过期") {
+		t.Fatalf("超时后应报过期，实际: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Errorf("超时判断过久: %s", elapsed)
+	}
+}
+
+// TestMicrosoftDeviceScanURL 断言验证页是通用链接页时二维码地址带上用户码。
+func TestMicrosoftDeviceScanURL(t *testing.T) {
+	link := DeviceCode{UserCode: "ABCD-1234", VerificationURI: "https://www.microsoft.com/link"}
+	if got := link.ScanURL(); got != "https://www.microsoft.com/link?otc=ABCD-1234" {
+		t.Errorf("通用链接页的扫码地址 = %q", got)
+	}
+	other := DeviceCode{UserCode: "ABCD-1234", VerificationURI: "https://example.test/device"}
+	if got := other.ScanURL(); got != "https://example.test/device" {
+		t.Errorf("其它验证页的扫码地址 = %q", got)
+	}
+}
+
+// TestMicrosoftDefaultEndpoints 断言默认接口地址齐全且都是官方的 https 地址，
+// 内置客户端 ID 形态正确。
+func TestMicrosoftDefaultEndpoints(t *testing.T) {
+	endpoints := DefaultMicrosoftEndpoints()
+	values := map[string]string{
+		"Authorize":             endpoints.Authorize,
+		"LiveToken":             endpoints.LiveToken,
+		"DeviceCode":            endpoints.DeviceCode,
+		"Token":                 endpoints.Token,
+		"XboxLive":              endpoints.XboxLive,
+		"XSTS":                  endpoints.XSTS,
+		"MinecraftLogin":        endpoints.MinecraftLogin,
+		"MinecraftEntitlements": endpoints.MinecraftEntitlements,
+		"MinecraftProfile":      endpoints.MinecraftProfile,
+	}
+	for name, value := range values {
+		if !strings.HasPrefix(value, "https://") {
+			t.Errorf("%s = %q，期望 https 地址", name, value)
+		}
+	}
+	if want := "https://login.live.com/oauth20_authorize.srf"; endpoints.Authorize != want {
+		t.Errorf("Authorize = %q，期望 %q", endpoints.Authorize, want)
+	}
+	if want := "https://login.live.com/oauth20_token.srf"; endpoints.LiveToken != want {
+		t.Errorf("LiveToken = %q，期望 %q", endpoints.LiveToken, want)
+	}
+	if want := "https://api.minecraftservices.com/entitlements/mcstore"; endpoints.MinecraftEntitlements != want {
+		t.Errorf("MinecraftEntitlements = %q，期望 %q", endpoints.MinecraftEntitlements, want)
+	}
+	if len(DefaultMicrosoftClientID) != 36 {
+		t.Errorf("内置客户端 ID 形态不符: %q", DefaultMicrosoftClientID)
 	}
 }

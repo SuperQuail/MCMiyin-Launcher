@@ -129,6 +129,7 @@ export const app = {
   "notify.deleteAccountFailed": "删除账号失败：{error}",
   "notify.cancelMicrosoftFailed": "取消微软登录失败：{error}",
   "notify.openUrlFailed": "打开链接失败：{error}",
+  "notify.copyFailed": "复制失败",
   "notify.authlibAdded": "已添加外置账号：{name}",
   "notify.microsoftAdded": "已添加微软账号：{name}",
   "notify.loadAccountsFailed": "读取账号列表失败：{error}",

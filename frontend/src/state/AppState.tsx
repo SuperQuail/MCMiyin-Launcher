@@ -46,6 +46,7 @@ import {
   type JavaRuntime,
   type LaunchDone,
   type MicrosoftLogin,
+  type MicrosoftLoginFlow,
   type ModpackPreview,
   type Settings,
   type Staged,
@@ -149,8 +150,8 @@ export interface AppStateValue {
   addOfflineAccount: (name: string) => Promise<void>;
   removeAccount: (id: string) => Promise<void>;
 
-  /** 开始微软设备码登录；未配置客户端 ID 等情况会抛出。 */
-  startMicrosoftLogin: () => Promise<MicrosoftLogin>;
+  /** 开始微软登录（`browser` 或 `device` 流程）；会话启动失败会抛出。 */
+  startMicrosoftLogin: (flow: MicrosoftLoginFlow) => Promise<MicrosoftLogin>;
   /** 取消正在等待的微软登录会话。 */
   cancelMicrosoftLogin: () => Promise<void>;
   /** 用系统浏览器打开外部链接。 */
@@ -1388,7 +1389,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     [notify, patchSettings],
   );
 
-  const startMicrosoftLogin = useCallback(() => api.startMicrosoftLogin(), []);
+  const startMicrosoftLogin = useCallback((flow: MicrosoftLoginFlow) => api.startMicrosoftLogin(flow), []);
 
   const cancelMicrosoftLogin = useCallback(async () => {
     try {

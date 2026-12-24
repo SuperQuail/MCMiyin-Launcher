@@ -141,7 +141,12 @@
   font-size: 13px;
 }
 
-/* ---------- 微软设备码登录弹窗 ---------- */
+/* ---------- 微软登录弹窗 ---------- */
+
+/* 设备代码流程是左右两列，卡片比默认弹窗宽一些 */
+.sheet__card.mslogin-sheet {
+  width: min(520px, 92vw);
+}
 
 .mslogin-sheet .sheet__body {
   display: flex;
@@ -152,7 +157,36 @@
 .mslogin__hint {
   margin: 0;
   font-size: 13px;
+  line-height: 1.6;
   color: var(--on-surface-variant);
+  overflow-wrap: anywhere;
+}
+
+/* 提示句里嵌的外链按钮：贴住文字基线，不占整行 */
+.mslogin__hint .btn {
+  height: auto;
+  padding: 0 4px;
+  font-size: 13px;
+  vertical-align: baseline;
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+/* 授权链接：单行显示，超出宽度由上层截断（title 给出完整地址） */
+.mslogin__link {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--glass-input);
+  box-shadow: var(--glass-highlight-soft);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: 12px;
+  color: var(--on-surface-variant);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: text;
 }
 
 /* 验证码：等宽大字、可选中，方便抄到浏览器里 */
@@ -167,14 +201,6 @@
   font-weight: 700;
   letter-spacing: 0.12em;
   text-align: center;
-  user-select: text;
-  overflow-wrap: anywhere;
-}
-
-.mslogin__uri {
-  margin: 0;
-  font-size: 12.5px;
-  color: var(--on-surface-variant);
   user-select: text;
   overflow-wrap: anywhere;
 }
@@ -194,8 +220,52 @@
   color: var(--on-surface-variant);
 }
 
-.mslogin__actions {
+/* 设备代码流程：左二维码、右提示与用户码（对齐 HMCL 的左右两列） */
+.mslogin__device {
+  display: grid;
+  grid-template-columns: 176px minmax(0, 1fr);
+  align-items: center;
+  gap: 18px;
+}
+
+/* 二维码用浅底深码，深色主题下也扫得出来 */
+.mslogin__qr {
+  display: grid;
+  place-items: center;
+  padding: 6px;
+  border-radius: var(--radius-sm);
+  background: #f6f7fb;
+}
+
+.mslogin__qr-code {
+  display: block;
+  width: 164px;
+  height: 164px;
+  fill: #11141c;
+  shape-rendering: crispEdges;
+}
+
+.mslogin__device-text {
   display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+/* 底部外链与流程切换：一组文字按钮 */
+.mslogin__links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--glass-line);
+}
+
+.mslogin__links .btn {
+  height: 26px;
+  padding: 0 6px;
+  font-size: 12.5px;
 }
 
 .mslogin__error {

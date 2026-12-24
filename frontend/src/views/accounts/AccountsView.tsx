@@ -16,7 +16,7 @@ type LoginSheet = "microsoft" | "authlib" | null;
 /**
  * 账号页（对齐 HMCL `AccountListPage` 的「添加账户」）。
  *
- * 三种登录方式：离线账号（`AddOfflineAccount`）、微软账号（设备码登录）、
+ * 三种登录方式：离线账号（`AddOfflineAccount`）、微软账号（浏览器登录或设备代码）、
  * 外置登录（authlib-injector）。列表里可切换当前账号与删除账号。
  */
 export function AccountsView() {

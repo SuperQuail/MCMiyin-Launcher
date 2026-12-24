@@ -50,13 +50,24 @@ type App struct {
 	installCancel context.CancelFunc
 	installDone   chan struct{}
 
-	// microsoftMu 保护微软登录的取消函数：取消后轮询立即结束且不发送结果事件。
+	// microsoftMu 保护当前微软登录任务：取消后轮询立即结束且不发送结果事件。
 	microsoftMu     sync.Mutex
-	microsoftCancel context.CancelFunc
+	microsoftCancel *microsoftLoginTask
+
+	// microsoftNewClient 构造微软登录客户端；nil 时用 auth.NewMicrosoftClient。
+	microsoftNewClient func(*http.Client) *auth.MicrosoftClient
+
+	// emitHook 是测试用的发送钩子；非 nil 时 emit 改由它记录事件。
+	emitHook func(name string, payload any)
 
 	// launches 保存每个实例的启动会话（运行中或最近一次）与它的日志环形缓冲。
 	launchesMu sync.Mutex
 	launches   map[string]*launchEntry
+}
+
+// microsoftLoginTask 是一次微软登录的取消句柄。
+type microsoftLoginTask struct {
+	cancel context.CancelFunc
 }
 
 // NewApp 构造应用对象，供 main.go 在 wails.Run 前调用。
@@ -113,6 +124,10 @@ func (a *App) startup(ctx context.Context) {
 
 // emit 向前端发送事件；窗口尚未就绪时忽略。
 func (a *App) emit(name string, payload any) {
+	if a.emitHook != nil {
+		a.emitHook(name, payload)
+		return
+	}
 	if a.ctx == nil {
 		return
 	}
@@ -164,11 +179,13 @@ func httpClientFor(n config.Network) *http.Client {
 	return &http.Client{Transport: &http.Transport{Proxy: proxyFunc(n)}}
 }
 
-// microsoftClient 构造微软登录客户端（使用设置里的客户端 ID）。
-func (a *App) microsoftClient(clientID string) *auth.MicrosoftClient {
-	client := auth.NewMicrosoftClient(httpClientFor(a.GetSettings().Network))
-	client.ClientID = strings.TrimSpace(clientID)
-	return client
+// microsoftClient 构造微软登录客户端（使用内置的公共客户端 ID，走网络代理设置）。
+func (a *App) microsoftClient() *auth.MicrosoftClient {
+	httpClient := httpClientFor(a.GetSettings().Network)
+	if a.microsoftNewClient != nil {
+		return a.microsoftNewClient(httpClient)
+	}
+	return auth.NewMicrosoftClient(httpClient)
 }
 
 // authlibClient 构造 authlib-injector 客户端（认证服务器与注入器下载都走代理设置，
@@ -562,14 +579,24 @@ func (a *App) SelectAccount(id string) error {
 	return nil
 }
 
-// MicrosoftLogin 是微软设备码登录的展示信息：用户在浏览器打开 VerificationURI
-// 输入 UserCode 完成授权，启动器按 Interval 轮询登录结果。
+// 微软登录方式（StartMicrosoftLogin 的 flow 参数）。
+const (
+	microsoftFlowBrowser = "browser"
+	microsoftFlowDevice  = "device"
+)
+
+// MicrosoftLogin 是微软账号登录的展示信息。
+//
+// Flow 为 browser 时用户在浏览器打开 URL 完成授权；为 device 时用户在 VerificationURI
+// 输入 UserCode，或扫码打开 QRData，启动器按 Interval 轮询登录结果。
 type MicrosoftLogin struct {
-	DeviceCode      string `json:"device_code"`
-	UserCode        string `json:"user_code"`
-	VerificationURI string `json:"verification_uri"`
-	Interval        int    `json:"interval"`
-	ExpiresIn       int    `json:"expires_in"`
+	Flow            string `json:"flow"`                       // browser | device
+	URL             string `json:"url"`                        // browser：授权页地址；device：验证页地址
+	UserCode        string `json:"user_code,omitempty"`        // device：用户码
+	VerificationURI string `json:"verification_uri,omitempty"` // device：验证页地址
+	QRData          string `json:"qr_data,omitempty"`          // device：二维码内容
+	ExpiresIn       int    `json:"expires_in,omitempty"`       // device：设备码有效期（秒）
+	Interval        int    `json:"interval,omitempty"`         // device：轮询间隔（秒）
 }
 
 // microsoftLoginEvent 是 auth:microsoft-login 事件的载荷。
@@ -579,69 +606,123 @@ type microsoftLoginEvent struct {
 	Error   string        `json:"error"`
 }
 
-// StartMicrosoftLogin 开始微软账号登录（OAuth 设备码流程）。
-//
-// 同步返回用户要输入的口令与验证页面地址，随后在后台轮询登录结果：成功后保存账号、
-// 设为选中账号并发送 auth:microsoft-login 事件（ok=true 与账号）；失败时发送同名的
-// 失败事件；被 CancelMicrosoftLogin 取消时不发送事件。
-func (a *App) StartMicrosoftLogin() (MicrosoftLogin, error) {
-	clientID := strings.TrimSpace(a.GetSettings().MicrosoftClientID)
-	if clientID == "" {
-		return MicrosoftLogin{}, errors.New("未配置微软登录客户端 ID，请在设置中填写")
-	}
-	client := a.microsoftClient(clientID)
-
-	ctx, cancel := context.WithCancel(a.baseCtx())
-	code, err := client.StartDeviceCode(ctx)
-	if err != nil {
-		cancel()
-		return MicrosoftLogin{}, err
-	}
-
-	a.microsoftMu.Lock()
-	if a.microsoftCancel != nil {
-		a.microsoftCancel()
-	}
-	a.microsoftCancel = cancel
-	a.microsoftMu.Unlock()
-
-	go func() {
-		defer cancel()
-		session, err := client.WaitForLogin(ctx, code)
-		if err != nil {
-			if ctx.Err() != nil {
-				// 用户取消：不发送结果事件。
-				return
-			}
-			a.emit("auth:microsoft-login", microsoftLoginEvent{Error: err.Error()})
-			return
-		}
-		account, err := auth.Upsert(a.dataDir, session.Account())
-		if err != nil {
-			a.emit("auth:microsoft-login", microsoftLoginEvent{Error: err.Error()})
-			return
-		}
-		a.syncSelectedAccount()
-		a.emit("auth:microsoft-login", microsoftLoginEvent{OK: true, Account: &account})
-	}()
-
-	return MicrosoftLogin{
-		DeviceCode:      code.DeviceCode,
-		UserCode:        code.UserCode,
-		VerificationURI: code.VerificationURI,
-		Interval:        code.Interval,
-		ExpiresIn:       code.ExpiresIn,
-	}, nil
+// microsoftProgressEvent 是 auth:microsoft-progress 事件的载荷：用户已完成授权，
+// 启动器正在执行后续登录步骤。
+type microsoftProgressEvent struct {
+	Flow  string `json:"flow"`
+	Stage string `json:"stage"`
 }
 
-// CancelMicrosoftLogin 停止正在进行的微软账号登录轮询（不发送结果事件）。
+// StartMicrosoftLogin 开始微软账号登录（使用内置的公共客户端 ID）。
+//
+// flow 为空或 browser 时走浏览器授权码流程：同步返回授权页地址，后台等待本地回调；
+// flow 为 device 时走设备码流程：同步返回用户码、验证页地址与二维码内容，后台轮询。
+// 登录成功后保存账号、设为选中账号并发送 auth:microsoft-login 事件（ok=true 与账号）；
+// 失败时发送同名的失败事件；被 CancelMicrosoftLogin 取消时不发送事件。
+func (a *App) StartMicrosoftLogin(flow string) (MicrosoftLogin, error) {
+	flow = strings.ToLower(strings.TrimSpace(flow))
+	if flow == "" {
+		flow = microsoftFlowBrowser
+	}
+	if flow != microsoftFlowBrowser && flow != microsoftFlowDevice {
+		return MicrosoftLogin{}, errors.New("不支持的微软登录方式")
+	}
+
+	client := a.microsoftClient()
+	ctx, cancel := context.WithCancel(a.baseCtx())
+	task := &microsoftLoginTask{cancel: cancel}
+
+	switch flow {
+	case microsoftFlowBrowser:
+		login, err := client.StartBrowserLogin(ctx)
+		if err != nil {
+			cancel()
+			return MicrosoftLogin{}, err
+		}
+		login.OnAuthorized = func() {
+			a.emit("auth:microsoft-progress", microsoftProgressEvent{Flow: microsoftFlowBrowser, Stage: "browser-authorized"})
+		}
+		a.setMicrosoftTask(task)
+		go func() {
+			defer cancel()
+			defer login.Close()
+			session, err := login.Wait(ctx)
+			a.finishMicrosoftLogin(ctx, task, session, err)
+		}()
+		return MicrosoftLogin{Flow: microsoftFlowBrowser, URL: login.URL}, nil
+
+	default:
+		code, err := client.StartDeviceCode(ctx)
+		if err != nil {
+			cancel()
+			return MicrosoftLogin{}, err
+		}
+		a.setMicrosoftTask(task)
+		go func() {
+			defer cancel()
+			session, err := client.WaitForDeviceLogin(ctx, code, func() {
+				a.emit("auth:microsoft-progress", microsoftProgressEvent{Flow: microsoftFlowDevice, Stage: "device-authorized"})
+			})
+			a.finishMicrosoftLogin(ctx, task, session, err)
+		}()
+		return MicrosoftLogin{
+			Flow:            microsoftFlowDevice,
+			URL:             code.VerificationURI,
+			UserCode:        code.UserCode,
+			VerificationURI: code.VerificationURI,
+			QRData:          code.ScanURL(),
+			Interval:        code.Interval,
+			ExpiresIn:       code.ExpiresIn,
+		}, nil
+	}
+}
+
+// setMicrosoftTask 登记当前登录任务，并取消上一次尚未结束的登录。
+func (a *App) setMicrosoftTask(task *microsoftLoginTask) {
+	a.microsoftMu.Lock()
+	prev := a.microsoftCancel
+	a.microsoftCancel = task
+	a.microsoftMu.Unlock()
+	if prev != nil {
+		prev.cancel()
+	}
+}
+
+// finishMicrosoftLogin 收尾一次微软登录：保存账号并发送结果事件。
+//
+// 被取消（上下文已结束）时不发送事件；注册失败也按失败事件回报。
+func (a *App) finishMicrosoftLogin(ctx context.Context, task *microsoftLoginTask, session auth.MicrosoftSession, loginErr error) {
+	a.microsoftMu.Lock()
+	if a.microsoftCancel == task {
+		a.microsoftCancel = nil
+	}
+	a.microsoftMu.Unlock()
+
+	if loginErr != nil {
+		if ctx.Err() != nil {
+			// 用户取消：不发送结果事件。
+			return
+		}
+		a.emit("auth:microsoft-login", microsoftLoginEvent{Error: loginErr.Error()})
+		return
+	}
+	account, err := auth.Upsert(a.dataDir, session.Account())
+	if err != nil {
+		a.emit("auth:microsoft-login", microsoftLoginEvent{Error: err.Error()})
+		return
+	}
+	a.syncSelectedAccount()
+	a.emit("auth:microsoft-login", microsoftLoginEvent{OK: true, Account: &account})
+}
+
+// CancelMicrosoftLogin 停止正在进行的微软账号登录（不发送结果事件），并关闭回调服务器。
 func (a *App) CancelMicrosoftLogin() {
 	a.microsoftMu.Lock()
-	cancel := a.microsoftCancel
+	task := a.microsoftCancel
 	a.microsoftCancel = nil
 	a.microsoftMu.Unlock()
-	if cancel != nil {
-		cancel()
+	if task != nil {
+		task.cancel()
 	}
 }
 
@@ -1270,7 +1351,7 @@ func (a *App) ensureMicrosoftToken(account auth.Account) (auth.Account, error) {
 		return account, nil
 	}
 
-	client := a.microsoftClient(a.GetSettings().MicrosoftClientID)
+	client := a.microsoftClient()
 	ctx, cancel := context.WithTimeout(a.baseCtx(), authRequestTimeout)
 	defer cancel()
 

@@ -39,7 +39,7 @@ const PROXY_OPTIONS: { value: ProxyMode; label: MessageKey; hint: MessageKey }[]
  *
  * 分组：更新（检查 / 下载 / 安装 + 预发行开关 + 代理与镜像）、
  * 下载（多线程下载器 + 自定义链接 + 任务列表）、外观（语言 / 自定义指针 / 背景缩略图网格）、
- * 账号（微软登录客户端 ID）、游戏（目录 / Java / 内存 / 虚拟机参数）、
+ * 游戏（目录 / Java / 内存 / 虚拟机参数）、
  * 启动（调优 / 内存上下限 / 前后置命令 / 优先级 / javaw）、Java 管理、关于。
  * 界面**固定夜间调色**，因此不提供主题选项。所有改动都提交到 `SaveSettings`，
  * 文本输入在失焦或回车时提交。
@@ -58,7 +58,6 @@ export function SettingsView() {
   const [javaPath, setJavaPath] = useState(app.settings.java_path);
   const [memory, setMemory] = useState(String(app.settings.max_memory_mb));
   const [jvmArgs, setJvmArgs] = useState(joinJvmArgs(app.settings.jvm_args));
-  const [clientId, setClientId] = useState(app.settings.microsoft_client_id);
 
   useEffect(() => {
     setProxyUrl(app.settings.network.proxy_url ?? "");
@@ -66,14 +65,12 @@ export function SettingsView() {
     setJavaPath(app.settings.java_path);
     setMemory(String(app.settings.max_memory_mb));
     setJvmArgs(joinJvmArgs(app.settings.jvm_args));
-    setClientId(app.settings.microsoft_client_id);
   }, [
     app.settings.network.proxy_url,
     app.settings.game_dir,
     app.settings.java_path,
     app.settings.max_memory_mb,
     app.settings.jvm_args,
-    app.settings.microsoft_client_id,
   ]);
 
   const memoryNumber = Number.parseInt(memory, 10);
@@ -103,11 +100,6 @@ export function SettingsView() {
     const next = splitJvmArgs(jvmArgs);
     if (joinJvmArgs(next) === joinJvmArgs(app.settings.jvm_args)) return;
     void app.patchSettings({ jvm_args: next });
-  }
-
-  function commitClientId(): void {
-    if (clientId.trim() === app.settings.microsoft_client_id) return;
-    void app.patchSettings({ microsoft_client_id: clientId.trim() });
   }
 
   return (
@@ -279,25 +271,6 @@ export function SettingsView() {
             </div>
             <BackgroundPicker />
           </div>
-        </div>
-      </SettingGroup>
-
-      <SettingGroup title={t("settings.group.accounts")}>
-        <div className="set-list card">
-          <SettingRow title={t("settings.accounts.clientId")} sub={t("settings.accounts.clientIdHint")}>
-            <Field>
-              <input
-                type="text"
-                placeholder="00000000-0000-0000-0000-000000000000"
-                value={clientId}
-                onChange={(event) => setClientId(event.target.value)}
-                onBlur={commitClientId}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") commitClientId();
-                }}
-              />
-            </Field>
-          </SettingRow>
         </div>
       </SettingGroup>
 

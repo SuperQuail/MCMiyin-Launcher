@@ -53,6 +53,8 @@ import {
   type LoaderOption,
   type MicrosoftLogin,
   type MicrosoftLoginEvent,
+  type MicrosoftLoginFlow,
+  type MicrosoftLoginProgress,
   type ModpackPreview,
   type NBTFileEntry,
   type NBTNode,
@@ -287,17 +289,28 @@ function localizeAuthServer(item: AuthServer): AuthServer {
   return key ? { ...item, name: t(key) } : { ...item };
 }
 
-/** 演示用的微软设备码登录会话（`StartMicrosoftLogin`）。 */
-export const DEMO_MICROSOFT_LOGIN: MicrosoftLogin = {
-  device_code: "miyin-demo-device-code",
+/** 演示用的微软浏览器登录会话（`StartMicrosoftLogin("browser")`）。 */
+export const DEMO_MICROSOFT_BROWSER_LOGIN: MicrosoftLogin = {
+  flow: "browser",
+  url: "https://login.live.com/oauth20_authorize.srf?client_id=00000000-0000-0000-0000-000000000000&response_type=code&scope=XboxLive.signin%20offline_access",
+};
+
+/** 演示用的微软设备码登录会话（`StartMicrosoftLogin("device")`）。 */
+export const DEMO_MICROSOFT_DEVICE_LOGIN: MicrosoftLogin = {
+  flow: "device",
+  url: "https://www.microsoft.com/link",
   user_code: "MIYIN-DEMO",
   verification_uri: "https://www.microsoft.com/link",
+  qr_data: "https://www.microsoft.com/link?otc=MIYIN-DEMO",
   interval: 5,
   expires_in: 900,
 };
 
-/** 演示里的微软登录在多久之后完成（毫秒）。 */
-export const DEMO_MICROSOFT_LOGIN_MS = 3000;
+/** 演示里的微软登录在多久之后推送「授权已完成」进度（毫秒）。 */
+export const DEMO_MICROSOFT_PROGRESS_MS = 1200;
+
+/** 演示里的微软登录在多久之后完成（毫秒，从会话开始算）。 */
+export const DEMO_MICROSOFT_LOGIN_MS = 1800;
 
 /** 演示里登录成功后新增的微软账号名。 */
 export const DEMO_MICROSOFT_ACCOUNT_NAME = "MiyinMC";
@@ -1436,21 +1449,31 @@ export function createDemoApi(): LauncherApi {
     return entry;
   }
 
-  // ---------- 账号：微软设备码登录与外置登录 ----------
+  // ---------- 账号：微软登录与外置登录 ----------
 
   const microsoftLoginHandlers = new Set<(event: MicrosoftLoginEvent) => void>();
+  const microsoftProgressHandlers = new Set<(event: MicrosoftLoginProgress) => void>();
   /** 等待中的微软登录定时器；`null` 表示没有会话。 */
   let microsoftLoginTimer: ReturnType<typeof setTimeout> | null = null;
+  let microsoftProgressTimer: ReturnType<typeof setTimeout> | null = null;
   let authServers: AuthServer[] = demoAuthServers();
 
   function emitMicrosoftLogin(event: MicrosoftLoginEvent): void {
     for (const handler of microsoftLoginHandlers) handler(event);
   }
 
+  function emitMicrosoftProgress(event: MicrosoftLoginProgress): void {
+    for (const handler of microsoftProgressHandlers) handler(event);
+  }
+
   function stopMicrosoftLogin(): void {
     if (microsoftLoginTimer !== null) {
       clearTimeout(microsoftLoginTimer);
       microsoftLoginTimer = null;
+    }
+    if (microsoftProgressTimer !== null) {
+      clearTimeout(microsoftProgressTimer);
+      microsoftProgressTimer = null;
     }
   }
 
@@ -1647,15 +1670,23 @@ export function createDemoApi(): LauncherApi {
       accounts = accounts.map((account) => ({ ...account, selected: isSelected(account) }));
     },
 
-    async startMicrosoftLogin(): Promise<MicrosoftLogin> {
+    async startMicrosoftLogin(flow: MicrosoftLoginFlow): Promise<MicrosoftLogin> {
       stopMicrosoftLogin();
       emitLog(t("demo.log.microsoftStart"));
+      const session = flow === "device" ? DEMO_MICROSOFT_DEVICE_LOGIN : DEMO_MICROSOFT_BROWSER_LOGIN;
+      microsoftProgressTimer = setTimeout(() => {
+        microsoftProgressTimer = null;
+        emitMicrosoftProgress({
+          flow: session.flow,
+          stage: session.flow === "device" ? "device-authorized" : "browser-authorized",
+        });
+      }, DEMO_MICROSOFT_PROGRESS_MS);
       microsoftLoginTimer = setTimeout(finishMicrosoftLogin, DEMO_MICROSOFT_LOGIN_MS);
-      return { ...DEMO_MICROSOFT_LOGIN };
+      return { ...session };
     },
 
     async cancelMicrosoftLogin() {
-      if (microsoftLoginTimer === null) return;
+      if (microsoftLoginTimer === null && microsoftProgressTimer === null) return;
       stopMicrosoftLogin();
       emitLog(t("demo.log.microsoftCancel"));
     },
@@ -2332,6 +2363,11 @@ export function createDemoApi(): LauncherApi {
     onMicrosoftLogin(handler) {
       microsoftLoginHandlers.add(handler);
       return () => microsoftLoginHandlers.delete(handler);
+    },
+
+    onMicrosoftProgress(handler) {
+      microsoftProgressHandlers.add(handler);
+      return () => microsoftProgressHandlers.delete(handler);
     },
 
     onLaunchProgress(handler) {

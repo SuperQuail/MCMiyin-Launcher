@@ -13,11 +13,16 @@ import (
 	"time"
 )
 
-// 微软登录（OAuth 2.0 设备码流程 + Xbox Live 认证链）的常量。
+// 微软登录（OAuth 2.0 授权 + Xbox Live 认证链）的常量。
 const (
-	// microsoftScope 是设备码与刷新令牌请求的 scope：XboxLive.signin 用于换取
+	// DefaultMicrosoftClientID 是内置的 Azure 应用（客户端）ID，取自 HMCL 官方包的
+	// hmcl.microsoft.auth.id（公共 native 客户端，不含机密）。
+	DefaultMicrosoftClientID = "6a3728d6-27a3-4180-99bb-479895b8f88e"
+	// microsoftScope 是授权与刷新令牌请求的 scope：XboxLive.signin 用于换取
 	// Xbox Live 令牌，offline_access 用于拿到 refresh_token。
 	microsoftScope = "XboxLive.signin offline_access"
+	// authorizationCodeGrant 是授权码换取令牌时的 grant_type。
+	authorizationCodeGrant = "authorization_code"
 	// deviceCodeGrant 是设备码轮询换令牌时的 grant_type。
 	deviceCodeGrant = "urn:ietf:params:oauth:grant-type:device_code"
 	// refreshTokenGrant 是刷新令牌时的 grant_type。
@@ -26,19 +31,28 @@ const (
 	defaultMicrosoftTimeout = 20 * time.Second
 	// defaultPollInterval 是设备码轮询的默认间隔（接口未给出 interval 时使用）。
 	defaultPollInterval = 5 * time.Second
-	// slowDownIncrement 是接口返回 slow_down 时增加的轮询间隔。
-	slowDownIncrement = 5 * time.Second
+	// slowDownIncrement 是接口返回 slow_down 时增加的轮询间隔（秒）。
+	slowDownIncrement = 5
+	// maxDeviceCodeWaitSeconds 是等待用户在设备码页面上完成授权的最长秒数
+	// （对齐 HMCL：取 expires_in 与 900 的较小值）。
+	maxDeviceCodeWaitSeconds = 900
 	// maxMicrosoftResponseBytes 是响应体读取上限。
 	maxMicrosoftResponseBytes = 1 << 20
 	// defaultMinecraftTokenTTL 是 Minecraft 访问令牌的默认有效期（接口未给 expires_in 时）。
 	defaultMinecraftTokenTTL = 24 * time.Hour
 )
 
+// 设备码流程的验证页地址。验证页是该地址时，二维码与跳转链接要带上用户码
+// （对齐 HMCL 的 scanUri）。
+const microsoftDeviceLinkBase = "https://www.microsoft.com/link"
+
 // Xbox Live 认证失败的常见错误码（对齐 HMCL MicrosoftService.XboxAuthorizationException）。
 const (
 	xerrBanned             = 2148916227 // 账号已被 Xbox Live 封禁
 	xerrMissingXboxAccount = 2148916233 // 没有 Xbox 账户
 	xerrCountryUnavailable = 2148916235 // 所在国家/地区不支持 Xbox Live
+	xerrMinorVerification  = 2148916236 // 未成年账号需要完成成年验证
+	xerrMinorVerification2 = 2148916237 // 未成年账号需要完成成年验证
 	xerrAddFamily          = 2148916238 // 未成年账号需要加入家庭组
 )
 
@@ -46,6 +60,10 @@ const (
 //
 // 默认值是官方地址；单测把它们指向 httptest 假服务。
 type MicrosoftEndpoints struct {
+	// Authorize 是浏览器授权页地址（授权码流程）。
+	Authorize string
+	// LiveToken 是授权码换取令牌的接口（授权码流程）。
+	LiveToken string
 	// DeviceCode 是设备码申请接口。
 	DeviceCode string
 	// Token 是设备码轮询与刷新令牌共用的令牌接口。
@@ -56,6 +74,8 @@ type MicrosoftEndpoints struct {
 	XSTS string
 	// MinecraftLogin 是用 XSTS 令牌换 Minecraft 访问令牌的接口。
 	MinecraftLogin string
+	// MinecraftEntitlements 是查询游戏拥有权（购买记录）的接口。
+	MinecraftEntitlements string
 	// MinecraftProfile 是查询 Minecraft 档案（UUID 与玩家名）的接口。
 	MinecraftProfile string
 }
@@ -63,16 +83,20 @@ type MicrosoftEndpoints struct {
 // DefaultMicrosoftEndpoints 返回微软登录链路的官方接口地址。
 func DefaultMicrosoftEndpoints() MicrosoftEndpoints {
 	return MicrosoftEndpoints{
-		DeviceCode:       "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode",
-		Token:            "https://login.microsoftonline.com/consumers/oauth2/v2.0/token",
-		XboxLive:         "https://user.auth.xboxlive.com/user/authenticate",
-		XSTS:             "https://xsts.auth.xboxlive.com/xsts/authorize",
-		MinecraftLogin:   "https://api.minecraftservices.com/authentication/login_with_xbox",
-		MinecraftProfile: "https://api.minecraftservices.com/minecraft/profile",
+		Authorize:             "https://login.live.com/oauth20_authorize.srf",
+		LiveToken:             "https://login.live.com/oauth20_token.srf",
+		DeviceCode:            "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode",
+		Token:                 "https://login.microsoftonline.com/consumers/oauth2/v2.0/token",
+		XboxLive:              "https://user.auth.xboxlive.com/user/authenticate",
+		XSTS:                  "https://xsts.auth.xboxlive.com/xsts/authorize",
+		MinecraftLogin:        "https://api.minecraftservices.com/authentication/login_with_xbox",
+		MinecraftEntitlements: "https://api.minecraftservices.com/entitlements/mcstore",
+		MinecraftProfile:      "https://api.minecraftservices.com/minecraft/profile",
 	}
 }
 
-// MicrosoftClient 执行微软账号登录：设备码申请、轮询换令牌、Xbox Live 认证链。
+// MicrosoftClient 执行微软账号登录：授权码或设备码换取微软令牌，再走 Xbox Live
+// 认证链取到 Minecraft 会话。
 //
 // 登录成功后得到的 Minecraft 访问令牌、refresh_token、过期时间与玩家档案由调用方
 // 以 Account 的形式写回 accounts.json。
@@ -81,13 +105,26 @@ type MicrosoftClient struct {
 	HTTP *http.Client
 	// Endpoints 各步骤的接口地址。
 	Endpoints MicrosoftEndpoints
-	// ClientID 是 Azure 应用（客户端）ID，来自启动器设置。
+	// ClientID 是 Azure 应用（客户端）ID；为空时用 DefaultMicrosoftClientID。
 	ClientID string
 	// Timeout 是单次请求的超时，<= 0 时用 defaultMicrosoftTimeout。
 	Timeout time.Duration
+	// CallbackPorts 是浏览器授权流程按顺序尝试的本地回调端口；为空时用
+	// DefaultCallbackPorts（29111–29115）。端口 0 表示由系统分配空闲端口。
+	CallbackPorts []int
 
 	// intervalUnit 是 DeviceCode.Interval 的时间单位（正常为秒），单测里调小以加快轮询。
 	intervalUnit time.Duration
+	// expiryUnit 是设备码最长等待时间的时间单位（正常为秒），单测里调小以加快超时测试。
+	expiryUnit time.Duration
+}
+
+// effectiveClientID 返回实际使用的客户端 ID：显式配置优先，否则用内置的公共客户端 ID。
+func (c *MicrosoftClient) effectiveClientID() string {
+	if id := strings.TrimSpace(c.ClientID); id != "" {
+		return id
+	}
+	return DefaultMicrosoftClientID
 }
 
 // NewMicrosoftClient 创建使用官方接口地址的微软登录客户端。
@@ -112,6 +149,15 @@ type DeviceCode struct {
 	Interval int `json:"interval"`
 	// ExpiresIn 设备码的有效期（秒）。
 	ExpiresIn int `json:"expires_in"`
+}
+
+// ScanURL 返回二维码与跳转链接使用的地址：验证页是微软的通用链接页时带上用户码，
+// 其它情况就是验证页地址本身（对齐 HMCL 的 scanUri）。
+func (d DeviceCode) ScanURL() string {
+	if strings.TrimSpace(d.VerificationURI) == microsoftDeviceLinkBase {
+		return microsoftDeviceLinkBase + "?otc=" + url.QueryEscape(strings.TrimSpace(d.UserCode))
+	}
+	return d.VerificationURI
 }
 
 // MicrosoftSession 是一次微软登录得到的 Minecraft 会话。
@@ -143,12 +189,8 @@ func (s MicrosoftSession) Account() Account {
 
 // StartDeviceCode 申请设备码：返回用户要输入的口令与验证页面地址。
 func (c *MicrosoftClient) StartDeviceCode(ctx context.Context) (DeviceCode, error) {
-	if strings.TrimSpace(c.ClientID) == "" {
-		return DeviceCode{}, errors.New("未配置微软登录客户端 ID，请在设置中填写")
-	}
-
 	form := url.Values{}
-	form.Set("client_id", c.ClientID)
+	form.Set("client_id", c.effectiveClientID())
 	form.Set("scope", microsoftScope)
 
 	status, body, err := c.do(ctx, http.MethodPost, c.Endpoints.DeviceCode,
@@ -174,21 +216,30 @@ func (c *MicrosoftClient) StartDeviceCode(ctx context.Context) (DeviceCode, erro
 }
 
 // WaitForLogin 按设备码的间隔轮询令牌接口，直到用户在浏览器里完成授权。
+func (c *MicrosoftClient) WaitForLogin(ctx context.Context, code DeviceCode) (MicrosoftSession, error) {
+	return c.WaitForDeviceLogin(ctx, code, nil)
+}
+
+// WaitForDeviceLogin 按设备码的间隔轮询令牌接口，直到用户在浏览器里完成授权。
 //
 // 接口返回 authorization_pending 时继续等待；slow_down 时加长间隔；
-// expired_token / authorization_declined 结束并返回中文错误。ctx 取消时返回 ctx.Err()。
-func (c *MicrosoftClient) WaitForLogin(ctx context.Context, code DeviceCode) (MicrosoftSession, error) {
-	if strings.TrimSpace(c.ClientID) == "" {
-		return MicrosoftSession{}, errors.New("未配置微软登录客户端 ID，请在设置中填写")
-	}
+// expired_token / authorization_declined 结束并返回中文错误。等待超过
+// min(expires_in, 900) 秒按过期处理。onAuthorized 在拿到微软令牌后、进入 Xbox Live
+// 认证链前调用（可为 nil），用来告知调用方用户已完成设备码授权。ctx 取消时返回
+// ctx.Err()。
+func (c *MicrosoftClient) WaitForDeviceLogin(ctx context.Context, code DeviceCode, onAuthorized func()) (MicrosoftSession, error) {
 	if strings.TrimSpace(code.DeviceCode) == "" {
 		return MicrosoftSession{}, errors.New("缺少设备码，请重新开始微软账号登录")
 	}
 
 	interval := c.pollInterval(code.Interval)
+	deadline := time.Now().Add(c.deviceCodeWait(code.ExpiresIn))
 	for {
 		if err := sleepContext(ctx, interval); err != nil {
 			return MicrosoftSession{}, err
+		}
+		if time.Now().After(deadline) {
+			return MicrosoftSession{}, errors.New("微软登录码已过期，请重新开始登录")
 		}
 
 		accessToken, refreshToken, err := c.pollToken(ctx, code.DeviceCode)
@@ -196,11 +247,14 @@ func (c *MicrosoftClient) WaitForLogin(ctx context.Context, code DeviceCode) (Mi
 			var pending *deviceCodePendingError
 			if errors.As(err, &pending) {
 				if pending.slowDown {
-					interval += c.unit() * 5
+					interval += c.unit() * slowDownIncrement
 				}
 				continue
 			}
 			return MicrosoftSession{}, err
+		}
+		if onAuthorized != nil {
+			onAuthorized()
 		}
 		return c.Authenticate(ctx, accessToken, refreshToken)
 	}
@@ -210,15 +264,12 @@ func (c *MicrosoftClient) WaitForLogin(ctx context.Context, code DeviceCode) (Mi
 //
 // 刷新失败（refresh_token 已失效）时返回可操作的错误，提示用户重新登录。
 func (c *MicrosoftClient) Refresh(ctx context.Context, refreshToken string) (MicrosoftSession, error) {
-	if strings.TrimSpace(c.ClientID) == "" {
-		return MicrosoftSession{}, errors.New("未配置微软登录客户端 ID，请在设置中填写")
-	}
 	if strings.TrimSpace(refreshToken) == "" {
 		return MicrosoftSession{}, errors.New("微软账号登录已过期，请重新登录")
 	}
 
 	form := url.Values{}
-	form.Set("client_id", c.ClientID)
+	form.Set("client_id", c.effectiveClientID())
 	form.Set("grant_type", refreshTokenGrant)
 	form.Set("refresh_token", refreshToken)
 	form.Set("scope", microsoftScope)
@@ -261,6 +312,9 @@ func (c *MicrosoftClient) Authenticate(ctx context.Context, msAccessToken, refre
 	if err != nil {
 		return MicrosoftSession{}, err
 	}
+	if err := c.checkEntitlements(ctx, accessToken); err != nil {
+		return MicrosoftSession{}, err
+	}
 	profileID, profileName, err := c.minecraftProfile(ctx, accessToken)
 	if err != nil {
 		return MicrosoftSession{}, err
@@ -294,7 +348,7 @@ type tokenResponse struct {
 // 其余情况返回中文错误。
 func (c *MicrosoftClient) pollToken(ctx context.Context, deviceCode string) (accessToken, refreshToken string, err error) {
 	form := url.Values{}
-	form.Set("client_id", c.ClientID)
+	form.Set("client_id", c.effectiveClientID())
 	form.Set("grant_type", deviceCodeGrant)
 	form.Set("device_code", deviceCode)
 
@@ -446,9 +500,27 @@ func (c *MicrosoftClient) loginWithXbox(ctx context.Context, uhs, xstsToken stri
 	return resp.AccessToken, resp.ExpiresIn, nil
 }
 
+// checkEntitlements 检查账号是否拥有 Minecraft Java 版（对齐 HMCL 的拥有权检查）。
+//
+// 接口非 200 表示该账号没有购买记录（或尚未创建游戏档案），给出可操作的中文提示。
+func (c *MicrosoftClient) checkEntitlements(ctx context.Context, accessToken string) error {
+	status, _, err := c.do(ctx, http.MethodGet, c.Endpoints.MinecraftEntitlements, "", nil,
+		map[string]string{
+			"Accept":        "application/json",
+			"Authorization": "Bearer " + accessToken,
+		})
+	if err != nil {
+		return fmt.Errorf("查询 Minecraft 拥有权失败：%w", err)
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("未找到 Minecraft 购买记录，请确认已购买游戏或已创建游戏档案（HTTP %d）", status)
+	}
+	return nil
+}
+
 // minecraftProfile 查询 Minecraft 档案，返回玩家 UUID 与玩家名。
 //
-// 该账号没有 Minecraft Java 版档案时接口返回 404，这里给出可操作的中文提示。
+// 该账号尚未创建游戏档案时接口返回 404，这里给出可操作的中文提示。
 func (c *MicrosoftClient) minecraftProfile(ctx context.Context, accessToken string) (id, name string, err error) {
 	status, body, err := c.do(ctx, http.MethodGet, c.Endpoints.MinecraftProfile, "", nil,
 		map[string]string{
@@ -459,7 +531,7 @@ func (c *MicrosoftClient) minecraftProfile(ctx context.Context, accessToken stri
 		return "", "", fmt.Errorf("查询 Minecraft 档案失败：%w", err)
 	}
 	if status == http.StatusNotFound {
-		return "", "", errors.New("该微软账号没有 Minecraft Java 版档案")
+		return "", "", errors.New("该微软账号尚未创建游戏档案，请先到 minecraft.net 创建档案")
 	}
 	if status != http.StatusOK {
 		return "", "", fmt.Errorf("查询 Minecraft 档案失败：%s", describeXboxError(status, body))
@@ -473,24 +545,28 @@ func (c *MicrosoftClient) minecraftProfile(ctx context.Context, accessToken stri
 		return "", "", fmt.Errorf("解析 Minecraft 档案响应失败：%w", err)
 	}
 	if strings.TrimSpace(resp.ID) == "" || strings.TrimSpace(resp.Name) == "" {
-		return "", "", errors.New("该微软账号没有 Minecraft Java 版档案")
+		return "", "", errors.New("该微软账号尚未创建游戏档案，请先到 minecraft.net 创建档案")
 	}
 	return strings.TrimSpace(resp.ID), strings.TrimSpace(resp.Name), nil
 }
 
 // xboxError 把 Xbox Live 错误码翻译成中文提示。
+//
+// 文案按 HMCL 的 account.methods.microsoft.error.* 书面化重写。
 func xboxError(code int64) error {
 	switch code {
 	case xerrMissingXboxAccount:
-		return fmt.Errorf("该微软账号没有 Xbox 账户，请先在 xbox.com 创建 Xbox 账户（错误码 %d）", code)
+		return fmt.Errorf("请确认已购买 Minecraft，并在 minecraft.net 创建游戏档案后重试（错误码 %d）", code)
+	case xerrMinorVerification, xerrMinorVerification2:
+		return fmt.Errorf("该微软账号需要完成成年验证，请先完成验证后重试（错误码 %d）", code)
 	case xerrAddFamily:
 		return fmt.Errorf("该微软账号是未成年账号，需要由成年账号将其加入微软家庭组（错误码 %d）", code)
 	case xerrCountryUnavailable:
 		return fmt.Errorf("该微软账号所在的国家或地区不支持 Xbox Live（错误码 %d）", code)
 	case xerrBanned:
-		return fmt.Errorf("该微软账号已被 Xbox Live 封禁（错误码 %d）", code)
+		return fmt.Errorf("该微软账号已被 Xbox Live 封禁，可在 enforcement.xbox.com 查询封禁状态（错误码 %d）", code)
 	default:
-		return fmt.Errorf("Xbox Live 认证失败（错误码 %d）", code)
+		return fmt.Errorf("Xbox Live 认证失败，未知错误（错误码 %d）", code)
 	}
 }
 
@@ -541,6 +617,19 @@ func (c *MicrosoftClient) unit() time.Duration {
 		return c.intervalUnit
 	}
 	return time.Second
+}
+
+// deviceCodeWait 返回等待用户完成设备码授权的最长时长：取 expires_in 与 900 秒的较小值。
+func (c *MicrosoftClient) deviceCodeWait(expiresIn int) time.Duration {
+	seconds := expiresIn
+	if seconds <= 0 || seconds > maxDeviceCodeWaitSeconds {
+		seconds = maxDeviceCodeWaitSeconds
+	}
+	unit := time.Second
+	if c.expiryUnit > 0 {
+		unit = c.expiryUnit
+	}
+	return time.Duration(seconds) * unit
 }
 
 // do 发一次 HTTP 请求并读回响应体（最多 maxMicrosoftResponseBytes 字节）。

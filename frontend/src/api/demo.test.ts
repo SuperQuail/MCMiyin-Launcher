@@ -13,8 +13,10 @@ import {
   DEMO_GAME_VERSIONS,
   DEMO_JAVA_MAX_AVAILABLE,
   DEMO_MICROSOFT_ACCOUNT_NAME,
-  DEMO_MICROSOFT_LOGIN,
+  DEMO_MICROSOFT_BROWSER_LOGIN,
+  DEMO_MICROSOFT_DEVICE_LOGIN,
   DEMO_MICROSOFT_LOGIN_MS,
+  DEMO_MICROSOFT_PROGRESS_MS,
   DEMO_MODPACK_PATH,
   selectLatestRelease,
 } from "./demo";
@@ -52,6 +54,7 @@ import {
   type LaunchLogEvent,
   type LaunchProgress,
   type MicrosoftLoginEvent,
+  type MicrosoftLoginProgress,
 } from "./types";
 import { filterGameVersions, matchesGameFilter } from "./versions";
 
@@ -1058,23 +1061,31 @@ describe("M5 实例操作与加载器安装", () => {
 });
 
 describe("演示后端：微软登录与外置登录", () => {
-  it("微软登录：返回设备码，延时后推送成功事件并新增选中的账号", async () => {
+  it("浏览器流程：返回授权地址，先推授权完成再推送成功事件并新增选中的账号", async () => {
     vi.useFakeTimers();
     try {
       const api = createDemoApi();
-      const events: MicrosoftLoginEvent[] = [];
-      api.onMicrosoftLogin((event) => events.push(event));
+      const results: MicrosoftLoginEvent[] = [];
+      const progress: MicrosoftLoginProgress[] = [];
+      api.onMicrosoftLogin((event) => results.push(event));
+      api.onMicrosoftProgress((event) => progress.push(event));
 
-      const login = await api.startMicrosoftLogin();
-      expect(login.user_code).toBe(DEMO_MICROSOFT_LOGIN.user_code);
-      expect(login.verification_uri).toMatch(/^https:\/\//);
-      expect(events).toHaveLength(0);
+      const login = await api.startMicrosoftLogin("browser");
+      expect(login.flow).toBe("browser");
+      expect(login.url).toBe(DEMO_MICROSOFT_BROWSER_LOGIN.url);
+      expect(login.user_code).toBeUndefined();
+      expect(results).toHaveLength(0);
+      expect(progress).toHaveLength(0);
 
-      await vi.advanceTimersByTimeAsync(DEMO_MICROSOFT_LOGIN_MS + 10);
-      expect(events).toHaveLength(1);
-      expect(events[0].ok).toBe(true);
-      expect(events[0].account?.type).toBe("microsoft");
-      expect(events[0].account?.name).toBe(DEMO_MICROSOFT_ACCOUNT_NAME);
+      await vi.advanceTimersByTimeAsync(DEMO_MICROSOFT_PROGRESS_MS + 10);
+      expect(progress).toEqual([{ flow: "browser", stage: "browser-authorized" }]);
+      expect(results).toHaveLength(0);
+
+      await vi.advanceTimersByTimeAsync(DEMO_MICROSOFT_LOGIN_MS);
+      expect(results).toHaveLength(1);
+      expect(results[0].ok).toBe(true);
+      expect(results[0].account?.type).toBe("microsoft");
+      expect(results[0].account?.name).toBe(DEMO_MICROSOFT_ACCOUNT_NAME);
 
       const accounts = await api.listAccounts();
       const added = accounts.find((item) => item.type === "microsoft");
@@ -1086,17 +1097,48 @@ describe("演示后端：微软登录与外置登录", () => {
     }
   });
 
-  it("取消微软登录后不再推送事件", async () => {
+  it("设备代码流程：返回用户码与二维码内容，授权完成后推送设备流程进度", async () => {
     vi.useFakeTimers();
     try {
       const api = createDemoApi();
-      const events: MicrosoftLoginEvent[] = [];
-      api.onMicrosoftLogin((event) => events.push(event));
+      const results: MicrosoftLoginEvent[] = [];
+      const progress: MicrosoftLoginProgress[] = [];
+      api.onMicrosoftLogin((event) => results.push(event));
+      api.onMicrosoftProgress((event) => progress.push(event));
 
-      await api.startMicrosoftLogin();
+      const login = await api.startMicrosoftLogin("device");
+      expect(login.flow).toBe("device");
+      expect(login.user_code).toBe(DEMO_MICROSOFT_DEVICE_LOGIN.user_code);
+      expect(login.verification_uri).toBe(DEMO_MICROSOFT_DEVICE_LOGIN.verification_uri);
+      expect(login.qr_data).toBe(DEMO_MICROSOFT_DEVICE_LOGIN.qr_data);
+      expect(login.expires_in).toBeGreaterThan(0);
+      expect(login.interval).toBeGreaterThan(0);
+
+      await vi.advanceTimersByTimeAsync(DEMO_MICROSOFT_PROGRESS_MS + 10);
+      expect(progress).toEqual([{ flow: "device", stage: "device-authorized" }]);
+
+      await vi.advanceTimersByTimeAsync(DEMO_MICROSOFT_LOGIN_MS);
+      expect(results).toHaveLength(1);
+      expect(results[0].ok).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("取消微软登录后不再推送进度与结果", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = createDemoApi();
+      const results: MicrosoftLoginEvent[] = [];
+      const progress: MicrosoftLoginProgress[] = [];
+      api.onMicrosoftLogin((event) => results.push(event));
+      api.onMicrosoftProgress((event) => progress.push(event));
+
+      await api.startMicrosoftLogin("device");
       await api.cancelMicrosoftLogin();
       await vi.advanceTimersByTimeAsync(DEMO_MICROSOFT_LOGIN_MS + 10);
-      expect(events).toHaveLength(0);
+      expect(progress).toHaveLength(0);
+      expect(results).toHaveLength(0);
       // 没有会话时取消是空操作
       await expect(api.cancelMicrosoftLogin()).resolves.toBeUndefined();
     } finally {
@@ -1139,14 +1181,17 @@ describe("演示后端：微软登录与外置登录", () => {
     await expect(api.openUrl("file:///c:/windows")).rejects.toThrow();
   });
 
-  it("设置里的微软客户端 ID 能存取", async () => {
+  it("设置里没有微软客户端 ID 字段", async () => {
     const api = createDemoApi();
-    const settings = await api.getSettings();
-    expect(settings.microsoft_client_id).toBe("");
+    const settings = (await api.getSettings()) as unknown as Record<string, unknown>;
+    expect("microsoft_client_id" in settings).toBe(false);
 
-    await api.saveSettings({ ...settings, microsoft_client_id: "client-id" });
-    const saved = await api.getSettings();
-    expect(saved.microsoft_client_id).toBe("client-id");
+    // 旧配置里残留的字段在归一化时被丢弃
+    const normalized = normalizeSettings({
+      ...((await api.getSettings()) as unknown as Record<string, unknown>),
+      microsoft_client_id: "client-id",
+    }) as unknown as Record<string, unknown>;
+    expect("microsoft_client_id" in normalized).toBe(false);
   });
 });
 

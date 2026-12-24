@@ -36,7 +36,7 @@
 
 ## 风险点
 
-- **外部 API 凭据**：微软 OAuth 登录需配置自己的 OAuth 客户端 ID。
+- **微软登录**：登录使用内置的公共客户端 ID（与 HMCL 官方包一致），走微软 OAuth 与 Xbox Live 服务，受网络环境与微软接口变更影响。
 - **网络可达性**：NeoForge Maven、authlib-injector 下载、Adoptium 与各内容来源受网络环境影响，镜像与回退需按实际可用性验证。
 - **镜像源与 API 变更**：Modrinth / CurseForge / BMCLAPI 接口变化可能影响远程内容与下载。
 - **桌面运行库**：Windows 需要 Edge WebView2 Runtime；Linux 需要 GTK3 与 WebKit2GTK 4.0（构建需开发包）；macOS 需要 10.15 及以上。

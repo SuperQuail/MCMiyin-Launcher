@@ -32,6 +32,7 @@
 | 18 | `internal/launch` | 没有前置 / 后置命令、没有 `INST_*` 环境变量、没有进程优先级、没有 `javaw` 开关 | 新增 `PreCommand` / `PostCommand`（系统 shell 执行，占位符按环境变量替换，前置失败即启动失败、后置失败只记日志）、`INST_NAME` / `INST_ID` / `INST_DIR` / `INST_MC_DIR` / `INST_JAVA` / `INST_CLASSPATH` 与加载器标记、`ProcessPriority`（Windows `SetPriorityClass`，其它平台 `nice -n`）、`UseJavaw`（关闭时用 `java.exe` + `CREATE_NO_WINDOW`） | HMCL `DefaultLauncher.generateEnvVars` / `generateCommandLine`、`ProcessPriority` |
 | 19 | `internal/launch`、`internal/game` | `os.version` 规则拿不到系统版本；实例 `lastPlayed` 用目录 mtime 近似 | 平台探测系统版本（Windows 注册表、Linux `/proc/sys/kernel/osrelease`）供 `os.version` 规则求值；启动成功后在实例目录写 `.lastplayed`（Unix 毫秒），实例扫描优先读它 | HMCL `OSVersion`、实例的启动时间记录 |
 | 20 | `internal/instance` | 没有世界备份、整合包无法更新 | 新增世界备份（打包 / 列出 / 恢复 / 删除，含路径与 zip-slip 校验）与整合包更新（按记录核对文件、清理过期受管文件，不重装原版与加载器） | HMCL 的存档备份与整合包更新入口 |
+| 21 | `internal/auth`、`app.go` | 微软登录只有设备码流程，且要求设置里填 OAuth 客户端 ID；没有授权码回调、没有拥有权检查 | 使用内置的公共客户端 ID（`auth.DefaultMicrosoftClientID`，取自 HMCL 官方包）；支持浏览器授权码 + PKCE + 本地回调服务器（29111–29115，中英文回调页面）与设备码 / 二维码两种流程；`Authenticate` 在换到 Minecraft 令牌后先做 `entitlements/mcstore` 拥有权检查；XErr 码补全到 HMCL 的六项 | HMCL `OAuth`、`OAuthServer`、`MicrosoftService.authenticateViaLiveAccessToken`、`MicrosoftAccountLoginPane` 的扫码地址 |
 
 ---
 
@@ -96,6 +97,8 @@
 | `releaseTime` / `complianceLevel` | 已解析；实例页暂无展示字段 |
 | `arguments.jvm` 的 rules 与占位符全集 | 已对齐（`${launcher_name}` / `${launcher_version}` / `${classpath}` / `${classpath_separator}` / `${library_directory}` / `${natives_directory}` / `${version_name}` 等） |
 | 离线账号参数 | 与官方启动器一致，差异见 §2.1 |
+| 微软登录 | 内置公共客户端 ID（与 HMCL 官方包一致）；浏览器授权码 + 设备码双流程；本地回调 29111–29115 同时监听 IPv4 与 IPv6 回环地址（HMCL 只绑第一个可用地址）；授权完成后推送 `auth:microsoft-progress` |
+| CurseForge 接口密钥 | 内置公共常量（与 HMCL 内置的一致），设置里没有对应字段 |
 | 游戏目录 / 版本隔离 | 隔离开启时 `--gameDir` 与 `${game_directory}` 指向 `versions/<id>`，关闭时是 `.minecraft` |
 | rules 的 `os.name` / `os.arch` / `os.version` / `features` / 缺省 `action` | 已对齐（第 4、5 项）；`os.version` 在没有系统版本信息时忽略 |
 | natives 解压：`extract.exclude`、`META-INF/`、`.sha1`/`.git`、`${arch}`、架构过滤 | 已对齐（第 6、7 项） |
