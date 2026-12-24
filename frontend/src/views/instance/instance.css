@@ -184,6 +184,14 @@
   padding: 8px 0;
 }
 
+/* 行内下拉固定宽度：留出左侧标题与说明的空间，避免把文字挤成两行 */
+.inst-settings__row .sel,
+.inst-mem__row .sel {
+  flex: none;
+  width: 220px;
+  max-width: 55%;
+}
+
 .inst-settings__text {
   min-width: 0;
   display: flex;
@@ -214,6 +222,104 @@
 
 .inst-settings .field--row {
   grid-template-columns: 112px minmax(0, 1fr);
+}
+
+/* 游戏内存：模式选择 + 设备内存条 + 手动滑块（对齐 HMCL 的内存状态条） */
+.inst-mem {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--glass-input);
+  box-shadow: var(--glass-highlight-soft);
+}
+
+.inst-mem__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.inst-mem__text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.inst-mem__title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.inst-mem__sub {
+  font-size: 11.5px;
+  color: var(--on-surface-variant);
+}
+
+.inst-mem__track {
+  display: flex;
+  height: 8px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--on-surface) 12%, transparent);
+}
+
+/* 已用段与分配段：分配段紧接已用段叠放，超出总内存的部分截断 */
+.inst-mem__used {
+  background: color-mix(in srgb, var(--on-surface) 32%, transparent);
+  transition: width 0.24s var(--ease-out);
+}
+
+.inst-mem__alloc {
+  background: var(--accent);
+  transition: width 0.24s var(--ease-out);
+}
+
+.inst-mem__labels {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  font-size: 11.5px;
+  color: var(--on-surface-variant);
+}
+
+.inst-mem__alloc-label {
+  color: var(--on-surface);
+}
+
+.inst-mem__alloc-label--over {
+  color: var(--warning);
+}
+
+.inst-mem__manual {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.inst-mem__slider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.inst-mem__slider input[type="range"] {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.inst-mem__percent {
+  min-width: 44px;
+  text-align: right;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--on-surface);
 }
 
 /* ---------- 内容列表（模组 / 资源包 / 世界 / 截图 / 服务器） ---------- */

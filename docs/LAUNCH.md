@@ -211,7 +211,7 @@ JSON」保住，手工改坏的 `settings.json` 不会把非法值带进启动�
 
 ```text
 java
-├─ -Xmx<MaxMemoryMB>m                      （合并后的 MaxMemoryMB；<=0 用 2048）
+├─ -Xmx<MaxMemoryMB>m                      （合并后的 MaxMemoryMB；<=0 用 2048；自动内存见 §4.4.1）
 ├─ -Xms<MinMemoryMB>m                      （设置里的初始内存；未设置时不加）
 ├─ -XX:MetaspaceSize=<MB>m                 （设置里的元空间；Java 8 之前写 -XX:PermSize=）
 ├─ 用户附加 JVM 参数                        （合并后的 JVMArgs，原样追加）
@@ -257,7 +257,8 @@ java
 - 内存、JVM 参数与游戏参数都是**合并后**的取值：实例独立设置覆盖全局设置，未覆盖项沿用全局
   （见 `docs/M5.md` §3）。
 - 内存上下限与元空间来自启动器设置（全局，不按实例区分）；`MinMemoryMB` 大于 `MaxMemoryMB`
-  或未设置时不加 `-Xms`。
+  或未设置时不加 `-Xms`。实例开启自动内存（`auto_memory`）时堆上限改按主机物理内存计算，
+  见 §4.4.1。
 
 ### 4.1 占位符
 
@@ -362,6 +363,44 @@ BootstrapLauncher 版本从合并后的库列表里取（`cpw.mods:bootstraplaun
 - 物理内存由平台探测（Windows `GlobalMemoryStatusEx`、Linux `/proc/meminfo`），探测不到时
   不追加按内存决定的这一组。Java 架构未知时按 64 位处理（不追加 32 位专属参数）。
 - `Tuning` 关闭时上述参数组全部不追加；基础参数（§4.2）仍然保留。
+
+### 4.4.1 自动内存分配（`Options.AutoMemory`）
+
+实例设置的 `auto_memory` 为 true 时，堆上限不再取设置里的最大内存，而是按主机物理内存计算
+（对齐 HMCL `HMCLGameRepository.getAutoAllocatedMemory`；实现在 `internal/launch/memory.go`）：
+
+```text
+下限 / 上限      32 位 Java：256 MiB / 768 MiB；64 位 Java：512 MiB / 24 GiB
+usable          = max(max(available, total/16) − 256 MiB, 0)
+suggested       = usable ≤ 8 GiB          → usable × 0.8
+                  usable ≤ 16 GiB         → 8 GiB × 0.8 + (usable − 8 GiB) × 0.4
+                  其余                    → 8 GiB × 0.8 + 8 GiB × 0.4 + (usable − 16 GiB) × 0.2
+结果            = clamp(suggested & ~0xFFFFF, 下限, 上限)   （按 1 MiB 向下对齐）
+```
+
+- 256 MiB 是给堆外内存与启动器自身留的余量；`total ≤ 下限` 或取不到可用内存
+  （`available < 0`）时返回 0，表示无法计算。
+- **回退**：计算结果为 0 时用 `Options.MaxMemoryMB`（界面传入的实例或全局最大内存，仍不足
+  2048 时用默认 2048），因此探测失败不会让启动失败。
+- **用户优先**：自动内存模式下，用户附加 JVM 参数或版本 JSON 的 `arguments.jvm` 里已经写了
+  `-Xmx…` 时不再追加默认 `-Xmx`（`Plan.MaxMemoryMB` 记为 0），把堆上限交给这些参数。手动
+  内存模式保持原样：默认 `-Xmx` 照旧追加。
+- **位数判定**：按下一次实际使用的 Java 运行时架构（`x86` 视为 32 位，其余含未知按 64 位），
+  与调优参数里的位数判定一致。
+- `Plan.MaxMemoryMB` 记录本次追加的 `-Xmx` 取值（MiB），被动跳过时为 0。
+
+物理内存探测按平台实现（`QueryPhysicalMemory`，`physicalMemoryStatusOf` 可在单测里替换）：
+
+| 平台 | 实现 |
+| --- | --- |
+| Windows | `GlobalMemoryStatusEx` 的 `TotalPhys` 与 `AvailPhys` |
+| Linux | `/proc/meminfo` 的 `MemTotal` 与 `MemAvailable`（旧内核缺 `MemAvailable` 时用 `MemFree + Buffers + Cached` 估算） |
+| macOS | `sysctl -n hw.memsize` 取总量，`vm_stat` 的「Pages free + Pages inactive + Pages speculative」乘页大小估算可用量 |
+| 其它 | `Total=0`、`Available=-1`（探测失败） |
+
+探测结果在进程内缓存一次；`Available=-1` 表示只拿到总量、取不到可用量（此时自动分配返回 0，
+只影响调优参数里的物理内存判断）。界面通过 `GetSystemMemory` 读取同一份结果与 64 位自动分配
+建议（见 `docs/M5.md` §5）。
 
 ### 4.5 代理与平台参数
 
@@ -664,11 +703,14 @@ pause
   共用游戏根目录（见 `docs/M5.md` §3）。资源、依赖库与 natives 始终在游戏根目录下共享。
 - **调优参数只有总开关**：`Settings.Launch.Tuning` 一个开关控制整组 G1GC / JIT / 兼容参数，
   没有 HMCL 那样按项勾选；单条参数仍可通过用户 JVM 参数或版本 JSON 覆盖。
-- **内存与元空间是全局设置**：`-Xms` / `-XX:MetaspaceSize` 不按实例区分（`-Xmx` 可由实例覆盖）。
+- **内存与元空间是全局设置**：`-Xms` / `-XX:MetaspaceSize` 不按实例区分（`-Xmx` 可由实例的
+  `max_memory_mb` 覆盖，也可以按设备内存自动分配，见 §4.4.1）。自动分配的结果只用于 `-Xmx`，
+  不改变 `-Xms`；用户在参数里写了 `-Xmx` 时以用户为准。
 - **快速进入不支持领域（Realm）**：`${quickPlayRealms}` 恒为空串，`is_quick_play_realms` 恒为 false；
   服务端地址里的查询参数（`@` / `?`）不做特殊处理，原样传给游戏。
 - **系统版本探测只在 Windows 与 Linux 生效**：其它平台或探测失败时忽略 `os.version` 规则
-  （不会误杀，也不会精确匹配）。物理内存同理（探测不到时不追加按内存决定的调优参数）。
+  （不会误杀，也不会精确匹配）。物理内存探测覆盖 Windows / Linux / macOS，其它平台或探测失败时
+  不追加按内存决定的调优参数，自动内存回退设置里的最大值（见 §4.4.1）。
 - **前置 / 后置命令走 shell**：HMCL 直接按空白切分后创建进程，本项目交给 `cmd /c` 或
   `/bin/sh -c`，因此命令里可以用管道、重定向与 `&&`；占位符替换是纯文本替换，取值里带
   shell 特殊字符时需要自己加引号。
@@ -702,6 +744,10 @@ pause
     BootstrapLauncher 的 `-DignoreList` 修正（新版补文件名、旧版换成精确路径）；
   - 启动参数调优（开启时各参数组、关闭时不追加优化组但保留基础参数、Java 8 / 32 位 / 16 / 21 /
     24 / 25 的版本分支、用户已指定选项时不覆盖、内存上下限与 Java 7 的 PermSize）、
+  - 自动内存分配（公式的 32 / 64 位上下限、8 GiB 与 16 GiB 分段、1 MiB 对齐、探测失败与
+    可用内存未知返回 0、单调性与取值区间；`Prepare` 按注入的物理内存算 `-Xmx`、探测失败回退
+    设置值、32 位 Java 用 768 MiB 上限、用户或版本 JSON 已写 `-Xmx` 时不追加默认值；
+    `/proc/meminfo` 与 `vm_stat` 解析、当前主机探测结果），
     代理参数（auto / off / manual http 带口令 / socks5 / 用户已指定时不追加）、
     平台参数（legacy 的 Windows heapdump 与 Windows 10 的 os 参数、非 Windows 的 user.home、
     macOS 的 dock 名称）与 `os.version` 规则（Windows 10 命中、8.1 不命中、`Options.OSVersion` 优先）；

@@ -45,8 +45,11 @@ const (
 type InstanceSettings struct {
 	// JavaPath 实例使用的 java 可执行文件；空表示沿用全局设置。
 	JavaPath string `json:"java_path"`
-	// MaxMemoryMB 实例最大内存（MB）；0 表示沿用全局设置。
+	// MaxMemoryMB 实例最大内存（MB）；0 表示沿用全局设置（自动内存模式下为自动计算）。
 	MaxMemoryMB int `json:"max_memory_mb"`
+	// AutoMemory 是否按设备物理内存自动分配堆上限：nil 表示沿用既有语义
+	// （MaxMemoryMB>0 为手动，0 沿用全局）；true 为自动；false 为手动。
+	AutoMemory *bool `json:"auto_memory,omitempty"`
 	// JVMArgs 实例附加 JVM 参数；nil 表示沿用全局设置。
 	JVMArgs []string `json:"jvm_args"`
 	// GameArgs 实例附加游戏参数；nil 表示沿用全局设置。
@@ -71,8 +74,10 @@ func DefaultSettings() InstanceSettings {
 
 // Normalize 规整取值并校验范围。
 //
-// 内存为 0（沿用全局）或 256–65536 MB；窗口尺寸为 0（不启用）或 1–8192；
-// 参数列表去掉空白项，nil 与空切片分别保留（区分「沿用全局」与「显式清空」）。
+// 内存为 0（沿用全局或自动分配）或 256–65536 MB；AutoMemory 为 true 时由启动器按
+// 设备内存自动分配，为 false 时必须在 256–65536 MB 内填写手动值，nil 沿用既有语义；
+// 窗口尺寸为 0（不启用）或 1–8192；参数列表去掉空白项，nil 与空切片分别保留
+// （区分「沿用全局」与「显式清空」）。
 func (s *InstanceSettings) Normalize() error {
 	if s == nil {
 		return errors.New("实例设置为空")
@@ -80,6 +85,9 @@ func (s *InstanceSettings) Normalize() error {
 	s.JavaPath = strings.TrimSpace(s.JavaPath)
 	if s.MaxMemoryMB != 0 && (s.MaxMemoryMB < minMemoryMB || s.MaxMemoryMB > maxMemoryMB) {
 		return fmt.Errorf("内存大小需在 %d–%d MB 之间，或留空沿用全局设置", minMemoryMB, maxMemoryMB)
+	}
+	if s.AutoMemory != nil && !*s.AutoMemory && s.MaxMemoryMB == 0 {
+		return fmt.Errorf("手动分配内存时需填写 %d–%d MB", minMemoryMB, maxMemoryMB)
 	}
 	if s.WindowWidth < 0 || s.WindowWidth > maxWindowSize {
 		return fmt.Errorf("窗口宽度需在 1–%d 之间，或留空不启用", maxWindowSize)
@@ -199,6 +207,7 @@ func trimArgs(args []string) []string {
 type settingsFile struct {
 	JavaPath         string   `json:"java_path"`
 	MaxMemoryMB      int      `json:"max_memory_mb"`
+	AutoMemory       *bool    `json:"auto_memory,omitempty"`
 	JVMArgs          []string `json:"jvm_args"`
 	GameArgs         []string `json:"game_args"`
 	WindowWidth      int      `json:"window_width"`
@@ -213,6 +222,7 @@ func (f settingsFile) toSettings() InstanceSettings {
 	s := InstanceSettings{
 		JavaPath:     f.JavaPath,
 		MaxMemoryMB:  f.MaxMemoryMB,
+		AutoMemory:   cloneBoolPtr(f.AutoMemory),
 		JVMArgs:      f.JVMArgs,
 		GameArgs:     f.GameArgs,
 		WindowWidth:  f.WindowWidth,
@@ -226,12 +236,14 @@ func (f settingsFile) toSettings() InstanceSettings {
 	return s
 }
 
-// toFile 把 InstanceSettings 转成落盘形态（始终显式写出 version_isolation）。
+// toFile 把 InstanceSettings 转成落盘形态（始终显式写出 version_isolation；
+// auto_memory 为 nil 时由 json 的 omitempty 省略，从而保留三态）。
 func toFile(s InstanceSettings) settingsFile {
 	isolation := s.VersionIsolation
 	return settingsFile{
 		JavaPath:         s.JavaPath,
 		MaxMemoryMB:      s.MaxMemoryMB,
+		AutoMemory:       cloneBoolPtr(s.AutoMemory),
 		JVMArgs:          s.JVMArgs,
 		GameArgs:         s.GameArgs,
 		WindowWidth:      s.WindowWidth,
@@ -240,6 +252,16 @@ func toFile(s InstanceSettings) settingsFile {
 		QuickPlayType:    s.QuickPlayType,
 		QuickPlayTarget:  s.QuickPlayTarget,
 	}
+}
+
+// cloneBoolPtr 复制布尔指针：nil 保持 nil，其余复制一份取值，避免调用方后续改动
+// 影响已存下来的设置。
+func cloneBoolPtr(p *bool) *bool {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
 }
 
 // settingsFileMu 串行化对实例设置文件的「读盘 → 改内存 → 原子写盘」。
@@ -443,6 +465,7 @@ type Global struct {
 type Effective struct {
 	JavaPath         string
 	MaxMemoryMB      int
+	AutoMemory       bool
 	JVMArgs          []string
 	GameArgs         []string
 	WindowWidth      int
@@ -455,11 +478,13 @@ type Effective struct {
 // Merge 按「实例覆盖全局、未覆盖项沿用全局」的规则合并。
 //
 // JavaPath 为空、MaxMemoryMB 为 0、参数为 nil 都表示沿用全局；参数为非 nil 的空切片
-// 表示显式清空（结果为空切片）。快速进入是实例独有设置，直接取实例取值。
+// 表示显式清空（结果为空切片）。AutoMemory 为 true 表示按设备内存自动分配堆上限。
+// 快速进入是实例独有设置，直接取实例取值。
 func (s InstanceSettings) Merge(global Global) Effective {
 	out := Effective{
 		JavaPath:         strings.TrimSpace(global.JavaPath),
 		MaxMemoryMB:      global.MaxMemoryMB,
+		AutoMemory:       s.AutoMemory != nil && *s.AutoMemory,
 		JVMArgs:          global.JVMArgs,
 		GameArgs:         global.GameArgs,
 		WindowWidth:      s.WindowWidth,

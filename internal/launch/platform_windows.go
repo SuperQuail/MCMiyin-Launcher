@@ -136,23 +136,38 @@ type memoryStatusEx struct {
 
 var (
 	physicalMemoryOnce sync.Once
-	physicalMemorySize uint64
+	physicalMemoryInfo PhysicalMemoryStatus
 )
+
+// queryPhysicalMemory 读取主机物理内存总量与可用量（GlobalMemoryStatusEx）；
+// 调用失败时返回 Total=0、Available=-1。
+func queryPhysicalMemory() PhysicalMemoryStatus {
+	physicalMemoryOnce.Do(func() {
+		var status memoryStatusEx
+		status.Length = uint32(unsafe.Sizeof(status))
+		r, _, _ := procGlobalMemoryStatus.Call(uintptr(unsafe.Pointer(&status)))
+		if r == 0 {
+			physicalMemoryInfo = PhysicalMemoryStatus{Available: -1}
+			return
+		}
+		physicalMemoryInfo = PhysicalMemoryStatus{
+			Total:     int64(status.TotalPhys),
+			Available: int64(status.AvailPhys),
+		}
+	})
+	return physicalMemoryInfo
+}
 
 // physicalMemoryBytes 返回主机物理内存总量（字节）；探测失败时返回 0。
 //
 // 调优参数里的代码缓存一组按 HMCL 的做法只在 64 位 Java 且物理内存大于 4 GiB
 // 时追加，探测不到时按 0 处理（不追加）。
 func physicalMemoryBytes() uint64 {
-	physicalMemoryOnce.Do(func() {
-		var status memoryStatusEx
-		status.Length = uint32(unsafe.Sizeof(status))
-		r, _, _ := procGlobalMemoryStatus.Call(uintptr(unsafe.Pointer(&status)))
-		if r != 0 {
-			physicalMemorySize = status.TotalPhys
-		}
-	})
-	return physicalMemorySize
+	status := queryPhysicalMemory()
+	if status.Total <= 0 {
+		return 0
+	}
+	return uint64(status.Total)
 }
 
 // applyProcessPriority 在进程创建后设置它的优先级（对齐 HMCL 的 HIGH / BELOW_NORMAL /

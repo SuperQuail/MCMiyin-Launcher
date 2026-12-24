@@ -185,7 +185,7 @@ func httpClientFor(n config.Network) *http.Client {
 
 // microsoftClient 构造微软登录客户端（使用内置的公共客户端 ID，走网络代理设置）。
 func (a *App) microsoftClient() *auth.MicrosoftClient {
-	httpClient := httpClientFor(a.GetSettings().Network)
+	httpClient := httpClientFor(a.settingsRaw().Network)
 	if a.microsoftNewClient != nil {
 		return a.microsoftNewClient(httpClient)
 	}
@@ -195,7 +195,7 @@ func (a *App) microsoftClient() *auth.MicrosoftClient {
 // authlibClient 构造 authlib-injector 客户端（认证服务器与注入器下载都走代理设置，
 // 并按「优先使用镜像源」决定注入器的下载顺序）。
 func (a *App) authlibClient() *auth.AuthlibClient {
-	settings := a.GetSettings()
+	settings := a.settingsRaw()
 	client := auth.NewAuthlibClient(httpClientFor(settings.Network))
 	client.PreferMirror = settings.Network.UseMirrors
 	return client
@@ -216,7 +216,7 @@ func (a *App) loaderClient() *modloader.Client {
 
 // installerInstance 构造本次操作使用的安装器（注入下载器、加载器客户端与当前设置）。
 func (a *App) installerInstance() *install.Installer {
-	settings := a.GetSettings()
+	settings := a.settingsRaw()
 	dl := a.downloaderInstance()
 	if dl == nil {
 		return nil
@@ -237,8 +237,21 @@ func (a *App) GetVersion() string {
 
 // ---------- 设置 ----------
 
-// GetSettings 返回启动器配置。
+// GetSettings 返回启动器配置（提供给界面）。
+//
+// GameDir 是展示形式：默认游戏目录返回相对值 ".minecraft"（复制启动器后仍指向
+// 新位置的默认目录），自定义目录返回绝对路径。内部逻辑用 settingsRaw 取解析后的
+// 绝对路径。
 func (a *App) GetSettings() config.Settings {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	s := a.settings
+	s.GameDir = config.PortableGameDir(a.dataDir, s.GameDir)
+	return s
+}
+
+// settingsRaw 返回内部使用的配置副本：GameDir 是解析后的绝对路径。
+func (a *App) settingsRaw() config.Settings {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.settings
@@ -424,7 +437,7 @@ func (a *App) reconcileSelectedInstance(instances []game.Instance) {
 
 // instanceManager 构造实例管理器（使用当前游戏目录与启动器数据目录）。
 func (a *App) instanceManager() *instance.Manager {
-	settings := a.GetSettings()
+	settings := a.settingsRaw()
 	return instance.NewManager(settings.GameDir, a.dataDir)
 }
 
@@ -468,7 +481,7 @@ func (a *App) OpenInstanceFolder(id, sub string) error {
 
 // OpenGameDir 打开游戏根目录。
 func (a *App) OpenGameDir() error {
-	gameDir := strings.TrimSpace(a.GetSettings().GameDir)
+	gameDir := strings.TrimSpace(a.settingsRaw().GameDir)
 	if gameDir == "" {
 		return errors.New("未设置游戏目录，请先在设置里选择游戏目录")
 	}
@@ -1013,7 +1026,7 @@ func (a *App) launchInstance(instanceID string, testMode bool) error {
 // 事件时序：launch:progress（补全进度）→ launch:log（若干）→ launch:done；
 // 失败时发 launch:error；被用户中途停止时发 launch:done（user_stopped=true）。
 func (a *App) runLaunch(ctx context.Context, entry *launchEntry, id string, testMode bool, ring *launch.LogRing) {
-	settings := a.GetSettings()
+	settings := a.settingsRaw()
 	markerPath := launchMarkerPath(settings.GameDir, id)
 	// 上次启动异常退出才会留下标记：此时做全量 sha1 校验，否则只查存在性与大小。
 	integrityCheck := consumeLaunchMarker(markerPath)
@@ -1185,7 +1198,7 @@ func (a *App) GenerateLaunchScript(instanceID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	ins, err := a.repairInstaller(a.GetSettings())
+	ins, err := a.repairInstaller(a.settingsRaw())
 	if err != nil {
 		return "", err
 	}
@@ -1267,7 +1280,7 @@ func (a *App) stopAllLaunches() {
 // 它同时被 LaunchInstance / TestGame / GenerateLaunchScript 使用，保证三者的
 // 参数装配完全一致。实例独立设置覆盖全局设置，未覆盖项沿用全局。
 func (a *App) prepareLaunch(instanceID string, testMode bool) (*launch.Plan, error) {
-	settings := a.GetSettings()
+	settings := a.settingsRaw()
 	account, err := a.selectedAccount()
 	if err != nil {
 		return nil, err
@@ -1290,6 +1303,7 @@ func (a *App) prepareLaunch(instanceID string, testMode bool) (*launch.Plan, err
 		InstanceName:     a.instanceName(settings.GameDir, instanceID),
 		JavaPath:         effective.JavaPath,
 		MaxMemoryMB:      effective.MaxMemoryMB,
+		AutoMemory:       effective.AutoMemory,
 		MinMemoryMB:      settings.Launch.MinMemoryMB,
 		MetaspaceMB:      settings.Launch.MetaspaceMB,
 		JVMArgs:          effective.JVMArgs,
@@ -1481,7 +1495,7 @@ func (a *App) checkInstanceID(instanceID string) (string, error) {
 
 // findInstanceDir 找实例目录：先看 versions/<id>/<id>.json，再退到 game.Scan。
 func (a *App) findInstanceDir(instanceID string) (string, bool) {
-	versionsDir := filepath.Join(a.GetSettings().GameDir, "versions")
+	versionsDir := filepath.Join(a.settingsRaw().GameDir, "versions")
 	dir := filepath.Join(versionsDir, instanceID)
 	if info, err := os.Stat(filepath.Join(dir, instanceID+".json")); err == nil && info.Mode().IsRegular() {
 		return dir, true
@@ -1512,7 +1526,7 @@ func (a *App) selectedAccount() (auth.Account, error) {
 			return account, nil
 		}
 	}
-	selected := a.GetSettings().SelectedAccount
+	selected := a.settingsRaw().SelectedAccount
 	for _, account := range accounts {
 		if account.ID == selected {
 			return account, nil
@@ -1675,7 +1689,7 @@ func (a *App) PreviewModpack(path string) (modpack.Preview, error) {
 
 // modpackOptions 组装导入整合包所需的依赖（安装器、下载器与 CurseForge 接口）。
 func (a *App) modpackOptions() (modpack.Options, error) {
-	settings := a.GetSettings()
+	settings := a.settingsRaw()
 	ins := a.installerInstance()
 	if ins == nil {
 		return modpack.Options{}, errors.New("启动器尚未就绪")
@@ -1781,7 +1795,7 @@ func (a *App) ExportModpack(instanceID string) (string, error) {
 	if selected == "" {
 		return "", nil
 	}
-	settings := a.GetSettings()
+	settings := a.settingsRaw()
 	if err := modpack.Export(a.baseCtx(), modpack.ExportOptions{
 		InstanceID: id,
 		GameDir:    settings.GameDir,
@@ -1811,7 +1825,7 @@ func (a *App) setSelectedInstance(id string) {
 
 // contentClient 构造远程内容客户端（走网络设置）。
 func (a *App) contentClient() (*content.Client, error) {
-	settings := a.GetSettings()
+	settings := a.settingsRaw()
 	dl := a.downloaderInstance()
 	if dl == nil {
 		return nil, errors.New("下载器尚未就绪")

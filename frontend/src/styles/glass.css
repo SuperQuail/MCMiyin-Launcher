@@ -205,6 +205,14 @@
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
 }
 
+/* 占位文字统一用弱色，深色玻璃底上仍然可读但不与已填内容混淆 */
+.field input::placeholder,
+.field textarea::placeholder,
+.text-input::placeholder {
+  color: var(--on-surface-variant);
+  opacity: 0.72;
+}
+
 .sel__trigger {
   border-color: transparent;
   background: var(--glass-input);

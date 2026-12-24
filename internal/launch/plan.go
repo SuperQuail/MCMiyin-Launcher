@@ -54,6 +54,11 @@ type Options struct {
 	JavaPath string
 	// MaxMemoryMB 最大内存（MB）；<= 0 时用默认 2048。
 	MaxMemoryMB int
+	// AutoMemory 是否按主机物理内存自动计算堆上限（对齐 HMCL 的自动内存分配）；
+	// 无法计算时回退 MaxMemoryMB。
+	AutoMemory bool
+	// PhysicalMemory 物理内存快照（单测注入）；nil 表示取当前主机的探测结果。
+	PhysicalMemory *PhysicalMemoryStatus
 	// MinMemoryMB 初始内存（-Xms，MB）；0 表示不设置。
 	MinMemoryMB int
 	// MetaspaceMB 元空间 / 永久代大小（MB）；0 表示不设置。
@@ -117,6 +122,9 @@ type Plan struct {
 	// WindowWidth / WindowHeight 自定义分辨率；0 表示使用默认尺寸。
 	WindowWidth  int
 	WindowHeight int
+	// MaxMemoryMB 本次追加的 -Xmx 取值（MiB）；0 表示没有追加默认 -Xmx
+	// （自动内存模式下用户参数或版本 JSON 已经指定了 -Xmx）。
+	MaxMemoryMB int
 	// Java 选中的 Java 运行时。
 	Java java.Java
 	// Executable 实际启动使用的可执行文件（Windows 上可能是同目录的 javaw.exe）。
@@ -251,6 +259,24 @@ func Prepare(opts *Options) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
+	javaArch := javaArchOf(selected)
+
+	// 3.1 生效的堆上限：开启自动内存时按主机物理内存与 Java 位数计算，无法计算时
+	// 回退设置里的最大值（对齐 HMCL HMCLGameInstance.getLaunchOptions 的取值顺序）。
+	maxMemoryMB := opts.MaxMemoryMB
+	if opts.AutoMemory {
+		memory := QueryPhysicalMemory()
+		if opts.PhysicalMemory != nil {
+			memory = *opts.PhysicalMemory
+		}
+		bits := 64
+		if !javaIs64Bit(javaArch) {
+			bits = 32
+		}
+		if auto := AutoAllocateMemoryMB(memory.Total, memory.Available, bits); auto > 0 {
+			maxMemoryMB = auto
+		}
+	}
 
 	// 4. 库：classpath 与 natives 清单。
 	versionDir := filepath.Join(absGameDir, "versions", id)
@@ -327,7 +353,6 @@ func Prepare(opts *Options) (*Plan, error) {
 	if instanceName == "" {
 		instanceName = id
 	}
-	javaArch := javaArchOf(selected)
 	ctx := &argsContext{
 		instanceID:         id,
 		instanceName:       instanceName,
@@ -344,7 +369,8 @@ func Prepare(opts *Options) (*Plan, error) {
 		minecraftArguments: merged.MinecraftArguments,
 		arguments:          merged.Arguments,
 		env:                e,
-		maxMemoryMB:        opts.MaxMemoryMB,
+		autoMemory:         opts.AutoMemory,
+		maxMemoryMB:        maxMemoryMB,
 		minMemoryMB:        opts.MinMemoryMB,
 		metaspaceMB:        opts.MetaspaceMB,
 		userJVMArgs:        opts.JVMArgs,
@@ -412,6 +438,7 @@ func Prepare(opts *Options) (*Plan, error) {
 		VersionIsolation:  opts.VersionIsolation,
 		WindowWidth:       windowWidth,
 		WindowHeight:      windowHeight,
+		MaxMemoryMB:       planMaxMemoryMB(maxMemoryMB, opts, ctx),
 		Java:              selected,
 		Executable:        executable,
 		RequiredJavaMajor: required,
@@ -451,6 +478,18 @@ func javaArchOf(j java.Java) string {
 // 其余（x86_64 / arm64 / 未知）都按 64 位处理。
 func javaIs64Bit(arch string) bool {
 	return normalizeArchName(arch) != "x86"
+}
+
+// planMaxMemoryMB 返回本次启动追加的 -Xmx 取值（MiB，供 Plan 记录与展示）。
+// 自动内存模式下用户参数或版本 JSON 已经写了 -Xmx 时不追加默认值，返回 0。
+func planMaxMemoryMB(memoryMB int, opts *Options, ctx *argsContext) int {
+	if memoryMB <= 0 {
+		memoryMB = defaultMaxMemoryMB
+	}
+	if opts.AutoMemory && hasXmxArg(ctx) {
+		return 0
+	}
+	return memoryMB
 }
 
 // hasOptiFineLibrary 判断依赖库里是否有 OptiFine（optifine / net.optifine 组，

@@ -37,6 +37,7 @@ import {
   normalizeNBTFiles,
   normalizeNBTNode,
   normalizeSettings,
+  normalizeSystemMemory,
   normalizeWorldBackups,
   type Account,
   type AuthServer,
@@ -318,6 +319,8 @@ function createDesktopApi(): LauncherApi {
 
     writeNBTFile: (instanceId, relativePath, root) =>
       call<void>("WriteNBTFile", instanceId, relativePath, root),
+
+    getSystemMemory: async () => normalizeSystemMemory(await call("GetSystemMemory")),
 
     listJavaRuntimes: async (): Promise<JavaRuntime[]> =>
       normalizeJavaRuntimes(await call("ListJavaRuntimes")),

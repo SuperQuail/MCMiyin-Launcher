@@ -31,7 +31,11 @@ import {
   DEFAULT_DOWNLOAD_SETTINGS,
   DEFAULT_GAME_FILTER,
   defaultSettings,
+  gameDirInputValue,
+  isDefaultGameDir,
   joinJvmArgs,
+  normalizeGameDirInput,
+  normalizeSystemMemory,
   normalizeBackground,
   normalizeDownload,
   normalizeGameFilter,
@@ -1749,5 +1753,130 @@ describe("NBT 文件读写", () => {
     const servers = serverTree.children?.find((item) => item.name === "servers");
     expect(servers?.element_type).toBe("compound");
     expect(servers?.children?.length).toBeGreaterThan(0);
+  });
+});
+
+describe("演示后端：游戏目录与系统内存", () => {
+  it("默认游戏目录为 .minecraft，演示路径按绝对目录拼接", async () => {
+    const api = createDemoApi();
+    const settings = await api.getSettings();
+    expect(settings.game_dir).toBe(".minecraft");
+
+    const script = await api.generateLaunchScript("1.20.1-fabric");
+    expect(script).toBe(
+      "C:\\Users\\demo\\AppData\\Roaming\\.minecraft\\启动脚本-1.20.1-fabric.bat",
+    );
+    const modpack = await api.exportModpack("1.20.1-fabric");
+    expect(modpack.startsWith("C:\\Users\\demo\\AppData\\Roaming\\.minecraft\\")).toBe(true);
+  });
+
+  it("自定义游戏目录可以往返，留空或写回默认目录时归一化为 .minecraft", async () => {
+    const api = createDemoApi();
+    const base = await api.getSettings();
+
+    await api.saveSettings({ ...base, game_dir: "D:\\Games\\.minecraft" });
+    expect((await api.getSettings()).game_dir).toBe("D:\\Games\\.minecraft");
+    expect(await api.generateLaunchScript("1.20.1-fabric")).toBe(
+      "D:\\Games\\.minecraft\\启动脚本-1.20.1-fabric.bat",
+    );
+
+    await api.saveSettings({ ...base, game_dir: "" });
+    expect((await api.getSettings()).game_dir).toBe(".minecraft");
+
+    await api.saveSettings({
+      ...base,
+      game_dir: "C:\\Users\\demo\\AppData\\Roaming\\.minecraft",
+    });
+    expect((await api.getSettings()).game_dir).toBe(".minecraft");
+  });
+
+  it("系统内存信息为演示设备的合理数值", async () => {
+    const api = createDemoApi();
+    const memory = await api.getSystemMemory();
+    const gib = 1024 * 1024 * 1024;
+    expect(memory.total_bytes).toBe(16 * gib);
+    expect(memory.used_bytes).toBe(6 * gib);
+    expect(memory.available_bytes).toBe(10 * gib);
+    expect(memory.available_bytes).toBeGreaterThan(0);
+    expect(memory.auto_allocate_mb).toBeGreaterThan(0);
+    expect(memory.auto_allocate_mb).toBeLessThan(memory.total_bytes / (1024 * 1024));
+  });
+
+  it("实例设置的三态自动内存字段可以往返并保留 null", async () => {
+    const api = createDemoApi();
+    const initial = await api.getInstanceSettings("1.20.1-fabric");
+    expect(initial.auto_memory).toBeNull();
+
+    await api.saveInstanceSettings("1.20.1-fabric", {
+      ...initial,
+      auto_memory: true,
+      max_memory_mb: 0,
+    });
+    expect((await api.getInstanceSettings("1.20.1-fabric")).auto_memory).toBe(true);
+
+    await api.saveInstanceSettings("1.20.1-fabric", {
+      ...initial,
+      auto_memory: false,
+      max_memory_mb: 3072,
+    });
+    const manual = await api.getInstanceSettings("1.20.1-fabric");
+    expect(manual.auto_memory).toBe(false);
+    expect(manual.max_memory_mb).toBe(3072);
+
+    await api.saveInstanceSettings("1.20.1-fabric", { ...initial, auto_memory: null, max_memory_mb: 0 });
+    expect((await api.getInstanceSettings("1.20.1-fabric")).auto_memory).toBeNull();
+
+    expect(normalizeInstanceSettings({ auto_memory: true }).auto_memory).toBe(true);
+    expect(normalizeInstanceSettings({ auto_memory: "yes" }).auto_memory).toBeNull();
+    expect(normalizeInstanceSettings({}).auto_memory).toBeNull();
+  });
+});
+
+describe("游戏目录输入与系统内存归一化", () => {
+  it("默认目录在输入框里显示为空串，由占位提示", () => {
+    expect(isDefaultGameDir("")).toBe(true);
+    expect(isDefaultGameDir(".minecraft")).toBe(true);
+    expect(isDefaultGameDir(".Minecraft")).toBe(true);
+    expect(isDefaultGameDir("D:\\Games\\.minecraft")).toBe(false);
+
+    expect(gameDirInputValue(".minecraft")).toBe("");
+    expect(gameDirInputValue("")).toBe("");
+    expect(gameDirInputValue("D:\\Games\\.minecraft")).toBe("D:\\Games\\.minecraft");
+  });
+
+  it("留空或写默认目录都提交空串，自定义路径去掉首尾空白", () => {
+    expect(normalizeGameDirInput("")).toBe("");
+    expect(normalizeGameDirInput("   ")).toBe("");
+    expect(normalizeGameDirInput(".minecraft")).toBe("");
+    expect(normalizeGameDirInput("  D:\\Games\\.minecraft  ")).toBe("D:\\Games\\.minecraft");
+    expect(defaultSettings().game_dir).toBe(".minecraft");
+  });
+
+  it("系统内存归一化：字段缺失补 0，可用内存按未知处理", () => {
+    expect(normalizeSystemMemory(null)).toEqual({
+      total_bytes: 0,
+      available_bytes: -1,
+      used_bytes: 0,
+      auto_allocate_mb: 0,
+    });
+    expect(normalizeSystemMemory({ total_bytes: "1024", available_bytes: "bad" })).toEqual({
+      total_bytes: 1024,
+      available_bytes: -1,
+      used_bytes: 0,
+      auto_allocate_mb: 0,
+    });
+    expect(
+      normalizeSystemMemory({
+        total_bytes: 16384,
+        available_bytes: 1024,
+        used_bytes: 15360,
+        auto_allocate_mb: 2048,
+      }),
+    ).toEqual({
+      total_bytes: 16384,
+      available_bytes: 1024,
+      used_bytes: 15360,
+      auto_allocate_mb: 2048,
+    });
   });
 });

@@ -13,9 +13,11 @@ import { defaultInstallName, supportsOptifine } from "./installers";
 import { validateInstanceName } from "./instances";
 import {
   BACKGROUND_CUSTOM,
+  DEFAULT_GAME_DIR,
   DEFAULT_INSTANCE_SETTINGS,
   JAVA_MAJOR_RANGE,
   defaultSettings,
+  isDefaultGameDir,
   javaPhaseLabel,
   normalizeGameManifest,
   type Account,
@@ -61,6 +63,7 @@ import {
   type ReleaseInfo,
   type Settings,
   type Staged,
+  type SystemMemory,
   type UpdateCheck,
   type UpdateProgress,
   type WorldBackup,
@@ -78,6 +81,25 @@ export const DEMO_CUSTOM_BACKGROUND = "/backgrounds/miyin-smile.jpg";
 
 /** 演示用的假路径；真实后端保存的是数据目录下的文件。 */
 const DEMO_CUSTOM_BACKGROUND_PATH = "C:\\Users\\demo\\AppData\\Roaming\\miyin\\data\\backgrounds\\custom.jpg";
+
+/**
+ * 演示模式里默认游戏目录解析后的绝对路径。
+ *
+ * 设置里的 `game_dir` 在默认状态下是 `".minecraft"`（与真实后端一致），
+ * 拼接演示用的绝对路径（versions、脚本、整合包等）时改用这个前缀。
+ */
+const DEMO_GAME_DIR_ABS = "C:\\Users\\demo\\AppData\\Roaming\\.minecraft";
+
+/** 演示设备的物理内存信息（16 GiB 总量，自动分配建议 6 GiB）。 */
+export function demoSystemMemory(): SystemMemory {
+  const gib = 1024 * 1024 * 1024;
+  return {
+    total_bytes: 16 * gib,
+    available_bytes: 10 * gib,
+    used_bytes: 6 * gib,
+    auto_allocate_mb: 6144,
+  };
+}
 
 /** 演示用的发行列表：一个正式版 + 一个预发行版，用来验证「默认只收正式版」。 */
 export function demoReleases(): ReleaseInfo[] {
@@ -896,12 +918,19 @@ export function createDemoApi(): LauncherApi {
   let version = DEMO_VERSION;
   let settings: Settings = {
     ...defaultSettings(),
-    game_dir: "C:\\Users\\demo\\AppData\\Roaming\\.minecraft",
     java_path: "C:\\Program Files\\Java\\jdk-21\\bin\\javaw.exe",
     max_memory_mb: 4096,
     selected_instance: DEMO_INSTANCES[0].id,
     selected_account: "offline:miyin",
   };
+
+  /**
+   * 拼接演示路径用的游戏目录：默认（`".minecraft"` 或空串）解析成演示绝对目录，
+   * 自定义路径直接使用设置值。
+   */
+  function demoGameDir(): string {
+    return isDefaultGameDir(settings.game_dir) ? DEMO_GAME_DIR_ABS : settings.game_dir.trim();
+  }
 
   let instances: Instance[] = DEMO_INSTANCES.map((item) => ({ ...item }));
   let accounts: Account[] = [
@@ -1012,7 +1041,7 @@ export function createDemoApi(): LauncherApi {
   function finishJavaInstall(major: number): void {
     javaTimers.delete(major);
     const runtime: JavaRuntime = {
-      path: settings.game_dir.replace(/\\[^\\]*$/, "") + "\\miyin\\data\\java\\" + major + "\\bin\\javaw.exe",
+      path: demoGameDir().replace(/\\[^\\]*$/, "") + "\\miyin\\data\\java\\" + major + "\\bin\\javaw.exe",
       version: major + ".0.4",
       major,
       vendor: "Eclipse Temurin",
@@ -1236,7 +1265,7 @@ export function createDemoApi(): LauncherApi {
           name: target.name,
           version: target.version,
           loader: target.loader,
-          path: settings.game_dir + "\\versions\\" + id,
+          path: demoGameDir() + "\\versions\\" + id,
           ...(optifine ? { optifine } : {}),
         },
       ];
@@ -1645,8 +1674,23 @@ export function createDemoApi(): LauncherApi {
     },
 
     async saveSettings(next: Settings) {
-      settings = { ...next, network: { ...next.network }, download: { ...next.download } };
+      // 后端把空串、`.minecraft` 与启动器目录下的默认目录视为同一状态，保存后统一回 `.minecraft`
+      const dir = next.game_dir.trim();
+      const gameDir =
+        isDefaultGameDir(dir) || dir.toLowerCase() === DEMO_GAME_DIR_ABS.toLowerCase()
+          ? DEFAULT_GAME_DIR
+          : dir;
+      settings = {
+        ...next,
+        game_dir: gameDir,
+        network: { ...next.network },
+        download: { ...next.download },
+      };
       accounts = accounts.map((account) => ({ ...account, selected: isSelected(account) }));
+    },
+
+    async getSystemMemory(): Promise<SystemMemory> {
+      return demoSystemMemory();
     },
 
     async pickCustomBackground() {
@@ -1823,7 +1867,7 @@ export function createDemoApi(): LauncherApi {
 
     async exportModpack(instanceId: string): Promise<string> {
       demoInstance(instanceId);
-      const path = settings.game_dir + "\\整合包-" + instanceId + ".mrpack";
+      const path = demoGameDir() + "\\整合包-" + instanceId + ".mrpack";
       emitLog(t("demo.log.modpackExported", { path }));
       return path;
     },
@@ -1951,7 +1995,7 @@ export function createDemoApi(): LauncherApi {
         throw new Error(t("demo.error.instanceExists", { name }));
       }
       instances = instances.map((item) =>
-        item.id === id ? { ...item, id: name, name, path: settings.game_dir + "\\versions\\" + name } : item,
+        item.id === id ? { ...item, id: name, name, path: demoGameDir() + "\\versions\\" + name } : item,
       );
       // 以实例 id 为键的缓存一并迁移
       const movedSettings = instanceSettingsStore.get(id);
@@ -1991,7 +2035,7 @@ export function createDemoApi(): LauncherApi {
       }
       instances = [
         ...instances,
-        { ...source, id: name, name, path: settings.game_dir + "\\versions\\" + name },
+        { ...source, id: name, name, path: demoGameDir() + "\\versions\\" + name },
       ];
       const sourceSettings = instanceSettingsStore.get(id);
       if (sourceSettings) instanceSettingsStore.set(name, { ...sourceSettings });
@@ -2291,7 +2335,7 @@ export function createDemoApi(): LauncherApi {
     async generateLaunchScript(instanceId: string) {
       const instance = instances.find((item) => item.id === instanceId);
       if (!instance) throw new Error(t("demo.error.instanceMissing", { id: instanceId }));
-      const path = settings.game_dir + "\\启动脚本-" + instanceId + ".bat";
+      const path = demoGameDir() + "\\启动脚本-" + instanceId + ".bat";
       emitLog(t("demo.log.scriptExported", { path }));
       return path;
     },

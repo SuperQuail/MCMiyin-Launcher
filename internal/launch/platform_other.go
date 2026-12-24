@@ -4,7 +4,6 @@ package launch
 
 import (
 	"os"
-	"strconv"
 	"strings"
 	"sync"
 )
@@ -13,7 +12,7 @@ var (
 	systemVersionOnce  sync.Once
 	systemVersionValue string
 	memoryOnce         sync.Once
-	memoryValue        uint64
+	memoryInfo         PhysicalMemoryStatus
 )
 
 // systemVersion 在非 Windows 平台上读取系统发行版版本号，用于规则的 os.version 匹配。
@@ -31,33 +30,30 @@ func systemVersion() string {
 	return systemVersionValue
 }
 
-// physicalMemoryBytes 在非 Windows 平台上读取物理内存总量（字节）。
+// queryPhysicalMemory 在非 Windows 平台上读取物理内存总量与可用量。
 //
-// Linux 取 /proc/meminfo 的 MemTotal（单位 kB）；其它平台或读取失败返回 0，
-// 此时不追加按物理内存决定的调优参数。
-func physicalMemoryBytes() uint64 {
+// Linux 解析 /proc/meminfo（MemTotal 与 MemAvailable）；读取或解析失败时返回
+// Total=0、Available=-1。
+func queryPhysicalMemory() PhysicalMemoryStatus {
 	memoryOnce.Do(func() {
 		data, err := os.ReadFile("/proc/meminfo")
 		if err != nil {
+			memoryInfo = PhysicalMemoryStatus{Available: -1}
 			return
 		}
-		for _, line := range strings.Split(string(data), "\n") {
-			if !strings.HasPrefix(line, "MemTotal:") {
-				continue
-			}
-			fields := strings.Fields(line)
-			if len(fields) < 2 {
-				return
-			}
-			kb, err := strconv.ParseUint(fields[1], 10, 64)
-			if err != nil {
-				return
-			}
-			memoryValue = kb * 1024
-			return
-		}
+		memoryInfo = parseMeminfo(string(data))
 	})
-	return memoryValue
+	return memoryInfo
+}
+
+// physicalMemoryBytes 返回主机物理内存总量（字节）；探测失败时返回 0，
+// 此时不追加按物理内存决定的调优参数。
+func physicalMemoryBytes() uint64 {
+	status := queryPhysicalMemory()
+	if status.Total <= 0 {
+		return 0
+	}
+	return uint64(status.Total)
 }
 
 // applyProcessPriority 在非 Windows 平台上不处理进程优先级：优先级由启动命令的

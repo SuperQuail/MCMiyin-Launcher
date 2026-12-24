@@ -3,8 +3,11 @@ import { useEffect, useState } from "react";
 import { formatBytes, formatDate, MIYIN, plainNotes } from "../../api/art";
 import { openExternal } from "../../api/bridge";
 import {
+  DEFAULT_GAME_DIR,
   LANGUAGE_OPTIONS,
+  gameDirInputValue,
   joinJvmArgs,
+  normalizeGameDirInput,
   splitJvmArgs,
   type Language,
   type ProxyMode,
@@ -54,14 +57,14 @@ export function SettingsView() {
 
   // 文本输入的本地草稿：失焦或回车时提交
   const [proxyUrl, setProxyUrl] = useState(app.settings.network.proxy_url ?? "");
-  const [gameDir, setGameDir] = useState(app.settings.game_dir);
+  const [gameDir, setGameDir] = useState(gameDirInputValue(app.settings.game_dir));
   const [javaPath, setJavaPath] = useState(app.settings.java_path);
   const [memory, setMemory] = useState(String(app.settings.max_memory_mb));
   const [jvmArgs, setJvmArgs] = useState(joinJvmArgs(app.settings.jvm_args));
 
   useEffect(() => {
     setProxyUrl(app.settings.network.proxy_url ?? "");
-    setGameDir(app.settings.game_dir);
+    setGameDir(gameDirInputValue(app.settings.game_dir));
     setJavaPath(app.settings.java_path);
     setMemory(String(app.settings.max_memory_mb));
     setJvmArgs(joinJvmArgs(app.settings.jvm_args));
@@ -82,8 +85,10 @@ export function SettingsView() {
   }
 
   function commitGameDir(): void {
-    if (gameDir.trim() === app.settings.game_dir) return;
-    void app.patchSettings({ game_dir: gameDir.trim() });
+    const next = normalizeGameDirInput(gameDir);
+    if (next === normalizeGameDirInput(app.settings.game_dir)) return;
+    // 留空表示恢复默认目录：后端会把空串解析为启动器目录下的 .minecraft
+    void app.patchSettings({ game_dir: next });
   }
 
   function commitJavaPath(): void {
@@ -276,11 +281,11 @@ export function SettingsView() {
 
       <SettingGroup title={t("settings.group.games")}>
         <div className="set-list card">
-          <SettingRow title={t("settings.games.dir")}>
+          <SettingRow title={t("settings.games.dir")} sub={t("settings.games.dirHint")}>
             <Field>
               <input
                 type="text"
-                placeholder="C:\\Users\\you\\AppData\\Roaming\\.minecraft"
+                placeholder={DEFAULT_GAME_DIR}
                 value={gameDir}
                 onChange={(event) => setGameDir(event.target.value)}
                 onBlur={commitGameDir}
@@ -298,7 +303,7 @@ export function SettingsView() {
             <Field>
               <input
                 type="text"
-                placeholder="C:\\Program Files\\Java\\jdk-21\\bin\\javaw.exe"
+                placeholder={t("settings.games.javaPathPlaceholder")}
                 value={javaPath}
                 onChange={(event) => setJavaPath(event.target.value)}
                 onBlur={commitJavaPath}

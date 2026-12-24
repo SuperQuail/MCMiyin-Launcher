@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/config"
+	"github.com/SuperQuail/MCMiyin-Launcher/internal/instance"
 )
 
 // newInstanceTestApp 构造一个指向临时目录的 App（dataDir = root/.miyin，
@@ -108,5 +109,52 @@ func TestListInstancesClearsSelectionWhenEmpty(t *testing.T) {
 	}
 	if saved.SelectedInstance != "" {
 		t.Fatalf("落盘的 SelectedInstance = %q，期望清空", saved.SelectedInstance)
+	}
+}
+
+// TestEffectiveSettingsCarriesAutoMemory 断言实例设置的自动内存开关会进入合并后的
+// 生效设置（prepareLaunch 从这里取出传给启动装配）。
+func TestEffectiveSettingsCarriesAutoMemory(t *testing.T) {
+	root := t.TempDir()
+	app := newInstanceTestApp(t, root)
+	id := "1.20.1"
+	writeTestVersion(t, filepath.Join(root, ".minecraft"), id)
+
+	auto := true
+	if err := app.SaveInstanceSettings(id, instance.InstanceSettings{
+		VersionIsolation: true,
+		AutoMemory:       &auto,
+		MaxMemoryMB:      4096,
+	}); err != nil {
+		t.Fatalf("保存实例设置失败: %v", err)
+	}
+
+	eff, err := app.instanceManager().EffectiveSettings(id, instance.Global{MaxMemoryMB: 2048})
+	if err != nil {
+		t.Fatalf("EffectiveSettings 失败: %v", err)
+	}
+	if !eff.AutoMemory {
+		t.Error("自动内存开启时生效设置里 AutoMemory 应为 true")
+	}
+	if eff.MaxMemoryMB != 4096 {
+		t.Errorf("MaxMemoryMB = %d，期望实例的 4096", eff.MaxMemoryMB)
+	}
+
+	// 关闭自动内存后回到手动值。
+	if err := app.SaveInstanceSettings(id, instance.InstanceSettings{
+		VersionIsolation: true,
+		MaxMemoryMB:      3072,
+	}); err != nil {
+		t.Fatalf("保存实例设置失败: %v", err)
+	}
+	eff, err = app.instanceManager().EffectiveSettings(id, instance.Global{MaxMemoryMB: 2048})
+	if err != nil {
+		t.Fatalf("EffectiveSettings 失败: %v", err)
+	}
+	if eff.AutoMemory {
+		t.Error("没有开启自动内存时 AutoMemory 应为 false")
+	}
+	if eff.MaxMemoryMB != 3072 {
+		t.Errorf("MaxMemoryMB = %d，期望 3072", eff.MaxMemoryMB)
 	}
 }

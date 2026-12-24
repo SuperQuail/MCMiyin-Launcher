@@ -36,6 +36,8 @@
 | 22 | `internal/config`、`app.go`、前端状态 | 默认游戏目录以绝对路径写进 `settings.json`，复制启动器到别处后仍指向旧目录的 `.minecraft`；选中实例只认配置里的旧 id，不按实际版本校正 | 默认游戏目录以相对值 `.minecraft` 保存，相对启动器目录解析；旧版本绝对默认值（父目录带 `.miyin`）自动迁移；`ListInstances` 按实际 `versions/` 校正选中项（有效则保留，不存在选第一个实际实例，没有实例清空）并写回配置，前端同步配置并以实际实例作为有效选中项 | HMCL `GameDirectoryManager` 的 `PortablePath.of(".minecraft")` 与 `HMCLGameRepository.refreshSelectedInstance` |
 | 23 | `internal/launch` | 直接沿用版本 JSON 的 `logging.client`，官方配置的控制台 appender 用 `XMLLayout`，日志窗口里是 `<log4j:Event …>` 原始 XML | 1.7 及以上由 `Prepare` 写纯文本 layout 的 `log4j2.xml` 到实例目录（1.7–1.11 用 `%msg%n`，1.12 起加 `{nolookups}` 与 `NETWORK_PACKETS` 过滤），`-Dlog4j.configurationFile` 指向它且不覆盖用户/版本 JSON 同名参数；1.6.4 及更早与写入失败退回版本 JSON 的 `logging.client` 并记 `Plan.Warnings` | HMCL `DefaultLauncher.isUsingLog4j` / `getLog4jConfigurationFile` / `extractLog4jConfigurationFile` |
 | 24 | `internal/avatar`、`app_avatar.go` | 账号列表只显示名字首字母，没有真实头像 | 新增 `GetAccountAvatar`：按会话服务器查档案纹理、下载皮肤、按 `drawAvatar` 规则裁成 64×64（脸部放大 + 帽子层叠加），缓存到 `<dataDir>/cache/avatars`（6 小时） | HMCL `TexturesLoader` 的 `loadTexture` / `drawAvatar` |
+| 25 | `internal/launch`、`internal/instance`、`app_memory.go` | 最大内存只能手填，不看设备物理内存；取不到可用内存时也无从判断 | 实例设置新增 `auto_memory` 三态（`nil` 沿用 / `true` 自动 / `false` 手动）；新增 `QueryPhysicalMemory`（Windows `GlobalMemoryStatusEx`、Linux `/proc/meminfo`、macOS `sysctl` + `vm_stat`）与 `AutoAllocateMemoryMB`（256 MiB 预留、8 / 16 GiB 分段 0.8 / 0.4 / 0.2、按 1 MiB 对齐、32 位 768 MiB 上限与 256 MiB 下限、64 位 24 GiB 上限与 512 MiB 下限），无法计算时回退设置值，用户或版本 JSON 已写 `-Xmx` 时不追加默认值；绑定 `GetSystemMemory` 供界面展示设备内存与建议值 | HMCL `PhysicalMemoryStatus`、`HMCLGameRepository.getAutoAllocatedMemory`、`GameSettings` 的 `autoMemory` |
+| 26 | `internal/config`、`app.go` | 设置界面里的游戏目录总是绝对路径，看不出哪一个是「默认目录」 | `GetSettings().GameDir` 按展示形式返回：默认目录是相对值 `.minecraft`（与 `settings.json` 一致），自定义目录是绝对路径；内部逻辑仍用绝对路径，`SaveSettings` 收到 `.minecraft` / 空串 / 默认目录绝对路径都解析回当前启动器下的默认目录 | HMCL 设置页用 `PortablePath` 展示与保存游戏目录 |
 
 ---
 
@@ -76,7 +78,8 @@
 
 | 项 | HMCL | 本项目 | 保留原因 |
 | --- | --- | --- | --- |
-| 最大内存 | 可空（自动建议），界面约束范围 | 配置层只做「`<=0` 回默认 2048」，范围由界面约束 | 配置是纯 JSON，避免读盘时静默改小用户设置 |
+| 最大内存 | 可空（自动建议），界面约束范围 | 配置层只做「`<=0` 回默认 2048」，范围由界面约束；实例侧用 `auto_memory` 三态叠加自动分配（第 25 项），全局最大内存仍是具体数值 | 配置是纯 JSON，避免读盘时静默改小用户设置 |
+| 自动分配的结果 | `getAutoAllocatedMemory` 返回字节，写入启动选项 | 按 1 MiB 对齐后换算成 MiB 整数（`AutoAllocateMemoryMB`），只影响 `-Xmx` | 启动参数与界面都按 MB 展示，避免半 MB 的取值 |
 | 离线账号 UUID | `UUID.nameUUIDFromBytes`（与官方离线 UUID 相同） | 同左（`MD5("OfflinePlayer:"+name)`，版本位 3、variant 10xx） | 与官方离线 UUID 规则一致，避免进服被当成新玩家 |
 | 实例 `lastPlayed` | 记录启动时间 | 启动成功后在实例目录写 `.lastplayed`（Unix 毫秒），缺失时退回目录 mtime | 与 HMCL 的语义一致，且兼容旧实例目录 |
 | 实例图标 | 支持自定义图标集 | `icon.png` | 现有实例页只需一张图标 |
@@ -97,6 +100,8 @@
 | `logging.client` 下载与 `${path}` 替换 | 1.7 及以上改为启动器自写的 `log4j2.xml`（第 23 项）；1.6.4 及更早沿用 `logging.client`（第 1、2、3 项） |
 | 日志渲染 | 1.7 及以上写实例目录 `log4j2.xml`（1.7 / 1.12 两套 pattern）；真机 1.7.10 日志输出为 `[HH:MM:SS] [线程/级别]: 消息` 纯文本、无 `<log4j:` 行；1.12 布局用 log4j 2.8.1 验证 `{nolookups}` 不展开 `${…}` 且 `NETWORK_PACKETS` 被过滤 |
 | 账号头像 | 会话服务器纹理 → 皮肤 → `drawAvatar` 裁剪 → 缓存（第 24 项）；离线账号与取不到皮肤时由界面退回名字首字母 |
+| 自动内存分配 | 物理内存探测 → 公式（256 MiB 预留、8 / 16 GiB 分段、1 MiB 对齐、32 / 64 位上下限）→ 回退设置值 → 生成 `-Xmx`（第 25 项）；用户或版本 JSON 已写 `-Xmx` 时不追加默认值；`GetSystemMemory` 给界面展示总量 / 可用 / 已用与 64 位建议值 |
+| 设置里的游戏目录 | 对外展示为相对值 `.minecraft`（默认目录）或绝对路径（自定义目录），内部逻辑按绝对路径工作（第 26 项）；`SaveSettings` 传 `.minecraft` / 空串 / 默认目录绝对路径都回到默认目录 |
 | `jar`（继承版本指定父 jar） | 安装、补全、启动三处取用顺序一致（`jar` → 实例自身 → 根版本） |
 | `mainClass` / `downloads` / `assets` / `assetIndex` / `type` / `javaVersion` | 已解析并在启动与补全中使用 |
 | `releaseTime` / `complianceLevel` | 已解析；实例页暂无展示字段 |

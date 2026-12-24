@@ -318,6 +318,34 @@ export function normalizeJavaRuntimes(raw: unknown): JavaRuntime[] {
     .filter((item) => item.path !== "");
 }
 
+/** 物理内存信息（`GetSystemMemory` 的结果，版本设置的内存条与自动分配使用）。 */
+export interface SystemMemory {
+  /** 物理内存总量（字节）。 */
+  total_bytes: number;
+  /** 可用内存（字节）；`-1` 表示未知。 */
+  available_bytes: number;
+  /** 已用内存（字节）；未知时为 0。 */
+  used_bytes: number;
+  /** 64 位自动分配建议（MiB）；无法计算时为 0。 */
+  auto_allocate_mb: number;
+}
+
+/** 内存信息归一化：数字字段缺失或非法时补 0，`available_bytes` 缺省按未知（-1）处理。 */
+export function normalizeSystemMemory(raw: unknown): SystemMemory {
+  const value = (raw ?? {}) as Partial<SystemMemory>;
+  const number = (input: unknown, fallback: number): number => {
+    if (input === undefined || input === null || input === "") return fallback;
+    const parsed = Number(input);
+    return Number.isFinite(parsed) ? Math.round(parsed) : fallback;
+  };
+  return {
+    total_bytes: Math.max(0, number(value.total_bytes, 0)),
+    available_bytes: number(value.available_bytes, -1),
+    used_bytes: Math.max(0, number(value.used_bytes, 0)),
+    auto_allocate_mb: Math.max(0, number(value.auto_allocate_mb, 0)),
+  };
+}
+
 /** 自动下载 Java 的镜像类型。 */
 export type JavaImageType = "jre" | "jdk";
 
@@ -637,6 +665,11 @@ export interface InstanceSettings {
   java_path: string;
   /** 最大内存（MB）；`0` 表示沿用全局设置。 */
   max_memory_mb: number;
+  /**
+   * 内存分配方式：`null` 表示沿用旧语义（`max_memory_mb > 0` 手动，否则沿用全局），
+   * `true` 表示自动分配，`false` 表示手动使用 `max_memory_mb`。
+   */
+  auto_memory?: boolean | null;
   /** 附加 JVM 参数；`null` 表示沿用全局设置，`[]` 表示显式清空。 */
   jvm_args: string[] | null;
   /** 附加游戏参数；`null` 表示沿用全局设置，`[]` 表示显式清空。 */
@@ -656,6 +689,7 @@ export interface InstanceSettings {
 export const DEFAULT_INSTANCE_SETTINGS: InstanceSettings = {
   java_path: "",
   max_memory_mb: 0,
+  auto_memory: null,
   jvm_args: null,
   game_args: null,
   window_width: 0,
@@ -682,6 +716,7 @@ export function normalizeInstanceSettings(raw: unknown): InstanceSettings {
   return {
     java_path: String(value.java_path ?? ""),
     max_memory_mb: nonNegativeInt(value.max_memory_mb),
+    auto_memory: typeof value.auto_memory === "boolean" ? value.auto_memory : null,
     jvm_args: normalizeNullableArgs(value.jvm_args),
     game_args: normalizeNullableArgs(value.game_args),
     window_width: nonNegativeInt(value.window_width),
@@ -1526,6 +1561,9 @@ export interface LauncherApi {
   /** 把根节点写回一个 NBT 文件。 */
   writeNBTFile(instanceId: string, relativePath: string, root: NBTNode): Promise<void>;
 
+  /** 物理内存信息（版本设置的内存条与自动分配使用）。 */
+  getSystemMemory(): Promise<SystemMemory>;
+
   /** 可用的 Java 运行时（用户指定 / 启动器下载 / 系统探测）。 */
   listJavaRuntimes(): Promise<JavaRuntime[]>;
   /**
@@ -1610,6 +1648,34 @@ export interface LauncherApi {
   windowIsMaximised(): boolean;
 }
 
+/**
+ * 默认游戏目录的取值：后端在没有明确设置路径时返回 `".minecraft"`，
+ * 表示使用启动器目录下的默认目录；保存空串或该值都会恢复默认。
+ */
+export const DEFAULT_GAME_DIR = ".minecraft";
+
+/** 判断设置里的游戏目录是否为默认目录（空串与 `".minecraft"` 同义）。 */
+export function isDefaultGameDir(value: string): boolean {
+  const trimmed = value.trim();
+  return trimmed === "" || trimmed.toLowerCase() === DEFAULT_GAME_DIR;
+}
+
+/**
+ * 游戏目录输入框要显示的文本：默认目录显示为空串（由 placeholder 提示），
+ * 自定义路径显示原路径。
+ */
+export function gameDirInputValue(value: string): string {
+  return isDefaultGameDir(value) ? "" : value.trim();
+}
+
+/**
+ * 游戏目录输入框提交后的取值：留空时回传空串（后端恢复默认），
+ * 否则回传去除首尾空白的路径。
+ */
+export function normalizeGameDirInput(value: string): string {
+  return isDefaultGameDir(value) ? "" : value.trim();
+}
+
 /** 设置的默认值（后端字段缺失时的兜底）。 */
 export function defaultSettings(): Settings {
   return {
@@ -1619,7 +1685,7 @@ export function defaultSettings(): Settings {
     custom_cursor: true,
     background: DEFAULT_BACKGROUND,
     custom_background: "",
-    game_dir: "",
+    game_dir: DEFAULT_GAME_DIR,
     java_path: "",
     max_memory_mb: 2048,
     jvm_args: [],

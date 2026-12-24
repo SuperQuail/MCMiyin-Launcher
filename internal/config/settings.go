@@ -258,6 +258,13 @@ func resolveGameDir(dataDir, raw string) string {
 	return cleaned
 }
 
+// PortableGameDir 返回对外展示（界面输入框、settings.json）的游戏目录：
+// 默认目录写成相对值 ".minecraft"，复制启动器后在新目录仍解析到新位置的默认游戏目录；
+// 自定义目录保持绝对路径。
+func PortableGameDir(dataDir, gameDir string) string {
+	return portableGameDir(dataDir, gameDir)
+}
+
 // portableGameDir 返回写进 settings.json 的游戏目录：默认目录写成相对值 ".minecraft"，
 // 复制启动器后在新目录仍解析到新位置的默认游戏目录；自定义目录保持绝对路径。
 func portableGameDir(dataDir, gameDir string) string {

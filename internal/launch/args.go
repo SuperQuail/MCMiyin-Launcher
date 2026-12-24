@@ -56,6 +56,9 @@ type argsContext struct {
 
 	env environment
 
+	// autoMemory 表示堆上限按主机物理内存自动计算：此时用户 JVM 参数或版本 JSON 的
+	// jvm 参数里已经写了 -Xmx 时不再追加默认 -Xmx。
+	autoMemory   bool
 	maxMemoryMB  int
 	minMemoryMB  int
 	metaspaceMB  int
@@ -152,12 +155,15 @@ func buildArguments(c *argsContext) []string {
 	}
 	args := make([]string, 0, 96)
 
-	// 1. 内存与元空间。
+	// 1. 内存与元空间。自动内存模式下用户参数或版本 JSON 已经写了 -Xmx 时跳过默认值，
+	// 把堆上限交给这些参数。
 	maxMemory := c.maxMemoryMB
 	if maxMemory <= 0 {
 		maxMemory = defaultMaxMemoryMB
 	}
-	args = append(args, "-Xmx"+strconv.Itoa(maxMemory)+"m")
+	if !(c.autoMemory && hasXmxArg(c)) {
+		args = append(args, "-Xmx"+strconv.Itoa(maxMemory)+"m")
+	}
 	if c.minMemoryMB > 0 && (c.maxMemoryMB <= 0 || c.minMemoryMB <= c.maxMemoryMB) {
 		args = appendDefaultPrefixed(args, nil, "-Xms", strconv.Itoa(c.minMemoryMB)+"m")
 	}
@@ -585,6 +591,26 @@ func isUnstableOption(arg, prefix string) bool {
 	}
 	rest := arg[len(prefix):]
 	return rest == "" || strings.HasPrefix(rest, "=") || strings.HasPrefix(rest, "+") || strings.HasPrefix(rest, "-")
+}
+
+// hasXmxArg 判断用户附加 JVM 参数或版本 JSON 的 jvm 参数里是否已经写了 -Xmx。
+// 只按令牌前缀判断：版本 JSON 里可能是 -Xmx2G 这类具体值。
+func hasXmxArg(c *argsContext) bool {
+	for _, a := range c.userJVMArgs {
+		if strings.HasPrefix(strings.TrimSpace(a), "-Xmx") {
+			return true
+		}
+	}
+	if c.arguments != nil {
+		for _, arg := range c.arguments.JVM {
+			for _, v := range arg.Values {
+				if strings.HasPrefix(strings.TrimSpace(v), "-Xmx") {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // appendDefaultPrefixed 追加「前缀 + 取值」形式的默认参数（如 -Xms1024m、-Xss1m）：

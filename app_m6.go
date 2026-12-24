@@ -540,7 +540,7 @@ func (a *App) WriteNBTFile(instanceID, relativePath string, root NBTNode) error 
 
 // instanceWorkDir 返回实例的游戏工作目录：版本隔离开启时是实例目录，关闭时是游戏根目录。
 func (a *App) instanceWorkDir(instanceID string) (string, error) {
-	settings := a.GetSettings()
+	settings := a.settingsRaw()
 	mgr := a.instanceManager()
 	instSettings, err := mgr.Settings(instanceID)
 	if err != nil {
