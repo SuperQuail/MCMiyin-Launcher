@@ -475,10 +475,15 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       const [nextInstances, nextAccounts] = await Promise.all([api.listInstances(), api.listAccounts()]);
       setInstances(nextInstances ?? []);
       setAccounts(nextAccounts ?? []);
+      // 后端在扫描实际实例后会按 .minecraft/versions 校正选中项并写回配置，这里同步回来。
+      const nextSettings = await api.getSettings();
+      if (nextSettings.selected_instance !== settingsRef.current.selected_instance) {
+        applySettings(nextSettings);
+      }
     } catch (error) {
       notify("error", t("notify.loadInstancesFailed", { error: errorText(error) }));
     }
-  }, [notify]);
+  }, [applySettings, notify]);
 
   /** 装完之后选中刚装好的那个实例（刷新一次实例列表后选取）；返回它的 id。 */
   const selectInstalled = useCallback(
@@ -535,9 +540,6 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       try {
         await api.deleteInstance(id);
         await refresh();
-        if (settingsRef.current.selected_instance === id) {
-          await patchSettings({ selected_instance: "" });
-        }
         notify("info", t("notify.instanceDeleted"));
         return true;
       } catch (error) {
@@ -1500,7 +1502,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   );
 
   const selectedInstance = useMemo(
-    () => instances.find((item) => item.id === settings.selected_instance) ?? null,
+    () => instances.find((item) => item.id === settings.selected_instance) ?? instances[0] ?? null,
     [instances, settings.selected_instance],
   );
 

@@ -381,11 +381,41 @@ func (a *App) ListInstances() ([]game.Instance, error) {
 	instances, err := game.Scan(versionsDir)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
+			a.reconcileSelectedInstance(nil)
 			return []game.Instance{}, nil
 		}
 		return nil, err
 	}
+	a.reconcileSelectedInstance(instances)
 	return instances, nil
+}
+
+// reconcileSelectedInstance 按 versions/ 实际扫描到的实例修正选中项（对齐 HMCL
+// refreshSelectedInstance）：选中项不在实际实例里时选第一个实例，没有实例时清空；
+// 有变化时写回配置，避免配置里的旧选中项指向已删除或不存在的版本。
+func (a *App) reconcileSelectedInstance(instances []game.Instance) {
+	a.mu.Lock()
+	selected := strings.TrimSpace(a.settings.SelectedInstance)
+	found := ""
+	for _, inst := range instances {
+		if inst.ID == selected {
+			found = selected
+			break
+		}
+	}
+	if found == "" && len(instances) > 0 {
+		found = instances[0].ID
+	}
+	changed := found != a.settings.SelectedInstance
+	if changed {
+		a.settings.SelectedInstance = found
+	}
+	dataDir := a.dataDir
+	settings := a.settings
+	a.mu.Unlock()
+	if changed && dataDir != "" {
+		_ = config.Save(dataDir, settings)
+	}
 }
 
 // instanceManager 构造实例管理器（使用当前游戏目录与启动器数据目录）。

@@ -50,7 +50,12 @@ type Fetcher interface {
 
 ## 2. `.minecraft` 目录布局
 
-`GameDir` 即 `.minecraft`，布局对齐官方启动器与 HMCL（两者目录互通，可互相识别已装版本）：
+`GameDir` 即 `.minecraft`，布局对齐官方启动器与 HMCL（两者目录互通，可互相识别已装版本）。
+默认游戏目录是启动器同目录下的 `.minecraft`，配置里以相对值 `.minecraft` 保存：复制启动器
+（连同 `.miyin` 配置）到新位置后，仍会读取新目录下的 `.minecraft`；旧版本写下的默认绝对路径
+在启动时按 `.miyin` 标记迁移为当前目录的默认游戏目录，用户自定义的其它路径保持原样。
+
+目录布局如下：
 
 ```text
 .minecraft/

@@ -15,6 +15,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -214,6 +215,59 @@ func defaultGameDir(dataDir string) string {
 	return filepath.Join(filepath.Dir(dataDir), gameDirName)
 }
 
+// samePath 比较两个已清理的路径：Windows 下大小写不敏感，其它平台精确比较。
+func samePath(a, b string) bool {
+	a, b = filepath.Clean(a), filepath.Clean(b)
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
+}
+
+// resolveGameDir 把配置里的游戏目录解析成绝对路径。
+//
+// 空值、相对路径（包括默认值 ".minecraft"）相对启动器目录（dataDir 的上一级）解析，
+// 因此复制启动器后默认游戏目录仍指向新位置下的 .minecraft（对齐 HMCL 的 PortablePath
+// 默认目录）。绝对路径保留原值，但会迁移旧版本写下的默认值：形如
+// <原启动器目录>/.minecraft 且其父目录带有 .miyin 数据目录时，视为当前启动器目录下的
+// 默认游戏目录。custom 的绝对路径（父目录没有 .miyin）不受影响。
+func resolveGameDir(dataDir, raw string) string {
+	defaultDir := filepath.Clean(defaultGameDir(dataDir))
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return defaultDir
+	}
+	if !filepath.IsAbs(raw) {
+		return filepath.Clean(filepath.Join(filepath.Dir(dataDir), raw))
+	}
+	cleaned := filepath.Clean(raw)
+	if samePath(cleaned, defaultDir) {
+		return defaultDir
+	}
+	base := filepath.Base(cleaned)
+	name := base
+	if runtime.GOOS == "windows" {
+		name = strings.ToLower(name)
+	}
+	if name == gameDirName {
+		parent := filepath.Dir(cleaned)
+		if st, err := os.Stat(filepath.Join(parent, dataDirName)); err == nil && st.IsDir() {
+			return defaultDir
+		}
+	}
+	return cleaned
+}
+
+// portableGameDir 返回写进 settings.json 的游戏目录：默认目录写成相对值 ".minecraft"，
+// 复制启动器后在新目录仍解析到新位置的默认游戏目录；自定义目录保持绝对路径。
+func portableGameDir(dataDir, gameDir string) string {
+	gameDir = strings.TrimSpace(gameDir)
+	if gameDir == "" || samePath(gameDir, defaultGameDir(dataDir)) {
+		return gameDirName
+	}
+	return filepath.Clean(gameDir)
+}
+
 // SettingsPath 返回配置文件路径 <dataDir>/settings.json。
 func SettingsPath(dataDir string) string {
 	return filepath.Join(dataDir, settingsFileName)
@@ -280,10 +334,7 @@ func (s *Settings) Normalize(dataDir string) {
 	s.Background = normalizeBackground(s.Background)
 	s.CustomBackground = strings.TrimSpace(s.CustomBackground)
 
-	if strings.TrimSpace(s.GameDir) == "" {
-		s.GameDir = defaultGameDir(dataDir)
-	}
-	s.GameDir = filepath.Clean(s.GameDir)
+	s.GameDir = resolveGameDir(dataDir, s.GameDir)
 
 	s.JavaPath = strings.TrimSpace(s.JavaPath)
 
@@ -433,7 +484,10 @@ func Save(dataDir string, s Settings) error {
 		return fmt.Errorf("config: 创建配置目录 %q 失败: %w", dataDir, err)
 	}
 
-	data, err := json.MarshalIndent(s, "", "  ")
+	// 序列化时把默认游戏目录写成相对值，保证复制启动器后可移植。
+	out := s
+	out.GameDir = portableGameDir(dataDir, s.GameDir)
+	data, err := json.MarshalIndent(out, "", "  ")
 	if err != nil {
 		return fmt.Errorf("config: 序列化配置失败: %w", err)
 	}

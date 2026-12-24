@@ -30,7 +30,7 @@
 
 ## 数据目录（对齐 HMCL）
 
-- 游戏目录默认是启动器同级的 `.minecraft/`（`versions/`、`libraries/`、`assets/` 等结构与 HMCL 一致），可在设置中修改。
+- 游戏目录默认是启动器同级的 `.minecraft/`（`versions/`、`libraries/`、`assets/` 等结构与 HMCL 一致），可在设置中修改；默认目录以相对值保存，复制启动器到新位置后仍会读取新目录下的 `.minecraft/`。
 - 启动器设置存放在同级隐藏文件夹 `.miyin/`（Windows 带隐藏属性），全部用 JSON 保存：`settings.json`、`accounts.json`，自定义背景在 `.miyin/backgrounds/`。
 
 ## 远程更新

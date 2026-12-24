@@ -982,7 +982,7 @@ describe("M5 实例操作与加载器安装", () => {
     await expect(api.renameInstance("1.20.1-fabric-copy", "1.19.2-forge")).rejects.toThrow();
   });
 
-  it("duplicateInstance 复制出独立实例，deleteInstance 删除并清空选中", async () => {
+  it("duplicateInstance 复制出独立实例，deleteInstance 删除并改选剩余实例", async () => {
     const api = createDemoApi();
     await api.duplicateInstance("1.20.1-fabric", "1.20.1-fabric-copy");
     const list = await api.listInstances();
@@ -990,8 +990,9 @@ describe("M5 实例操作与加载器安装", () => {
     await expect(api.duplicateInstance("1.20.1-fabric", "1.20.1-fabric-copy")).rejects.toThrow();
 
     await api.deleteInstance("1.20.1-fabric");
-    expect((await api.listInstances()).some((item) => item.id === "1.20.1-fabric")).toBe(false);
-    expect((await api.getSettings()).selected_instance).toBe("");
+    const remaining = await api.listInstances();
+    expect(remaining.some((item) => item.id === "1.20.1-fabric")).toBe(false);
+    expect((await api.getSettings()).selected_instance).toBe(remaining[0]?.id ?? "");
     // 副本仍可用
     expect((await api.getInstanceDetail("1.20.1-fabric-copy")).instance.id).toBe("1.20.1-fabric-copy");
   });

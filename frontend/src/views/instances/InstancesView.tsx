@@ -55,7 +55,7 @@ export function InstancesView({ onNavigate }: { onNavigate: (view: ViewId) => vo
   const [action, setAction] = useState<InstanceAction | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const modpack = useModpackImport();
-  const selectedId = app.settings.selected_instance;
+  const selectedId = app.selectedInstance?.id ?? "";
   const closeMenu = useCallback(() => setMenu(null), []);
   /** 选中行的节点：切换选中项后滚动到它。 */
   const selectedRow = useRef<HTMLLIElement | null>(null);

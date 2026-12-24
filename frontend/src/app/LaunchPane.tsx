@@ -49,7 +49,8 @@ export function LaunchPane() {
   }, [open]);
 
   // 滚轮切换实例（对齐 HMCL `FXUtils.onScroll`）：要 preventDefault 只能挂非被动监听
-  const { instances, settings, selectInstance } = app;
+  const { instances, selectInstance } = app;
+  const selectedId = app.selectedInstance?.id ?? "";
   useEffect(() => {
     const node = box.current;
     if (!node) return;
@@ -58,12 +59,12 @@ export function LaunchPane() {
       if ((event.target as HTMLElement | null)?.closest(".launch__menu")) return;
       if (instances.length === 0) return;
       event.preventDefault();
-      const next = cycleInstanceId(instances, settings.selected_instance, event.deltaY);
+      const next = cycleInstanceId(instances, selectedId, event.deltaY);
       if (next) void selectInstance(next);
     };
     node.addEventListener("wheel", onWheel, { passive: false });
     return () => node.removeEventListener("wheel", onWheel);
-  }, [instances, settings.selected_instance, selectInstance]);
+  }, [instances, selectedId, selectInstance]);
 
   const launch = useCallback(async () => {
     if (instance) {

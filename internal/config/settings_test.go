@@ -858,3 +858,99 @@ func TestNormalizeLaunchRanges(t *testing.T) {
 		})
 	}
 }
+
+// TestSaveWritesPortableGameDir 断言默认游戏目录以相对值 .minecraft 写入配置，
+// 复制启动器到新目录后仍解析到新目录下的 .minecraft。
+func TestSaveWritesPortableGameDir(t *testing.T) {
+	dir := t.TempDir()
+	if err := Save(dir, Default(dir)); err != nil {
+		t.Fatalf("Save 失败: %v", err)
+	}
+	data, err := os.ReadFile(SettingsPath(dir))
+	if err != nil {
+		t.Fatalf("读取配置失败: %v", err)
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(data, &raw); err != nil {
+		t.Fatalf("解析配置失败: %v", err)
+	}
+	if raw["game_dir"] != ".minecraft" {
+		t.Fatalf("写入的 game_dir = %v，期望 .minecraft", raw["game_dir"])
+	}
+	got, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load 失败: %v", err)
+	}
+	if want := filepath.Join(filepath.Dir(dir), ".minecraft"); got.GameDir != want {
+		t.Fatalf("Load GameDir = %q，期望 %q", got.GameDir, want)
+	}
+}
+
+// TestLoadResolvesRelativeGameDir 断言相对 game_dir 相对启动器目录解析。
+func TestLoadResolvesRelativeGameDir(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(SettingsPath(dir), []byte(`{"game_dir":"my-game"}`), 0o644); err != nil {
+		t.Fatalf("写配置失败: %v", err)
+	}
+	got, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load 失败: %v", err)
+	}
+	if want := filepath.Join(filepath.Dir(dir), "my-game"); got.GameDir != want {
+		t.Fatalf("GameDir = %q，期望 %q", got.GameDir, want)
+	}
+}
+
+// TestLoadMigratesLegacyAbsoluteDefault 断言旧版本写下的默认绝对路径（父目录带 .miyin）
+// 在复制启动器后被迁移到当前目录的默认 .minecraft。
+func TestLoadMigratesLegacyAbsoluteDefault(t *testing.T) {
+	root := t.TempDir()
+	oldData := filepath.Join(root, "old-launcher", ".miyin")
+	newData := filepath.Join(root, "new-launcher", ".miyin")
+	for _, dir := range []string{oldData, newData} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("创建目录失败: %v", err)
+		}
+	}
+	legacy := filepath.Join(filepath.Dir(oldData), ".minecraft")
+	body, _ := json.Marshal(map[string]any{"game_dir": legacy})
+	if err := os.WriteFile(SettingsPath(newData), body, 0o644); err != nil {
+		t.Fatalf("写配置失败: %v", err)
+	}
+	got, err := Load(newData)
+	if err != nil {
+		t.Fatalf("Load 失败: %v", err)
+	}
+	if want := filepath.Join(filepath.Dir(newData), ".minecraft"); got.GameDir != want {
+		t.Fatalf("GameDir = %q，期望迁移到 %q", got.GameDir, want)
+	}
+}
+
+// TestLoadKeepsCustomAbsoluteGameDir 断言自定义绝对目录不会被迁移成默认目录。
+func TestLoadKeepsCustomAbsoluteGameDir(t *testing.T) {
+	dir := t.TempDir()
+	custom := filepath.Join(t.TempDir(), "games", "my-pack")
+	if err := os.MkdirAll(filepath.Dir(custom), 0o755); err != nil {
+		t.Fatalf("创建目录失败: %v", err)
+	}
+	body, _ := json.Marshal(map[string]any{"game_dir": custom})
+	if err := os.WriteFile(SettingsPath(dir), body, 0o644); err != nil {
+		t.Fatalf("写配置失败: %v", err)
+	}
+	got, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load 失败: %v", err)
+	}
+	if got.GameDir != filepath.Clean(custom) {
+		t.Fatalf("GameDir = %q，期望保留自定义目录 %q", got.GameDir, custom)
+	}
+	if err := Save(dir, got); err != nil {
+		t.Fatalf("Save 失败: %v", err)
+	}
+	data, _ := os.ReadFile(SettingsPath(dir))
+	var raw map[string]any
+	_ = json.Unmarshal(data, &raw)
+	if raw["game_dir"] != filepath.Clean(custom) {
+		t.Fatalf("保存后的 game_dir = %v，期望保持绝对路径", raw["game_dir"])
+	}
+}

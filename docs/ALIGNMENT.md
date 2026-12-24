@@ -33,6 +33,7 @@
 | 19 | `internal/launch`、`internal/game` | `os.version` 规则拿不到系统版本；实例 `lastPlayed` 用目录 mtime 近似 | 平台探测系统版本（Windows 注册表、Linux `/proc/sys/kernel/osrelease`）供 `os.version` 规则求值；启动成功后在实例目录写 `.lastplayed`（Unix 毫秒），实例扫描优先读它 | HMCL `OSVersion`、实例的启动时间记录 |
 | 20 | `internal/instance` | 没有世界备份、整合包无法更新 | 新增世界备份（打包 / 列出 / 恢复 / 删除，含路径与 zip-slip 校验）与整合包更新（按记录核对文件、清理过期受管文件，不重装原版与加载器） | HMCL 的存档备份与整合包更新入口 |
 | 21 | `internal/auth`、`app.go` | 微软登录只有设备码流程，且要求设置里填 OAuth 客户端 ID；没有授权码回调、没有拥有权检查 | 使用内置的公共客户端 ID（`auth.DefaultMicrosoftClientID`，取自 HMCL 官方包）；支持浏览器授权码 + PKCE + 本地回调服务器（29111–29115，中英文回调页面）与设备码 / 二维码两种流程；`Authenticate` 在换到 Minecraft 令牌后先做 `entitlements/mcstore` 拥有权检查；XErr 码补全到 HMCL 的六项 | HMCL `OAuth`、`OAuthServer`、`MicrosoftService.authenticateViaLiveAccessToken`、`MicrosoftAccountLoginPane` 的扫码地址 |
+| 22 | `internal/config`、`app.go`、前端状态 | 默认游戏目录以绝对路径写进 `settings.json`，复制启动器到别处后仍指向旧目录的 `.minecraft`；选中实例只认配置里的旧 id，不按实际版本校正 | 默认游戏目录以相对值 `.minecraft` 保存，相对启动器目录解析；旧版本绝对默认值（父目录带 `.miyin`）自动迁移；`ListInstances` 按实际 `versions/` 校正选中项（有效则保留，不存在选第一个实际实例，没有实例清空）并写回配置，前端同步配置并以实际实例作为有效选中项 | HMCL `GameDirectoryManager` 的 `PortablePath.of(".minecraft")` 与 `HMCLGameRepository.refreshSelectedInstance` |
 
 ---
 

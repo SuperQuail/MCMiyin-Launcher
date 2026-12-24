@@ -1631,6 +1631,11 @@ export function createDemoApi(): LauncherApi {
     },
 
     async listInstances() {
+      // 对齐后端：没有有效选中项时按实际实例列表选第一个，列表为空时清空选中。
+      const selected = settings.selected_instance;
+      const valid = instances.some((item) => item.id === selected);
+      const nextSelected = valid ? selected : (instances[0]?.id ?? "");
+      if (nextSelected !== selected) settings = { ...settings, selected_instance: nextSelected };
       return instances.map((item) => localizeInstance(item));
     },
 
@@ -1963,7 +1968,9 @@ export function createDemoApi(): LauncherApi {
       instanceLoaders.delete(id);
       modpackInstances.delete(id);
       worldBackupStore.delete(id);
-      if (settings.selected_instance === id) settings = { ...settings, selected_instance: "" };
+      if (settings.selected_instance === id) {
+        settings = { ...settings, selected_instance: instances[0]?.id ?? "" };
+      }
       emitLog(t("demo.log.instanceDeleted", { name: id }));
     },
 
