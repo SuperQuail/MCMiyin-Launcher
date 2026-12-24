@@ -185,9 +185,11 @@ type MissingFilesError struct{ Items []string }
 // Error(): 缺少 3 个必要文件，请重新安装该版本：a.jar、b.jar、c.jar（等 3 个）
 ```
 
-虚拟资源目录（老版本 `assets/virtual/<index>`）与日志配置文件
-（`assets/log_configs/<logging.client.file.id>`）缺失**不阻断**启动，只记进 `Plan.Warnings`：
-日志配置文件缺失时本次启动不追加日志配置参数，游戏以默认 log4j 配置运行。
+虚拟资源目录（老版本 `assets/virtual/<index>`）缺失**不阻断**启动，只记进 `Plan.Warnings`。
+日志配置也不阻断启动：1.7 及以上的版本由 `Prepare` 自己写 `log4j2.xml`（见 §4.7），不依赖
+`assets/log_configs/`；1.6.4 及更早的版本（或写入失败回退版本 JSON 的 `logging.client` 时）
+配置在 `assets/log_configs/<file.id>`，文件缺失时本次不追加日志配置参数并记进
+`Plan.Warnings`，游戏以默认 log4j 配置运行。
 版本 JSON 本身缺失/损坏在链解析阶段就报错（错误信息里带实例 id 与「请重新安装该版本」）。
 
 `Prepare` 的校验是最后一道闸门：启动流程在它之前先执行 `install.RepairVersion`（见 §5.2），
@@ -219,7 +221,7 @@ java
 ├─ -Dminecraft.launcher.version=<version>  │ 版本 JSON 的 arguments.jvm 里已经写了同名参数就不重复
 ├─ -Dminecraft.client.jar=<clientJar>      │
 ├─ <legacy 平台参数>                        │ 仅 legacy 版本：Windows 的 heapdump 路径与 Windows 10 的 os 参数
-├─ <logging.client.argument>               │ 版本 JSON 的 logging.client（-Dlog4j.configurationFile=${path}）
+├─ -Dlog4j.configurationFile=<log4j2.xml>  │ 日志配置参数（1.7 及以上指向实例目录的 log4j2.xml，见 §4.7）
 ├─ -Dfile.encoding=UTF-8                   │ 默认字符集与日志输出编码（Java 19 起改用 -Dstdout.encoding）
 ├─ -Dsun.stdout.encoding=UTF-8             │
 ├─ -Dsun.stderr.encoding=UTF-8             │
@@ -285,7 +287,7 @@ java
 | `${resolution_width}` / `${resolution_height}` | 自定义分辨率启用时取设置的尺寸，否则 `854` / `480` |
 | `${file_separator}` | Windows `\`，其它 `/` |
 | `${language}` | 设置里的界面语言（`zh-CN` / `en-US`），缺省 `zh-CN` |
-| `${path}` | 日志配置文件路径（仅 `logging.client.argument` 里使用） |
+| `${path}` | 日志配置参数里的配置路径：1.7 及以上是 `<实例目录>/log4j2.xml`，1.6.4 及更早或回退时是 `<gameDir>/assets/log_configs/<file.id>` |
 | `${quickPlaySingleplayer}` / `${quickPlayMultiplayer}` | 快速进入的目标（存档目录名 / 服务器地址）；未启用或版本不支持时为空串 |
 | `${quickPlayRealms}` | 空串（未支持领域快速进入） |
 | `${quickPlayPath}` | 快速进入日志文件：`<工作目录>/logs/quickplay.log` |
@@ -296,10 +298,14 @@ java
 `-Dminecraft.client.jar` 这四项与 HMCL `CommandBuilder.addDefault` 同义：用户参数或版本 JSON 的
 `arguments.jvm` 里已经写了同前缀的参数时不重复追加。
 
-- **日志配置**：版本 JSON 的 `logging.client.argument`（官方清单从 1.7 起写作
-  `-Dlog4j.configurationFile=${path}`）追加进 JVM 参数，`${path}` 替换成
-  `<gameDir>/assets/log_configs/<file.id>` 的绝对路径。文件由安装/补全阶段下载（见
-  `docs/INSTALL.md` §3.4）；子版本用空的 `logging` 段可以关掉父版本的日志配置（LiteLoader 的做法）。
+- **日志配置**：1.7 及以上的版本由 `Prepare` 在实例目录写一份纯文本 layout 的 `log4j2.xml`
+  （见 §4.7），并把 `-Dlog4j.configurationFile=${path}` 追加进 JVM 参数，`${path}` 是
+  `<gameDir>/versions/<id>/log4j2.xml` 的绝对路径；1.6.4 及更早的版本与写入失败的回退沿用
+  版本 JSON 的 `logging.client`（官方清单从 1.7 起写作 `-Dlog4j.configurationFile=${path}`），
+  `${path}` 是 `<gameDir>/assets/log_configs/<file.id>`，文件由安装/补全阶段下载（见
+  `docs/INSTALL.md` §3.4），子版本用空的 `logging` 段可以关掉父版本的日志配置（LiteLoader 的做法）。
+  两种情况都按默认参数处理：版本 JSON 的 `arguments.jvm` 或用户 JVM 参数里已经写了
+  `-Dlog4j.configurationFile=` 时不覆盖、不重复。
 - **默认字符集与日志输出编码**：本项目的日志窗口按 UTF-8 解码进程输出，因此把默认字符集
   与游戏标准输出的编码固定为 UTF-8（对齐 HMCL 统一输出编码的做法）：`-Dfile.encoding=UTF-8`，
   Java 19 起用 `-Dstdout.encoding` / `-Dstderr.encoding`，更早的版本用 `-Dsun.stdout.encoding` /
@@ -386,6 +392,32 @@ BootstrapLauncher 版本从合并后的库列表里取（`cpw.mods:bootstraplaun
 
 快速进入目标的取值：`singleplayer` 是存档目录名，`multiplayer` 是 `host[:port]`（校验见
 `docs/M5.md` §3.1）。`${quickPlayPath}` 固定取 `<工作目录>/logs/quickplay.log`。
+
+### 4.7 日志渲染（`log4j2.xml`）
+
+官方版本 JSON 的 `logging.client` 配置里，控制台 appender 用的是 `XMLLayout`，游戏写到标准
+输出的每一行日志都是 `<log4j:Event …>` / `<log4j:Message …>` 形式的原始 XML，日志窗口里
+读不出可读日志。对齐 HMCL `DefaultLauncher.isUsingLog4j` / `getLog4jConfigurationFile` /
+`extractLog4jConfigurationFile`：1.7 及以上的版本由启动器自己写一份纯文本 layout 的 log4j2
+配置到实例目录，并让游戏用它。
+
+- **版本判定**（按继承链根版本号，`log4jLayoutFor`）：1.7 及以上启用；1.6.4 及更早不生成也
+  不覆盖实例目录里的文件，沿用版本 JSON 的 `logging.client`；快照与其它无法识别的版本号
+  按现代版本处理（1.12 布局）。
+- **两套布局**：
+  - 1.7–1.11：`[%d{HH:mm:ss}] [%t/%level]: %msg%n`（这些版本自带的 log4j 2.0 不支持 `{nolookups}`）；
+  - 1.12 起：`[%d{HH:mm:ss}] [%t/%level]: %msg{nolookups}%n`，并在 Root 上加
+    `MarkerFilter marker="NETWORK_PACKETS"`（`onMatch="DENY"`）。
+
+  两套都输出到 Console（`SYSTEM_OUT`）与 `RollingRandomAccessFile`（`logs/latest.log`，按天与
+  启动滚动成 `.gz`），Root 级别 `info`。
+- **写入**：每次 `Prepare` 都用「同目录临时文件 + rename」原子写到
+  `<gameDir>/versions/<id>/log4j2.xml`（无论是否版本隔离，都在实例目录），每次重写，被改坏的
+  文件会被恢复。写入失败不阻断启动：回到版本 JSON 的 `logging.client`，并记进 `Plan.Warnings`
+  （「写入日志配置 … 失败，本次改用版本自带的日志配置」）。
+- **参数**：生效路径写在 `Plan.LogConfig`，`${path}` 取它，`-Dlog4j.configurationFile=<绝对路径>`
+  按默认参数追加 —— 版本 JSON 没有这条参数时也补；用户 JVM 参数或版本 JSON 的 `arguments.jvm`
+  里已经写了同名参数时不覆盖、不重复。
 
 ---
 

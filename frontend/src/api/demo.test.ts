@@ -156,6 +156,24 @@ describe("演示后端", () => {
     await expect(api.addOfflineAccount("   ")).rejects.toThrow();
   });
 
+  it("账号头像：演示账号返回 data URI，结果稳定，未知账号报错", async () => {
+    const api = createDemoApi();
+    const [first] = await api.listAccounts();
+
+    const avatar = await api.getAccountAvatar(first.id);
+    expect(avatar.startsWith("data:image/")).toBe(true);
+    expect(avatar.length).toBeGreaterThan(64);
+    // 同一账号的头像固定，不会每次读取都变
+    expect(await api.getAccountAvatar(first.id)).toBe(avatar);
+
+    const second = await api.addOfflineAccount("Steve");
+    const other = await api.getAccountAvatar(second.id);
+    expect(other.startsWith("data:image/")).toBe(true);
+    expect(other).not.toBe(avatar);
+
+    await expect(api.getAccountAvatar("offline:nobody")).rejects.toThrow();
+  });
+
   it("示例数据里的实例列表不为空，且 id 唯一", async () => {
     const api = createDemoApi();
     const instances = await api.listInstances();

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/auth"
+	"github.com/SuperQuail/MCMiyin-Launcher/internal/avatar"
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/config"
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/content"
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/download"
@@ -56,6 +57,9 @@ type App struct {
 
 	// microsoftNewClient 构造微软登录客户端；nil 时用 auth.NewMicrosoftClient。
 	microsoftNewClient func(*http.Client) *auth.MicrosoftClient
+
+	// avatarNewClient 构造账号头像客户端；nil 时用默认配置（缓存目录 + 网络代理设置）。
+	avatarNewClient func(*http.Client) *avatar.Client
 
 	// emitHook 是测试用的发送钩子；非 nil 时 emit 改由它记录事件。
 	emitHook func(name string, payload any)

@@ -200,6 +200,12 @@ function createDesktopApi(): LauncherApi {
 
     selectAccount: (id) => call<void>("SelectAccount", id),
 
+    // 头像：后端返回 PNG data URL，离线账号或读取失败时 reject（调用方保留首字母兜底）
+    async getAccountAvatar(accountId: string): Promise<string> {
+      const value = await call<string>("GetAccountAvatar", accountId);
+      return typeof value === "string" ? value : "";
+    },
+
     async startMicrosoftLogin(flow: MicrosoftLoginFlow): Promise<MicrosoftLogin> {
       return normalizeMicrosoftLogin(await call("StartMicrosoftLogin", flow));
     },

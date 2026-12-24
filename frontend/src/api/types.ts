@@ -1409,6 +1409,12 @@ export interface LauncherApi {
   addOfflineAccount(name: string): Promise<Account>;
   removeAccount(id: string): Promise<void>;
   selectAccount(id: string): Promise<void>;
+  /**
+   * 读取账号的 Minecraft 头像（64×64 的 PNG data URL）。
+   *
+   * 离线账号或读取失败时后端返回错误，调用方保留首字母兜底；非字符串结果归一化为空串。
+   */
+  getAccountAvatar(accountId: string): Promise<string>;
 
   /**
    * 开始微软登录：`browser` 返回授权页地址，`device` 返回用户码与二维码内容。

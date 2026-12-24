@@ -133,8 +133,9 @@ type Plan struct {
 	ClientJar string
 	// NativesDir natives 解压目录（java.library.path 指向它）。
 	NativesDir string
-	// LogConfig 日志配置文件（assets/log_configs/<id>）；版本描述文件没有 logging.client
-	// 或不需要日志配置时为空。
+	// LogConfig 生效的日志配置文件路径：1.7 及以上是启动器写在实例目录的
+	// <RootDir>/versions/<instanceID>/log4j2.xml，1.6.4 及更早或写入失败时是
+	// assets/log_configs/<id>；空表示不需要日志配置。
 	LogConfig string
 	// Classpath classpath 条目（库 jar + 客户端 jar，绝对路径，保序去重）。
 	Classpath []string
@@ -263,10 +264,6 @@ func Prepare(opts *Options) (*Plan, error) {
 	clientJar, missingJar := resolveClientJar(absGameDir, id, merged, rootID)
 	assetsIndex := assetsIndexID(merged)
 	assetsDir := filepath.Join(absGameDir, "assets")
-	logConfigArg, logConfigPath, err := resolveLogConfig(absGameDir, merged)
-	if err != nil {
-		return nil, err
-	}
 	missing := make([]string, 0, 5)
 	if missingJar != "" {
 		missing = append(missing, missingJar)
@@ -288,6 +285,13 @@ func Prepare(opts *Options) (*Plan, error) {
 		return nil, &MissingFilesError{Items: missing}
 	}
 
+	// 5.1 日志配置：1.7 及以上的版本写启动器自己的 log4j2.xml 到实例目录（官方版本 JSON
+	// 的 logging 配置用 XML layout，日志窗口里会显示成原始 XML 事件）；老版本与写入失败
+	// 退回版本 JSON 的 logging.client。
+	logConfigArg, logConfigPath, logWarning, err := prepareLogConfig(absGameDir, versionDir, rootID, merged)
+	if err != nil {
+		return nil, err
+	}
 	// 日志配置文件缺失不阻断启动：本次跳过日志配置参数（游戏以默认 log4j 配置运行），
 	// 补全流程会在能联网时把它下载回来。
 	if logConfigPath != "" && !isRegularFile(logConfigPath) {
@@ -380,6 +384,9 @@ func Prepare(opts *Options) (*Plan, error) {
 	}
 
 	warnings := make([]string, 0, 3)
+	if logWarning != "" {
+		warnings = append(warnings, logWarning)
+	}
 	if logConfigPath != "" && logConfigArg == "" {
 		warnings = append(warnings, fmt.Sprintf("日志配置文件 %s 不存在，本次启动不追加日志配置参数", logConfigPath))
 	}

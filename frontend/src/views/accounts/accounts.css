@@ -104,6 +104,15 @@
   font-weight: 700;
 }
 
+/* 真实皮肤头像：保持 Minecraft 的像素颗粒清晰 */
+.account__avatar--img {
+  display: block;
+  object-fit: cover;
+  image-rendering: pixelated;
+  background: var(--glass-input);
+  box-shadow: var(--glass-highlight-soft);
+}
+
 .account__text {
   flex: 1;
   min-width: 0;

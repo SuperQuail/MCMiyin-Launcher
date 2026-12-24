@@ -218,8 +218,9 @@ type StageProgress struct {
 - 没有 `logging` 段的版本（1.6 及更早）直接跳过，不创建 `assets/log_configs/`。
 - `RepairVersion` 同样检查该文件并按需补全，但**下载失败不算补全失败**：日志配置缺失不影响游戏
   启动（游戏以默认 log4j 配置运行），离线时照常启动，等能联网时再补。
-- 启动时 `logging.client.argument` 会追加进 JVM 参数、`${path}` 替换成该文件的绝对路径，
-  详见 `docs/LAUNCH.md` §4.2。
+- 1.7 及以上启动时不再直接使用该 XML 文件：`launch.Prepare` 在实例目录生成纯文本 layout 的
+  `log4j2.xml`，并通过 `-Dlog4j.configurationFile` 指向它（对齐 HMCL）；`assets/log_configs/`
+  里的官方配置仍会安装/补全，用于 1.6.4 及更早版本或写入失败时的回退。详见 `docs/LAUNCH.md` §4.7。
 
 ### 3.5 虚拟资源重建（1.6 及更早）
 

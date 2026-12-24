@@ -856,6 +856,41 @@ function demoUuid(name: string): string {
   ].join("-");
 }
 
+/** 演示账号头像的配色：皮肤 / 头发 / 眼睛 / 底色。 */
+const DEMO_AVATAR_PALETTES: ReadonlyArray<readonly [string, string, string, string]> = [
+  ["#f0c8a0", "#4a3728", "#2b2b2b", "#3b5bdb"],
+  ["#e8b98a", "#1f1f1f", "#26292e", "#2f9e44"],
+  ["#d8a06a", "#b5651d", "#2b2b2b", "#9c36b5"],
+  ["#f6d3b0", "#8b5a2b", "#26292e", "#e8590c"],
+];
+
+/**
+ * 演示账号头像：64×64 像素脸，编码成 SVG data URI。
+ *
+ * 纯字符串生成，不请求网络；配色与五官由种子散列决定，同一账号结果稳定。
+ */
+function demoAvatar(seed: string): string {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < seed.length; index += 1) {
+    hash = (hash ^ seed.charCodeAt(index)) >>> 0;
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  const [skin, hair, eye, background] = DEMO_AVATAR_PALETTES[hash % DEMO_AVATAR_PALETTES.length];
+  const eyeY = 32 + (((hash >>> 4) & 1) === 0 ? 0 : 8);
+  const mouthWidth = [8, 16, 24][(hash >>> 5) % 3];
+  const hairHeight = 8 + (((hash >>> 7) & 1) === 0 ? 8 : 16);
+  const svg =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" shape-rendering="crispEdges">' +
+    `<rect width="64" height="64" fill="${background}"/>` +
+    `<rect x="8" y="8" width="48" height="48" fill="${skin}"/>` +
+    `<rect x="8" y="8" width="48" height="${hairHeight}" fill="${hair}"/>` +
+    `<rect x="16" y="${eyeY}" width="8" height="8" fill="${eye}"/>` +
+    `<rect x="40" y="${eyeY}" width="8" height="8" fill="${eye}"/>` +
+    `<rect x="${32 - mouthWidth / 2}" y="48" width="${mouthWidth}" height="8" fill="${eye}"/>` +
+    "</svg>";
+  return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+}
+
 /** 演示后端：数据全在内存，定时器模拟下载进度。 */
 export function createDemoApi(): LauncherApi {
   let version = DEMO_VERSION;
@@ -1673,6 +1708,12 @@ export function createDemoApi(): LauncherApi {
       }
       settings = { ...settings, selected_account: id };
       accounts = accounts.map((account) => ({ ...account, selected: isSelected(account) }));
+    },
+
+    async getAccountAvatar(id) {
+      const account = accounts.find((item) => item.id === id);
+      if (!account) throw new Error(t("demo.error.accountMissing"));
+      return demoAvatar(account.id);
     },
 
     async startMicrosoftLogin(flow: MicrosoftLoginFlow): Promise<MicrosoftLogin> {

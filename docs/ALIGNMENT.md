@@ -34,6 +34,8 @@
 | 20 | `internal/instance` | 没有世界备份、整合包无法更新 | 新增世界备份（打包 / 列出 / 恢复 / 删除，含路径与 zip-slip 校验）与整合包更新（按记录核对文件、清理过期受管文件，不重装原版与加载器） | HMCL 的存档备份与整合包更新入口 |
 | 21 | `internal/auth`、`app.go` | 微软登录只有设备码流程，且要求设置里填 OAuth 客户端 ID；没有授权码回调、没有拥有权检查 | 使用内置的公共客户端 ID（`auth.DefaultMicrosoftClientID`，取自 HMCL 官方包）；支持浏览器授权码 + PKCE + 本地回调服务器（29111–29115，中英文回调页面）与设备码 / 二维码两种流程；`Authenticate` 在换到 Minecraft 令牌后先做 `entitlements/mcstore` 拥有权检查；XErr 码补全到 HMCL 的六项 | HMCL `OAuth`、`OAuthServer`、`MicrosoftService.authenticateViaLiveAccessToken`、`MicrosoftAccountLoginPane` 的扫码地址 |
 | 22 | `internal/config`、`app.go`、前端状态 | 默认游戏目录以绝对路径写进 `settings.json`，复制启动器到别处后仍指向旧目录的 `.minecraft`；选中实例只认配置里的旧 id，不按实际版本校正 | 默认游戏目录以相对值 `.minecraft` 保存，相对启动器目录解析；旧版本绝对默认值（父目录带 `.miyin`）自动迁移；`ListInstances` 按实际 `versions/` 校正选中项（有效则保留，不存在选第一个实际实例，没有实例清空）并写回配置，前端同步配置并以实际实例作为有效选中项 | HMCL `GameDirectoryManager` 的 `PortablePath.of(".minecraft")` 与 `HMCLGameRepository.refreshSelectedInstance` |
+| 23 | `internal/launch` | 直接沿用版本 JSON 的 `logging.client`，官方配置的控制台 appender 用 `XMLLayout`，日志窗口里是 `<log4j:Event …>` 原始 XML | 1.7 及以上由 `Prepare` 写纯文本 layout 的 `log4j2.xml` 到实例目录（1.7–1.11 用 `%msg%n`，1.12 起加 `{nolookups}` 与 `NETWORK_PACKETS` 过滤），`-Dlog4j.configurationFile` 指向它且不覆盖用户/版本 JSON 同名参数；1.6.4 及更早与写入失败退回版本 JSON 的 `logging.client` 并记 `Plan.Warnings` | HMCL `DefaultLauncher.isUsingLog4j` / `getLog4jConfigurationFile` / `extractLog4jConfigurationFile` |
+| 24 | `internal/avatar`、`app_avatar.go` | 账号列表只显示名字首字母，没有真实头像 | 新增 `GetAccountAvatar`：按会话服务器查档案纹理、下载皮肤、按 `drawAvatar` 规则裁成 64×64（脸部放大 + 帽子层叠加），缓存到 `<dataDir>/cache/avatars`（6 小时） | HMCL `TexturesLoader` 的 `loadTexture` / `drawAvatar` |
 
 ---
 
@@ -67,7 +69,7 @@
 | 分片并发 | 单连接流式下载（`FileDownloadTask`） | 大文件（≥ 2×分片）多连接分片，默认开启 | AGENTS 的特定要求 |
 | ETag 缓存仓库（`DefaultCacheRepository`） | 有本地缓存仓库，支持 304 复用 | 无独立缓存仓库；已存在的目标文件按 sha1 直接跳过 | 缓存命中收益主要在重复安装，sha1 跳过已覆盖 |
 | BMCLAPI `x-bmclapi-hash` 缓存复用 | 支持 | 不支持 | 依赖 BMCLAPI 私有响应头 |
-| `logging` 配置来源 | 使用启动器自带的 `log4j2.xml`（`instanceRoot/log4j2.xml`） | 使用版本 JSON 的 `logging.client`，落到 `assets/log_configs/` | 官方启动器的布局，`assets/` 与官方互通 |
+| `logging` 配置来源 | 使用启动器自带的 `log4j2.xml`（`instanceRoot/log4j2.xml`） | 1.7 及以上写 `<versions>/<id>/log4j2.xml` 并传给游戏；1.6.4 及更早与写入失败时回退版本 JSON 的 `logging.client`（`assets/log_configs/`） | 现代版本与 HMCL 一致；1.6.4 及更早没有 log4j2，沿用官方启动器的布局 |
 | 1.6 及更早的 `resources/` 重建 | 支持 | 支持（`map_to_resources`） | — |
 
 ### 2.3 配置、账号、实例
@@ -92,7 +94,9 @@
 
 | 检查项 | 结论 |
 | --- | --- |
-| `logging.client` 下载与 `${path}` 替换 | 缺漏，已补齐（第 1、2、3 项） |
+| `logging.client` 下载与 `${path}` 替换 | 1.7 及以上改为启动器自写的 `log4j2.xml`（第 23 项）；1.6.4 及更早沿用 `logging.client`（第 1、2、3 项） |
+| 日志渲染 | 1.7 及以上写实例目录 `log4j2.xml`（1.7 / 1.12 两套 pattern）；真机 1.7.10 日志输出为 `[HH:MM:SS] [线程/级别]: 消息` 纯文本、无 `<log4j:` 行；1.12 布局用 log4j 2.8.1 验证 `{nolookups}` 不展开 `${…}` 且 `NETWORK_PACKETS` 被过滤 |
+| 账号头像 | 会话服务器纹理 → 皮肤 → `drawAvatar` 裁剪 → 缓存（第 24 项）；离线账号与取不到皮肤时由界面退回名字首字母 |
 | `jar`（继承版本指定父 jar） | 安装、补全、启动三处取用顺序一致（`jar` → 实例自身 → 根版本） |
 | `mainClass` / `downloads` / `assets` / `assetIndex` / `type` / `javaVersion` | 已解析并在启动与补全中使用 |
 | `releaseTime` / `complianceLevel` | 已解析；实例页暂无展示字段 |

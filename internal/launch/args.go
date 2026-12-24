@@ -86,10 +86,11 @@ type argsContext struct {
 	// quickPlaySupported 表示游戏版本支持快速进入（1.20 / 23w14a 起）。
 	quickPlaySupported bool
 
-	// logConfigPath 是日志配置文件的本地路径（assets/log_configs/<id>）；空表示版本
-	// 描述文件没有 logging.client 或不需要日志配置。
+	// logConfigPath 是生效的日志配置文件的本地路径（1.7 及以上是实例目录的
+	// log4j2.xml，老版本与回退时是 assets/log_configs/<id>）；空表示不需要日志配置。
 	logConfigPath string
-	// logConfigArg 是版本描述文件里 logging.client.argument 的原始写法（含 ${path}）。
+	// logConfigArg 是日志配置参数的原始写法（含 ${path}，通常是
+	// -Dlog4j.configurationFile=${path}）；空表示不追加该参数。
 	logConfigArg string
 
 	// javaMajor 是选中 Java 的主版本，用于决定日志输出编码参数的写法与调优参数。
@@ -128,12 +129,12 @@ type argsContext struct {
 //  3. -javaagent:<路径>（JavaAgents，authlib-injector 等代理包）
 //  4. 默认 JVM 属性：-Djava.library.path / -Dminecraft.launcher.brand /
 //     -Dminecraft.launcher.version / -Dminecraft.client.jar，legacy 版本（没有
-//     arguments 段）追加的平台默认参数，版本 JSON 的 logging.client.argument
-//     （-Dlog4j.configurationFile=${path}），输出编码，log4j 加固参数，平台路径 /
-//     dock 参数，代理参数，-XX:-OmitStackTraceInFastThrow，FML 的两个校验开关
-//     （-Dfml.ignoreInvalidMinecraftCertificates / -Dfml.ignorePatchDiscrepancies，
-//     对齐 HMCL 的默认参数；版本 JSON 的 arguments.jvm 里已经写了同名参数时不重复加），
-//     以及「启动参数调优」开启时的 JVM 调优参数
+//     arguments 段）追加的平台默认参数，日志配置参数
+//     （-Dlog4j.configurationFile=${path}，指向实例目录的 log4j2.xml），输出编码，
+//     log4j 加固参数，平台路径 / dock 参数，代理参数，-XX:-OmitStackTraceInFastThrow，
+//     FML 的两个校验开关（-Dfml.ignoreInvalidMinecraftCertificates /
+//     -Dfml.ignorePatchDiscrepancies，对齐 HMCL 的默认参数；版本 JSON 的 arguments.jvm
+//     里已经写了同名参数时不重复加），以及「启动参数调优」开启时的 JVM 调优参数
 //  5. 版本 JSON 的 arguments.jvm（rules 过滤 + 占位符替换）
 //  6. -cp <classpath>：arguments.jvm 里已经有 -cp / --class-path 就不补（现代版本自带
 //     "-cp ${classpath}"）；legacy 版本没有 arguments 段，由这里补在 mainClass 前面
@@ -200,8 +201,9 @@ func buildArguments(c *argsContext) []string {
 		args = appendLegacyPlatformArgs(args, jvmArgs, c)
 	}
 
-	// 4.1 版本 JSON 的 logging.client.argument：官方清单从 1.7 起写作
-	// -Dlog4j.configurationFile=${path}，指向 assets/log_configs/<id> 的日志配置文件。
+	// 4.1 日志配置参数（-Dlog4j.configurationFile=${path}）：1.7 及以上指向启动器写在
+	// 实例目录的 log4j2.xml，老版本指向 assets/log_configs/<id>。版本 JSON 与用户参数里
+	// 已经写了同名参数时不重复。
 	if c.logConfigArg != "" && c.logConfigPath != "" {
 		args = appendDefaultArg(args, jvmArgs, substitute(c.logConfigArg, values))
 	}
