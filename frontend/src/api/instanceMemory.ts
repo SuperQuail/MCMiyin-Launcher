@@ -29,7 +29,7 @@ export function totalMemoryMb(totalBytes: number): number {
 /**
  * 当前模式实际分配的内存（MB）。
  *
- * - 继承：用全局设置值；
+ * - 继承：全局自动分配时用自动建议（建议为 0 时回退全局值），否则用全局 `max_memory_mb`；
  * - 自动：用后端给出的自动建议，建议为 0（无法计算）时回退全局值；
  * - 手动：用表单里的手动值。
  */
@@ -38,9 +38,11 @@ export function allocatedMemoryMb(
   manualMb: number,
   globalMb: number,
   autoAllocateMb: number,
+  globalAuto = false,
 ): number {
   if (mode === "manual") return Math.max(0, manualMb);
   if (mode === "auto") return autoAllocateMb > 0 ? autoAllocateMb : Math.max(0, globalMb);
+  if (globalAuto && autoAllocateMb > 0) return autoAllocateMb;
   return Math.max(0, globalMb);
 }
 
@@ -80,6 +82,31 @@ export function memorySliderToMb(value: number, totalMb: number): number {
   const raw = (Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0) * base;
   const rounded = Math.round(raw / INSTANCE_MEMORY_ROUND) * INSTANCE_MEMORY_ROUND;
   return clampManualMemory(rounded);
+}
+
+/** 手动内存占设备总内存的百分比（0–100 的整数）；总量未知时按参考值换算。 */
+export function memoryPercentOf(manualMb: number, totalMb: number): number {
+  const base = totalMb > 0 ? totalMb : MEMORY_REFERENCE_MB;
+  if (!(base > 0)) return 0;
+  const value = (Number.isFinite(manualMb) ? manualMb : 0) / base;
+  return Math.min(100, Math.max(0, Math.round(value * 100)));
+}
+
+/** 百分比换算成手动内存（MB）：按总内存换算，取整到步长并钳制到可填范围。 */
+export function memoryPercentToMb(percent: number, totalMb: number): number {
+  const base = totalMb > 0 ? totalMb : MEMORY_REFERENCE_MB;
+  const raw = ((Number.isFinite(percent) ? Math.min(100, Math.max(0, percent)) : 0) * base) / 100;
+  const rounded = Math.round(raw / INSTANCE_MEMORY_ROUND) * INSTANCE_MEMORY_ROUND;
+  return clampManualMemory(rounded);
+}
+
+/** 百分比输入文本 → 数值（0–100）；空串或越界返回 `null`。 */
+export function parseMemoryPercent(text: string): number | null {
+  const value = text.trim();
+  if (value === "") return null;
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed < 0 || parsed > 100) return null;
+  return parsed;
 }
 
 /**

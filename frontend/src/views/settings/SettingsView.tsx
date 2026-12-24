@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { formatBytes, formatDate, MIYIN, plainNotes } from "../../api/art";
-import { openExternal } from "../../api/bridge";
+import { api, openExternal } from "../../api/bridge";
 import {
   DEFAULT_GAME_DIR,
   LANGUAGE_OPTIONS,
@@ -11,6 +11,7 @@ import {
   splitJvmArgs,
   type Language,
   type ProxyMode,
+  type SystemMemory,
 } from "../../api/types";
 import { useI18n, type MessageKey } from "../../i18n";
 import { useAppState } from "../../state/AppState";
@@ -34,6 +35,12 @@ const PROXY_OPTIONS: { value: ProxyMode; label: MessageKey; hint: MessageKey }[]
     label: "settings.update.proxy.manual",
     hint: "settings.update.proxy.manualHint",
   },
+];
+
+/** 全局内存分配方式：自动（按设备可用内存）/ 手动（使用 `max_memory_mb`）。 */
+const MEMORY_MODE_OPTIONS: { value: "auto" | "manual"; label: MessageKey }[] = [
+  { value: "auto", label: "settings.games.memoryModeAuto" },
+  { value: "manual", label: "settings.games.memoryModeManual" },
 ];
 
 /**
@@ -61,6 +68,23 @@ export function SettingsView() {
   const [javaPath, setJavaPath] = useState(app.settings.java_path);
   const [memory, setMemory] = useState(String(app.settings.max_memory_mb));
   const [jvmArgs, setJvmArgs] = useState(joinJvmArgs(app.settings.jvm_args));
+  const [systemMemory, setSystemMemory] = useState<SystemMemory | null>(null);
+
+  // 自动分配的内存说明里给出预计容量；读取失败不展示数值
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      try {
+        const memory = await api.getSystemMemory();
+        if (alive) setSystemMemory(memory);
+      } catch {
+        if (alive) setSystemMemory(null);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   useEffect(() => {
     setProxyUrl(app.settings.network.proxy_url ?? "");
@@ -78,6 +102,12 @@ export function SettingsView() {
 
   const memoryNumber = Number.parseInt(memory, 10);
   const memoryValid = Number.isFinite(memoryNumber) && memoryNumber >= 256 && memoryNumber <= 65536;
+  const memoryAuto = app.settings.auto_memory;
+  const autoAllocateMb = systemMemory?.auto_allocate_mb ?? 0;
+  const memoryAutoHint =
+    autoAllocateMb > 0
+      ? t("settings.games.memoryAutoHintSize", { mb: autoAllocateMb })
+      : t("settings.games.memoryAutoHint");
 
   function commitProxyUrl(): void {
     if (proxyUrl === (app.settings.network.proxy_url ?? "")) return;
@@ -314,25 +344,36 @@ export function SettingsView() {
             </Field>
           </SettingRow>
 
-          <SettingRow
-            title={t("settings.games.maxMemory")}
-            sub={memoryValid ? t("settings.games.maxMemoryHint") : t("settings.games.maxMemoryRange")}
-          >
-            <Field invalid={!memoryValid}>
-              <input
-                type="number"
-                min={256}
-                max={65536}
-                step={256}
-                value={memory}
-                onChange={(event) => setMemory(event.target.value)}
-                onBlur={commitMemory}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") commitMemory();
-                }}
-              />
-            </Field>
+          <SettingRow title={t("settings.games.memoryMode")} sub={memoryAuto ? memoryAutoHint : undefined}>
+            <Select
+              value={memoryAuto ? "auto" : "manual"}
+              options={MEMORY_MODE_OPTIONS.map((item) => ({ value: item.value, label: t(item.label) }))}
+              ariaLabel={t("settings.games.memoryMode")}
+              onChange={(value) => void app.patchSettings({ auto_memory: value === "auto" })}
+            />
           </SettingRow>
+
+          {!memoryAuto && (
+            <SettingRow
+              title={t("settings.games.maxMemory")}
+              sub={memoryValid ? t("settings.games.maxMemoryHint") : t("settings.games.maxMemoryRange")}
+            >
+              <Field invalid={!memoryValid}>
+                <input
+                  type="number"
+                  min={256}
+                  max={65536}
+                  step={256}
+                  value={memory}
+                  onChange={(event) => setMemory(event.target.value)}
+                  onBlur={commitMemory}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") commitMemory();
+                  }}
+                />
+              </Field>
+            </SettingRow>
+          )}
 
           <SettingRow title={t("settings.games.jvmArgs")} sub={t("settings.games.jvmArgsHint")}>
             <Field>

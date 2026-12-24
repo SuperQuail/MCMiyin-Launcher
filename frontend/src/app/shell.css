@@ -94,47 +94,92 @@
   flex: none;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
+  width: 100%;
   height: var(--header-height);
-  padding-left: 14px;
-  /* 顶栏实色（不透明），不做半透明玻璃 */
-  background: var(--topbar-glass);
+  padding: 0 6px 0 18px;
+  /* 顶栏用 HSCL 日间配色的蓝渐变（实色不透明），深色主题下同样使用这套颜色 */
+  background: var(--topbar-hscl-day, var(--topbar-glass));
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
-  box-shadow: inset 0 -1px 0 0 rgba(0, 0, 0, 0.18);
+  box-shadow: var(--topbar-hscl-shadow);
   color: #fff;
   user-select: none;
 }
 
-.titlebar__icon {
-  width: 22px;
-  height: 22px;
-  object-fit: contain;
+/* 品牌区：白底圆角头像框 + 两行文字（对齐 HSCL 的 .brand） */
+.titlebar__brand {
+  display: flex;
+  flex-shrink: 0;
+  white-space: nowrap;
+  align-items: center;
+  gap: 10px;
+  min-width: 176px;
+}
+
+.titlebar__avatar {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
   flex: none;
+  border-radius: 9px;
+  overflow: hidden;
+  background: #fff;
+  box-shadow: 0 2px 8px rgba(8, 5, 22, 0.35);
+}
+
+/* 立绘自带白底，与白色头像框无缝衔接 */
+.titlebar__avatar img {
+  width: 118%;
+  height: 118%;
+  object-fit: cover;
+  object-position: center 42%;
+}
+
+.titlebar__brand-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
 }
 
 .titlebar__name {
   font-size: 14px;
-  font-weight: 600;
-  letter-spacing: 0.2px;
-  text-shadow: 0 1px 2px rgba(8, 12, 24, 0.35);
+  font-weight: 700;
+  letter-spacing: 1px;
 }
 
-.titlebar__sep {
-  opacity: 0.45;
+.titlebar__sub {
+  font-size: 9.5px;
+  opacity: 0.72;
+  letter-spacing: 0.6px;
 }
 
+/* 当前页面标题：白色胶囊（对齐 HSCL 的激活页签） */
 .titlebar__view {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  white-space: nowrap;
+  height: 30px;
+  padding: 0 16px;
+  border-radius: var(--radius-pill);
+  background: var(--topbar-pill-bg);
+  color: var(--topbar-pill-text);
   font-size: 13px;
-  opacity: 0.88;
-  text-shadow: 0 1px 2px rgba(8, 12, 24, 0.3);
+  font-weight: 600;
 }
 
 /* 窗口按钮：无边框窗口自己画，靠 `--wails-draggable: no-drag` 让它们能点 */
 .winctl {
   display: flex;
+  flex: none;
   align-items: stretch;
+  align-self: stretch;
   height: 100%;
+  margin-left: 6px;
+  /* 仅抵消顶栏的 6px 右内边距，使按钮贴住窗口边缘；更大的负值会把按钮挤出窗口 */
+  margin-right: -6px;
 }
 
 /* 右侧区域：更新按钮（有更新时显示）+ 窗口按钮；空的更新槽位仍占据右对齐位置 */
@@ -143,24 +188,23 @@
   display: flex;
   align-items: center;
   height: 100%;
-  padding-right: 4px;
 }
 
-/* 更新按钮：标题栏内的胶囊形按钮，白色半透明；无更新时不渲染 */
+/* 更新按钮：白色胶囊（对齐 HSCL 的 .update-badge）；无更新时不渲染 */
 .titlebar__update {
   display: flex;
 }
 
 .titlebar__update > .btn {
-  height: 26px;
+  height: 28px;
   padding: 0 12px;
-  border-radius: 13px;
-  font-size: 12px;
-  font-weight: 600;
+  border-radius: var(--radius-pill);
+  font-size: 12.5px;
+  font-weight: 700;
   letter-spacing: 0;
-  color: inherit;
-  background: rgba(255, 255, 255, 0.18);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  color: var(--topbar-badge-text);
+  background: var(--topbar-pill-bg);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   transition:
@@ -169,13 +213,13 @@
 }
 
 .titlebar__update > .btn.btn-text:not(:disabled):hover {
-  background: rgba(255, 255, 255, 0.3);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  background: var(--topbar-badge-hover);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
 }
 
 .titlebar__update > .btn:disabled {
-  background: rgba(255, 255, 255, 0.12);
-  color: rgba(255, 255, 255, 0.8);
+  background: rgba(255, 255, 255, 0.78);
+  color: var(--topbar-pill-text);
 }
 
 /* ---------- 更新提示弹窗 ---------- */
@@ -218,12 +262,12 @@
 }
 
 .winctl__slot > .btn {
-  width: 46px;
+  width: 44px;
   height: 100%;
   padding: 0;
   gap: 0;
   border-radius: 0;
-  color: inherit;
+  color: #fff;
   box-shadow: none;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
@@ -231,11 +275,11 @@
 }
 
 .winctl__slot > .btn.btn-text:not(:disabled):hover {
-  background: rgba(255, 255, 255, 0.16);
+  background: var(--topbar-win-hover);
 }
 
 .winctl__slot--close > .btn.btn-text:not(:disabled):hover {
-  background: #d64545;
+  background: var(--topbar-win-close-hover);
 }
 
 .winctl__slot > .btn svg {
@@ -246,6 +290,43 @@
   stroke-width: 1.5;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+
+/* 窄窗：顶栏是单行 flex，窗口按钮位于最右侧，超宽时最先被挤出窗口的是它们，
+   因此只按信息价值从低到高隐藏品牌文字与间距，窗口按钮始终保留。 */
+@media (max-width: 1140px) {
+  .titlebar__brand {
+    min-width: 120px;
+  }
+}
+
+@media (max-width: 990px) {
+  .titlebar__brand {
+    min-width: 0;
+  }
+
+  .titlebar__sub {
+    display: none;
+  }
+
+  .titlebar__view {
+    padding: 0 12px;
+  }
+}
+
+@media (max-width: 780px) {
+  .titlebar__brand-text {
+    display: none;
+  }
+
+  .titlebar {
+    gap: 8px;
+    padding-left: 10px;
+  }
+
+  .winctl__slot > .btn {
+    width: 38px;
+  }
 }
 
 /* ---------- 主体：左栏 + 内容区 ---------- */

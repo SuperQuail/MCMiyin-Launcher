@@ -255,6 +255,14 @@ describe("设置兜底", () => {
     expect(settings.network.proxy_mode).toBe("auto");
     expect(settings.network.receive_prerelease_updates).toBe(false);
     expect(settings.max_memory_mb).toBe(2048);
+    expect(settings.auto_memory).toBe(true);
+  });
+
+  it("全局内存默认自动分配，非布尔值回退为 true", () => {
+    expect(defaultSettings().auto_memory).toBe(true);
+    expect(normalizeSettings({ auto_memory: false }).auto_memory).toBe(false);
+    expect(normalizeSettings({ auto_memory: "yes" }).auto_memory).toBe(true);
+    expect(normalizeSettings({ auto_memory: null }).auto_memory).toBe(true);
   });
 
   it("null / 非对象一律退回缺省设置", () => {
@@ -1510,6 +1518,16 @@ describe("设置：语言与启动设置", () => {
     expect(saved.launch.tuning).toBe(false);
     expect(saved.launch.min_memory_mb).toBe(1024);
     expect(saved.launch.process_priority).toBe("low");
+  });
+
+  it("demo 后端内存自动分配开关往返保留", async () => {
+    const api = createDemoApi();
+    const settings = await api.getSettings();
+    expect(settings.auto_memory).toBe(true);
+    await api.saveSettings({ ...settings, auto_memory: false });
+    expect((await api.getSettings()).auto_memory).toBe(false);
+    await api.saveSettings({ ...(await api.getSettings()), auto_memory: true });
+    expect((await api.getSettings()).auto_memory).toBe(true);
   });
 
   it("实例设置新增快速进入字段：缺省为空，非法类型回退", () => {

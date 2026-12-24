@@ -70,6 +70,7 @@ function NavItem({
  * 实例管理 + 下载）、**通用**（启动器设置）。分类标题是小号大写字母的淡灰字，
  * 下面压一条细分隔线；点击账号卡与实例卡分别进入账号页与实例设置页
  * （对应 HMCL 的 `AccountAdvancedListItem` / `GameAdvancedListItem`）。
+ * 再次点击当前页面对应的入口回到主界面。
  * 账号卡上滚动鼠标滚轮按账号列表顺序循环切换（对齐 HMCL 的滚轮切换）。
  */
 export function Sidebar({ view, onNavigate }: { view: ViewId; onNavigate: (view: ViewId) => void }) {
@@ -81,6 +82,11 @@ export function Sidebar({ view, onNavigate }: { view: ViewId; onNavigate: (view:
   const accountCard = useRef<HTMLDivElement | null>(null);
   const avatars = useAccountAvatars(app.accounts);
   const accountAvatar = account ? avatars[account.id] ?? "" : "";
+
+  /** 已在该页面时回到主界面，否则进入目标页面。 */
+  function go(target: ViewId): void {
+    onNavigate(target === view ? "home" : target);
+  }
 
   // 账号卡滚轮切换：要 preventDefault 只能挂非被动监听
   const { accounts, settings, selectAccount } = app;
@@ -106,7 +112,7 @@ export function Sidebar({ view, onNavigate }: { view: ViewId; onNavigate: (view:
             className={"nav__card" + (view === "accounts" ? " nav__card--on" : "")}
             ref={accountCard}
           >
-            <Button variant="text" onClick={() => onNavigate("accounts")}>
+            <Button variant="text" onClick={() => go("accounts")}>
               <span className="nav__avatar">
                 {account ? (
                   accountAvatar ? (
@@ -138,7 +144,7 @@ export function Sidebar({ view, onNavigate }: { view: ViewId; onNavigate: (view:
         <div className="nav__group">
           <h2 className="nav__title">{tr("app.sidebar.group.games")}</h2>
           <div className={"nav__card" + (view === "instance" ? " nav__card--on" : "")}>
-            <Button variant="text" onClick={() => onNavigate("instance")}>
+            <Button variant="text" onClick={() => go("instance")}>
               <span className="nav__instance-icon">
                 <img
                   src={instanceIcon ?? DECOR.craftTable}
@@ -164,13 +170,13 @@ export function Sidebar({ view, onNavigate }: { view: ViewId; onNavigate: (view:
             icon="instances"
             label={tr("app.view.instances")}
             active={view === "instances"}
-            onClick={() => onNavigate("instances")}
+            onClick={() => go("instances")}
           />
           <NavItem
             icon="download"
             label={tr("app.view.download")}
             active={view === "download"}
-            onClick={() => onNavigate("download")}
+            onClick={() => go("download")}
           />
         </div>
 
@@ -180,7 +186,7 @@ export function Sidebar({ view, onNavigate }: { view: ViewId; onNavigate: (view:
             icon="settings"
             label={tr("app.view.settings")}
             active={view === "settings"}
-            onClick={() => onNavigate("settings")}
+            onClick={() => go("settings")}
           />
         </div>
       </div>

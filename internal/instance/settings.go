@@ -48,7 +48,7 @@ type InstanceSettings struct {
 	// MaxMemoryMB 实例最大内存（MB）；0 表示沿用全局设置（自动内存模式下为自动计算）。
 	MaxMemoryMB int `json:"max_memory_mb"`
 	// AutoMemory 是否按设备物理内存自动分配堆上限：nil 表示沿用既有语义
-	// （MaxMemoryMB>0 为手动，0 沿用全局）；true 为自动；false 为手动。
+	// （MaxMemoryMB>0 为手动，0 沿用全局的 auto_memory）；true 为自动；false 为手动。
 	AutoMemory *bool `json:"auto_memory,omitempty"`
 	// JVMArgs 实例附加 JVM 参数；nil 表示沿用全局设置。
 	JVMArgs []string `json:"jvm_args"`
@@ -457,8 +457,11 @@ func writeFileAtomic(path string, data []byte) error {
 type Global struct {
 	JavaPath    string
 	MaxMemoryMB int
-	JVMArgs     []string
-	GameArgs    []string
+	// AutoMemory 全局是否按设备物理内存自动分配堆上限（settings.auto_memory）；
+	// 实例的 auto_memory 为 nil 且没填具体内存时沿用它。
+	AutoMemory bool
+	JVMArgs    []string
+	GameArgs   []string
 }
 
 // Effective 是合并实例设置与全局设置后，启动时实际生效的取值。
@@ -478,13 +481,24 @@ type Effective struct {
 // Merge 按「实例覆盖全局、未覆盖项沿用全局」的规则合并。
 //
 // JavaPath 为空、MaxMemoryMB 为 0、参数为 nil 都表示沿用全局；参数为非 nil 的空切片
-// 表示显式清空（结果为空切片）。AutoMemory 为 true 表示按设备内存自动分配堆上限。
-// 快速进入是实例独有设置，直接取实例取值。
+// 表示显式清空（结果为空切片）。快速进入是实例独有设置，直接取实例取值。
+//
+// 内存分配方式按「实例 auto_memory → 实例手动值 → 全局 auto_memory」的顺序确定：
+// 实例 auto_memory 为 true 时自动分配，为 false 时手动使用实例的 MaxMemoryMB；
+// 为 nil 时 MaxMemoryMB 大于 0 仍是手动（沿用旧语义），为 0 才继承全局的 AutoMemory。
+// 自动分配下 MaxMemoryMB 是物理内存探测失败时的回退值：实例填了非 0 用它，否则用全局值。
 func (s InstanceSettings) Merge(global Global) Effective {
+	auto := global.AutoMemory
+	switch {
+	case s.AutoMemory != nil:
+		auto = *s.AutoMemory
+	case s.MaxMemoryMB > 0:
+		auto = false
+	}
 	out := Effective{
 		JavaPath:         strings.TrimSpace(global.JavaPath),
 		MaxMemoryMB:      global.MaxMemoryMB,
-		AutoMemory:       s.AutoMemory != nil && *s.AutoMemory,
+		AutoMemory:       auto,
 		JVMArgs:          global.JVMArgs,
 		GameArgs:         global.GameArgs,
 		WindowWidth:      s.WindowWidth,

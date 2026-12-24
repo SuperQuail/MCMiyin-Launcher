@@ -1,9 +1,9 @@
-import { act, createElement } from "react";
+import { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { api } from "../api/bridge";
-import { AppStateProvider } from "../state/AppState";
+import { AppStateProvider, type ViewId } from "../state/AppState";
 import { Sidebar } from "./Sidebar";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -60,5 +60,92 @@ describe("Sidebar 账号头像", () => {
     await mount();
     expect(document.body.querySelector("img.nav__avatar-img")).toBeNull();
     expect(document.body.querySelector(".nav__avatar")?.textContent).toBe("M");
+  });
+});
+
+/** 带视图状态的侧栏：旁边放一个探针显示当前视图，便于断言跳转结果。 */
+async function mountNav(
+  initial: ViewId,
+): Promise<{ current: () => string; calls: ViewId[] }> {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const calls: ViewId[] = [];
+
+  function Harness() {
+    const [view, setView] = useState<ViewId>(initial);
+    return createElement(
+      "div",
+      null,
+      createElement(Sidebar, {
+        view,
+        onNavigate: (next: ViewId) => {
+          calls.push(next);
+          setView(next);
+        },
+      }),
+      createElement("span", { id: "view-probe" }, view),
+    );
+  }
+
+  await act(async () => {
+    root.render(createElement(AppStateProvider, null, createElement(Harness)));
+  });
+  await flush();
+  mounted.push({ root, host });
+  return { current: () => host.querySelector("#view-probe")?.textContent ?? "", calls };
+}
+
+/** 点击侧栏里的入口按钮：`scope` 为 `.nav__item` 或 `.nav__card`。 */
+async function clickEntry(scope: ".nav__item" | ".nav__card", index: number, text?: string): Promise<void> {
+  const entries = [...document.body.querySelectorAll<HTMLButtonElement>(`${scope} .btn`)];
+  const button =
+    text === undefined
+      ? entries[index]
+      : entries.find((item) => (item.textContent ?? "").includes(text));
+  if (!button) throw new Error(`找不到侧栏入口：${scope} ${text ?? index}`);
+  await act(async () => {
+    button.click();
+  });
+  await flush(2);
+}
+
+describe("Sidebar 入口再次点击", () => {
+  it("当前页面的导航项再次点击回到主界面", async () => {
+    const nav = await mountNav("instances");
+    await clickEntry(".nav__item", 0, "实例管理");
+    expect(nav.calls).toEqual(["home"]);
+    expect(nav.current()).toBe("home");
+  });
+
+  it("不在当前页面的导航项正常跳到目标页面", async () => {
+    const nav = await mountNav("home");
+    await clickEntry(".nav__item", 0, "下载");
+    expect(nav.calls).toEqual(["download"]);
+    expect(nav.current()).toBe("download");
+  });
+
+  it("账号卡在账号页再次点击回到主界面，在别处点击进入账号页", async () => {
+    const nav = await mountNav("accounts");
+    await clickEntry(".nav__card", 0);
+    expect(nav.current()).toBe("home");
+
+    await clickEntry(".nav__card", 0);
+    expect(nav.current()).toBe("accounts");
+  });
+
+  it("实例卡在实例页再次点击回到主界面", async () => {
+    const nav = await mountNav("instance");
+    await clickEntry(".nav__card", 1);
+    expect(nav.current()).toBe("home");
+
+    await clickEntry(".nav__card", 1);
+    expect(nav.current()).toBe("instance");
+  });
+
+  it("启动器设置入口再次点击回到主界面", async () => {
+    const nav = await mountNav("settings");
+    await clickEntry(".nav__item", 0, "启动器设置");
+    expect(nav.current()).toBe("home");
   });
 });

@@ -30,6 +30,9 @@ func TestDefault(t *testing.T) {
 	if s.JavaPath != "" {
 		t.Errorf("JavaPath = %q，期望空（自动探测）", s.JavaPath)
 	}
+	if !s.AutoMemory {
+		t.Error("AutoMemory 缺省应为 true（按设备内存自动分配）")
+	}
 	if s.MaxMemoryMB != 2048 {
 		t.Errorf("MaxMemoryMB = %d，期望 2048", s.MaxMemoryMB)
 	}
@@ -149,6 +152,9 @@ func TestLoadMissingFieldsKeepDefaults(t *testing.T) {
 	if got.Background != "random" {
 		t.Errorf("Background = %q，期望缺省 random", got.Background)
 	}
+	if !got.AutoMemory {
+		t.Error("auto_memory 缺字段时应保留默认 true")
+	}
 	if got.MaxMemoryMB != 2048 {
 		t.Errorf("MaxMemoryMB = %d，期望缺省 2048", got.MaxMemoryMB)
 	}
@@ -183,6 +189,65 @@ func TestLoadExplicitFalseIsPreserved(t *testing.T) {
 	}
 	if got.Network.ReceivePrereleaseUpdates {
 		t.Error("receive_prerelease_updates 应为 false")
+	}
+}
+
+// TestAutoMemoryRoundTrip 断言全局自动内存缺省开启、旧配置缺字段仍为 true、
+// 显式 false 能往返保留，并且该字段总是写进 settings.json。
+func TestAutoMemoryRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+
+	if def := Default(dir); !def.AutoMemory {
+		t.Error("auto_memory 缺省应为 true")
+	}
+
+	writeRaw(t, dir, `{"theme":"light","max_memory_mb":4096}`)
+	got, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load 出错: %v", err)
+	}
+	if !got.AutoMemory {
+		t.Fatal("旧配置缺 auto_memory 时应保持 true")
+	}
+
+	got.AutoMemory = false
+	if err := Save(dir, got); err != nil {
+		t.Fatalf("Save 出错: %v", err)
+	}
+	data, err := os.ReadFile(SettingsPath(dir))
+	if err != nil {
+		t.Fatalf("读取设置文件失败: %v", err)
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		t.Fatalf("解析设置文件失败: %v", err)
+	}
+	if v := string(raw["auto_memory"]); v != "false" {
+		t.Errorf("落盘的 auto_memory = %s，期望 false", v)
+	}
+
+	back, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load 出错: %v", err)
+	}
+	if back.AutoMemory {
+		t.Error("显式 auto_memory=false 往返后应保持 false")
+	}
+	if back.MaxMemoryMB != 4096 {
+		t.Errorf("MaxMemoryMB = %d，期望保留手动的 4096", back.MaxMemoryMB)
+	}
+
+	// 再切回自动分配，同样往返保留。
+	back.AutoMemory = true
+	if err := Save(dir, back); err != nil {
+		t.Fatalf("Save 出错: %v", err)
+	}
+	again, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load 出错: %v", err)
+	}
+	if !again.AutoMemory {
+		t.Error("显式 auto_memory=true 往返后应保持 true")
 	}
 }
 
@@ -263,6 +328,7 @@ func TestSaveRoundTrip(t *testing.T) {
 		Background:       "wallpaper-2021",
 		GameDir:          filepath.Join(dir, "custom-game"),
 		JavaPath:         filepath.Join(dir, "jdk17", "bin", "java.exe"),
+		AutoMemory:       true,
 		MaxMemoryMB:      4096,
 		JVMArgs:          []string{"-XX:+UseG1GC", "-Dsun.java2d.dpiaware=true"},
 		SelectedInstance: "1.20.1-forge-47.2.0",
@@ -414,7 +480,7 @@ func TestSaveWritesReadableJSON(t *testing.T) {
 		t.Fatalf("落盘内容不是合法 JSON:\n%s", data)
 	}
 	text := string(data)
-	for _, want := range []string{`"theme"`, `"custom_cursor"`, `"max_memory_mb"`, `"use_mirrors"`, `"receive_prerelease_updates"`, `"game_filter"`} {
+	for _, want := range []string{`"theme"`, `"custom_cursor"`, `"auto_memory"`, `"max_memory_mb"`, `"use_mirrors"`, `"receive_prerelease_updates"`, `"game_filter"`} {
 		if !strings.Contains(text, want) {
 			t.Errorf("落盘 JSON 缺少字段 %s:\n%s", want, text)
 		}

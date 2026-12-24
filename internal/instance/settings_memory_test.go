@@ -137,7 +137,7 @@ func TestStoreOldFileWithoutAutoMemory(t *testing.T) {
 	}
 }
 
-// TestMergeAutoMemory 断言合并后的生效设置：只有显式 true 才是自动分配。
+// TestMergeAutoMemory 断言合并后的生效设置：全局为手动时只有显式 true 才是自动分配。
 func TestMergeAutoMemory(t *testing.T) {
 	global := Global{MaxMemoryMB: 2048}
 	cases := []struct {
@@ -145,7 +145,7 @@ func TestMergeAutoMemory(t *testing.T) {
 		auto *bool
 		want bool
 	}{
-		{name: "nil 沿用全局", auto: nil, want: false},
+		{name: "nil 且未填内存沿用全局（手动）", auto: nil, want: false},
 		{name: "自动分配", auto: boolPtr(true), want: true},
 		{name: "手动分配", auto: boolPtr(false), want: false},
 	}
@@ -185,5 +185,91 @@ func TestStoreAutoMemoryPointerIsCopied(t *testing.T) {
 	}
 	if got.AutoMemory == nil || !*got.AutoMemory {
 		t.Errorf("AutoMemory = %v，期望保持 true", got.AutoMemory)
+	}
+}
+
+// TestMergeMemoryPolicy 断言全局 auto_memory 与实例三态的叠加结果。
+//
+// 优先级：实例 auto_memory → 实例 max_memory_mb（旧语义按手动）→ 全局 auto_memory；
+// 自动分配下 MaxMemoryMB 是探测失败时的回退值（实例填了非 0 用实例值，否则用全局值）。
+func TestMergeMemoryPolicy(t *testing.T) {
+	cases := []struct {
+		name        string
+		global      Global
+		auto        *bool
+		maxMemoryMB int
+		wantAuto    bool
+		wantMax     int
+	}{
+		{
+			name:     "全局默认自动且实例未覆盖",
+			global:   Global{MaxMemoryMB: 2048, AutoMemory: true},
+			wantAuto: true,
+			wantMax:  2048,
+		},
+		{
+			name:     "全局手动且实例未覆盖",
+			global:   Global{MaxMemoryMB: 4096, AutoMemory: false},
+			wantAuto: false,
+			wantMax:  4096,
+		},
+		{
+			name:     "实例自动优先于全局手动",
+			global:   Global{MaxMemoryMB: 4096, AutoMemory: false},
+			auto:     boolPtr(true),
+			wantAuto: true,
+			wantMax:  4096,
+		},
+		{
+			name:        "实例自动且带自己的回退值",
+			global:      Global{MaxMemoryMB: 2048, AutoMemory: true},
+			auto:        boolPtr(true),
+			maxMemoryMB: 6144,
+			wantAuto:    true,
+			wantMax:     6144,
+		},
+		{
+			name:        "实例手动优先于全局自动",
+			global:      Global{MaxMemoryMB: 2048, AutoMemory: true},
+			auto:        boolPtr(false),
+			maxMemoryMB: 8192,
+			wantAuto:    false,
+			wantMax:     8192,
+		},
+		{
+			name:        "实例未覆盖但填了内存按手动",
+			global:      Global{MaxMemoryMB: 2048, AutoMemory: true},
+			maxMemoryMB: 3072,
+			wantAuto:    false,
+			wantMax:     3072,
+		},
+		{
+			name:     "实例未覆盖且未填内存沿用全局自动",
+			global:   Global{MaxMemoryMB: 3072, AutoMemory: true},
+			wantAuto: true,
+			wantMax:  3072,
+		},
+		{
+			name:     "实例未覆盖且未填内存沿用全局手动",
+			global:   Global{MaxMemoryMB: 5120, AutoMemory: false},
+			wantAuto: false,
+			wantMax:  5120,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := InstanceSettings{
+				VersionIsolation: true,
+				AutoMemory:       tc.auto,
+				MaxMemoryMB:      tc.maxMemoryMB,
+			}
+			got := s.Merge(tc.global)
+			if got.AutoMemory != tc.wantAuto {
+				t.Errorf("AutoMemory = %v，期望 %v", got.AutoMemory, tc.wantAuto)
+			}
+			if got.MaxMemoryMB != tc.wantMax {
+				t.Errorf("MaxMemoryMB = %d，期望 %d", got.MaxMemoryMB, tc.wantMax)
+			}
+		})
 	}
 }

@@ -14,9 +14,12 @@ import {
   memoryBarRatio,
   memoryExceedsAvailable,
   memoryModeOf,
+  memoryPercentOf,
+  memoryPercentToMb,
   memorySettingsPatch,
   memorySliderToMb,
   memorySliderValue,
+  parseMemoryPercent,
   totalMemoryMb,
   type MemoryMode,
 } from "../../api/instanceMemory";
@@ -73,6 +76,7 @@ export function InstanceSettingsPanel({
   const [isolation, setIsolation] = useState(true);
   const [memoryMode, setMemoryMode] = useState<MemoryMode>("inherit");
   const [manualMemory, setManualMemory] = useState("");
+  const [memoryPercent, setMemoryPercent] = useState("");
   const [javaPath, setJavaPath] = useState("");
   const [javaChoice, setJavaChoice] = useState("");
   const [javaCustom, setJavaCustom] = useState(false);
@@ -87,11 +91,15 @@ export function InstanceSettingsPanel({
   const runtimesRef = useRef<JavaRuntime[]>(app.javaRuntimes);
   runtimesRef.current = app.javaRuntimes;
   const runtimePaths = useMemo(() => app.javaRuntimes.map((item) => item.path), [app.javaRuntimes]);
+  /** 设备总内存（MB），换算百分比时作基准；在渲染末尾同步。 */
+  const totalMbRef = useRef(0);
 
   const applyForm = useCallback((next: InstanceSettings) => {
     setIsolation(next.version_isolation);
     setMemoryMode(memoryModeOf(next));
-    setManualMemory(next.max_memory_mb > 0 ? String(next.max_memory_mb) : "");
+    const manual = next.max_memory_mb > 0 ? next.max_memory_mb : 0;
+    setManualMemory(manual > 0 ? String(manual) : "");
+    setMemoryPercent(manual > 0 ? String(memoryPercentOf(manual, totalMbRef.current)) : "");
     setJavaPath(next.java_path);
     const choice = javaChoiceOf(
       next.java_path,
@@ -163,10 +171,26 @@ export function InstanceSettingsPanel({
     setJavaChoice("");
   }, [javaChoice, javaCustom, javaPath, runtimePaths]);
 
+  // 设备总内存到达后重算百分比草稿：换算基准由参考值换成实际总量
+  const manualMode = memoryMode === "manual";
+  useEffect(() => {
+    if (!manualMode) return;
+    const value = Number.parseInt(manualMemory, 10);
+    if (!Number.isFinite(value) || value <= 0) return;
+    setMemoryPercent(String(memoryPercentOf(value, totalMemoryMb(systemMemory?.total_bytes ?? 0))));
+  }, [manualMode, systemMemory]);
+
+  const percentValue = parseMemoryPercent(memoryPercent);
   const manualValue = parseCount(manualMemory);
+  const percentInvalid = memoryMode === "manual" && percentValue === null;
   const manualValid =
     memoryMode !== "manual" ||
-    (manualValue !== null && isValidManualMemory(manualValue));
+    (percentValue !== null && manualValue !== null && isValidManualMemory(manualValue));
+  const manualError = !manualValid
+    ? percentInvalid
+      ? t("instance.settings.memoryPercentRange")
+      : t("instance.settings.memoryRange", { min: INSTANCE_MEMORY_MIN, max: INSTANCE_MEMORY_MAX })
+    : undefined;
   const widthValue = parseCount(width);
   const widthValid = widthValue !== null && widthValue <= WINDOW_MAX;
   const heightValue = parseCount(height);
@@ -180,10 +204,12 @@ export function InstanceSettingsPanel({
     manualValue ?? 0,
     app.settings.max_memory_mb,
     autoAllocateMb,
+    app.settings.auto_memory,
   );
   const deviceMemory = systemMemory;
   const showMemoryBar = deviceMemory !== null && hasDeviceMemory(deviceMemory);
   const totalMb = totalMemoryMb(deviceMemory?.total_bytes ?? 0);
+  totalMbRef.current = totalMb;
   const bar = deviceMemory ? memoryBarRatio(deviceMemory, allocatedMb) : { usedRatio: 0, allocRatio: 0 };
   const sliderValue = memorySliderValue(manualValue ?? 0, totalMb);
   const exceeded = deviceMemory !== null && memoryExceedsAvailable(deviceMemory, allocatedMb);
@@ -205,7 +231,9 @@ export function InstanceSettingsPanel({
         ? autoFallback
           ? t("instance.settings.memoryAutoFallback")
           : t("instance.settings.memoryModeAutoHint")
-        : t("instance.settings.memoryModeInheritHint");
+        : app.settings.auto_memory
+          ? t("instance.settings.memoryModeInheritAutoHint")
+          : t("instance.settings.memoryModeInheritHint");
 
   const javaOptions = useMemo(
     () => [
@@ -225,7 +253,20 @@ export function InstanceSettingsPanel({
     if (next === "manual") {
       const seed = initialManualMemory(manualValue ?? 0, app.settings.max_memory_mb, autoAllocateMb);
       setManualMemory(String(seed));
+      setMemoryPercent(String(memoryPercentOf(seed, totalMb)));
     }
+  }
+
+  function changeSlider(value: number): void {
+    const mb = memorySliderToMb(value, totalMb);
+    setManualMemory(String(mb));
+    setMemoryPercent(String(memoryPercentOf(mb, totalMb)));
+  }
+
+  function changePercent(text: string): void {
+    setMemoryPercent(text);
+    const parsed = parseMemoryPercent(text);
+    if (parsed !== null) setManualMemory(String(memoryPercentToMb(parsed, totalMb)));
   }
 
   function changeJavaChoice(next: string): void {
@@ -366,34 +407,33 @@ export function InstanceSettingsPanel({
                 value={sliderValue}
                 disabled={loading}
                 aria-label={t("instance.settings.memoryModeManual")}
-                onChange={(event) =>
-                  setManualMemory(String(memorySliderToMb(Number(event.target.value), totalMb)))
-                }
+                onChange={(event) => changeSlider(Number(event.target.value))}
               />
-              <span className="inst-mem__percent">
-                {t("instance.settings.memoryPercent", { percent: Math.round(sliderValue * 100) })}
+              <span className="inst-mem__size">
+                {t("instance.settings.memoryCapacity", { mb: manualValue ?? 0 })}
               </span>
             </div>
             <Field
-              label={t("settings.games.maxMemory")}
+              label={t("instance.settings.memoryShare")}
               row
               invalid={!manualValid}
-              error={
-                manualValid
-                  ? undefined
-                  : t("instance.settings.memoryRange", { min: INSTANCE_MEMORY_MIN, max: INSTANCE_MEMORY_MAX })
-              }
+              error={manualError}
               hint={t("instance.settings.memoryHint")}
             >
-              <input
-                type="number"
-                min={INSTANCE_MEMORY_MIN}
-                max={INSTANCE_MEMORY_MAX}
-                step={256}
-                value={manualMemory}
-                disabled={loading}
-                onChange={(event) => setManualMemory(event.target.value)}
-              />
+              <span className="inst-mem__percent-input">
+                <input
+                  type="number"
+                  min={0}
+                  max={100}
+                  step={1}
+                  value={memoryPercent}
+                  disabled={loading}
+                  onChange={(event) => changePercent(event.target.value)}
+                />
+                <span className="inst-mem__unit" aria-hidden="true">
+                  %
+                </span>
+              </span>
             </Field>
           </div>
         )}

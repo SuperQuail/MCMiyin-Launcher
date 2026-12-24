@@ -257,8 +257,8 @@ java
 - 内存、JVM 参数与游戏参数都是**合并后**的取值：实例独立设置覆盖全局设置，未覆盖项沿用全局
   （见 `docs/M5.md` §3）。
 - 内存上下限与元空间来自启动器设置（全局，不按实例区分）；`MinMemoryMB` 大于 `MaxMemoryMB`
-  或未设置时不加 `-Xms`。实例开启自动内存（`auto_memory`）时堆上限改按主机物理内存计算，
-  见 §4.4.1。
+  或未设置时不加 `-Xms`。堆上限默认按主机物理内存自动分配（全局 `auto_memory` 缺省 true，
+  实例可用自己的 `auto_memory` 覆盖），见 §4.4.1。
 
 ### 4.1 占位符
 
@@ -366,7 +366,19 @@ BootstrapLauncher 版本从合并后的库列表里取（`cpw.mods:bootstraplaun
 
 ### 4.4.1 自动内存分配（`Options.AutoMemory`）
 
-实例设置的 `auto_memory` 为 true 时，堆上限不再取设置里的最大内存，而是按主机物理内存计算
+启动器全局设置 `settings.auto_memory` 缺省为 true（对齐 HMCL 的 `autoMemory` 默认开启），
+即默认按主机物理内存分配堆上限，而不是取设置里的固定最大内存。是否自动按
+「实例 `auto_memory` → 实例 `max_memory_mb` → 全局 `auto_memory`」判定
+（`internal/instance` 的 `InstanceSettings.Merge`，契约见 `docs/M5.md` §3）：
+
+| 实例 `auto_memory` | 实例 `max_memory_mb` | 生效规则 |
+| --- | --- | --- |
+| `true` | 任意合法值 | 自动分配 |
+| `false` | 256–65536 | 手动使用实例值 |
+| `nil` | 256–65536 | 手动使用实例值（旧语义：填了具体内存就按手动处理） |
+| `nil` | 0 | 沿用全局：全局 `auto_memory` 为 true 自动分配，为 false 手动使用全局 `max_memory_mb` |
+
+自动分配时 `Options.AutoMemory` 为 true，堆上限按主机物理内存计算
 （对齐 HMCL `HMCLGameRepository.getAutoAllocatedMemory`；实现在 `internal/launch/memory.go`）：
 
 ```text
@@ -380,8 +392,9 @@ suggested       = usable ≤ 8 GiB          → usable × 0.8
 
 - 256 MiB 是给堆外内存与启动器自身留的余量；`total ≤ 下限` 或取不到可用内存
   （`available < 0`）时返回 0，表示无法计算。
-- **回退**：计算结果为 0 时用 `Options.MaxMemoryMB`（界面传入的实例或全局最大内存，仍不足
-  2048 时用默认 2048），因此探测失败不会让启动失败。
+- **回退**：计算结果为 0 时用 `Options.MaxMemoryMB`（合并后的最大内存：实例填了
+  `max_memory_mb` 用实例值，否则用全局 `max_memory_mb`，仍不足 2048 时用默认 2048），因此
+  探测失败不会让启动失败。
 - **用户优先**：自动内存模式下，用户附加 JVM 参数或版本 JSON 的 `arguments.jvm` 里已经写了
   `-Xmx…` 时不再追加默认 `-Xmx`（`Plan.MaxMemoryMB` 记为 0），把堆上限交给这些参数。手动
   内存模式保持原样：默认 `-Xmx` 照旧追加。
@@ -703,9 +716,10 @@ pause
   共用游戏根目录（见 `docs/M5.md` §3）。资源、依赖库与 natives 始终在游戏根目录下共享。
 - **调优参数只有总开关**：`Settings.Launch.Tuning` 一个开关控制整组 G1GC / JIT / 兼容参数，
   没有 HMCL 那样按项勾选；单条参数仍可通过用户 JVM 参数或版本 JSON 覆盖。
-- **内存与元空间是全局设置**：`-Xms` / `-XX:MetaspaceSize` 不按实例区分（`-Xmx` 可由实例的
-  `max_memory_mb` 覆盖，也可以按设备内存自动分配，见 §4.4.1）。自动分配的结果只用于 `-Xmx`，
-  不改变 `-Xms`；用户在参数里写了 `-Xmx` 时以用户为准。
+- **内存与元空间是全局设置**：`-Xms` / `-XX:MetaspaceSize` 不按实例区分。`-Xmx` 默认按设备
+  内存自动分配（全局 `auto_memory` 缺省 true，实例的 `auto_memory` 可覆盖），手动模式取实例的
+  `max_memory_mb` 或全局 `max_memory_mb`，见 §4.4.1。自动分配的结果只用于 `-Xmx`，不改变
+  `-Xms`；用户在参数里写了 `-Xmx` 时以用户为准。
 - **快速进入不支持领域（Realm）**：`${quickPlayRealms}` 恒为空串，`is_quick_play_realms` 恒为 false；
   服务端地址里的查询参数（`@` / `?`）不做特殊处理，原样传给游戏。
 - **系统版本探测只在 Windows 与 Linux 生效**：其它平台或探测失败时忽略 `os.version` 规则

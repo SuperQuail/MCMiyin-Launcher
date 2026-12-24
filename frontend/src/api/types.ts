@@ -1060,6 +1060,8 @@ export interface Settings {
   game_dir: string;
   java_path: string;
   max_memory_mb: number;
+  /** 全局内存是否按设备可用内存自动分配；`false` 时使用 `max_memory_mb`。 */
+  auto_memory: boolean;
   /** 全局附加 JVM 参数（Go 侧是 `[]string`）。 */
   jvm_args: string[];
   /** 选中实例的 id；没选时为空串。 */
@@ -1688,6 +1690,7 @@ export function defaultSettings(): Settings {
     game_dir: DEFAULT_GAME_DIR,
     java_path: "",
     max_memory_mb: 2048,
+    auto_memory: true,
     jvm_args: [],
     selected_instance: "",
     selected_account: "",
@@ -1721,6 +1724,7 @@ export function normalizeSettings(raw: unknown): Settings {
     game_dir: value.game_dir ?? base.game_dir,
     java_path: value.java_path ?? base.java_path,
     max_memory_mb: value.max_memory_mb ?? base.max_memory_mb,
+    auto_memory: typeof value.auto_memory === "boolean" ? value.auto_memory : base.auto_memory,
     jvm_args: Array.isArray(value.jvm_args)
       ? value.jvm_args.filter((item): item is string => typeof item === "string")
       : base.jvm_args,

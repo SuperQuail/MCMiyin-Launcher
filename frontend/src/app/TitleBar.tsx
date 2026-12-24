@@ -1,6 +1,6 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 
-import { TITLE_ICON } from "../api/art";
+import { MIYIN } from "../api/art";
 import { api } from "../api/bridge";
 import { useI18n } from "../i18n";
 import { useAppState } from "../state/AppState";
@@ -34,8 +34,9 @@ function WinButton({
  * 得自己画。Wails v2 靠 CSS 变量 `--wails-draggable` 决定哪块能拖：
  * 整条标题栏是 `drag`，窗口按钮区域为 `no-drag`，否则按钮无法点击。
  *
- * 图标是弥音头像（`/miyin/avatar.png`），不使用 HMCL 的 logo。
- * 浏览器演示模式下窗口命令是空操作，按钮照常显示。
+ * 版式对齐 HSCL 的 `TopBar`：左侧白底圆角头像框 + 两行品牌文字，中间是
+ * 白色胶囊形的当前页面标题，右侧是更新按钮与窗口按钮。图标用弥音 Q 版，
+ * 不使用 HMCL 的 logo。浏览器演示模式下窗口命令是空操作，按钮照常显示。
  *
  * 窗口按钮左侧是更新按钮：**仅在检查到可更新版本时出现**，
  * 没有更新时不渲染任何内容。点击后执行完整更新流程
@@ -99,12 +100,20 @@ export function TitleBar({ title }: { title: string }) {
         toggleMaximise();
       }}
     >
-      <img className="titlebar__icon" src={TITLE_ICON} alt="" aria-hidden="true" />
-      <span className="titlebar__name">{t("app.title")}</span>
-      <span className="titlebar__sep" aria-hidden="true">
-        /
+      <div className="titlebar__brand">
+        <span className="titlebar__avatar">
+          <img src={MIYIN.chibi} alt="" aria-hidden="true" draggable={false} />
+        </span>
+        <span className="titlebar__brand-text">
+          <span className="titlebar__name">{t("app.title")}</span>
+          <span className="titlebar__sub">{t("app.titlebar.subtitle")}</span>
+        </span>
+      </div>
+
+      {/* 当前页面标题：白色胶囊（对齐 HSCL 的激活页签） */}
+      <span className="titlebar__view" title={title}>
+        {title}
       </span>
-      <span className="titlebar__view">{title}</span>
 
       {/* 右侧：更新按钮（有更新才画）+ 窗口按钮 */}
       <div className="titlebar__actions" style={noDrag}>

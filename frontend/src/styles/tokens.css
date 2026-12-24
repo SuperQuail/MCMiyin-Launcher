@@ -23,6 +23,17 @@
   --rail: #eef2fa;
   /* 顶栏渐变（浅色调色板） */
   --topbar: linear-gradient(120deg, #5b8bf0 0%, #3b6ce0 55%, #2b57c4 100%);
+
+  /* 顶栏：HSCL 日间模式配色（蓝渐变、实色不透明）。深色主题下顶栏仍使用这一段 */
+  --topbar-hscl-day: linear-gradient(120deg, #5b8bf0 0%, #3b6ce0 55%, #2b57c4 100%);
+  --topbar-hscl-shadow: 0 2px 16px rgba(8, 18, 40, 0.42);
+  /* 顶栏上的白色胶囊（当前页面标题 / 更新按钮）与窗口按钮的悬停色 */
+  --topbar-pill-bg: #ffffff;
+  --topbar-pill-text: #2b57c4;
+  --topbar-badge-text: #3b6ce0;
+  --topbar-badge-hover: #dbe6ff;
+  --topbar-win-hover: rgba(255, 255, 255, 0.16);
+  --topbar-win-close-hover: #d13438;
   --surface: #fbfcff;
   --surface-1: #ffffff;
   --surface-2: #f3f6fd;

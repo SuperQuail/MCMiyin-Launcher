@@ -158,3 +158,72 @@ func TestEffectiveSettingsCarriesAutoMemory(t *testing.T) {
 		t.Errorf("MaxMemoryMB = %d，期望 3072", eff.MaxMemoryMB)
 	}
 }
+
+// TestLaunchGlobalSettingsMemoryPolicy 断言全局设置里的 auto_memory 会进入启动装配的
+// 合并结果（prepareLaunch 用 launchGlobalSettings 构造合并输入）。
+func TestLaunchGlobalSettingsMemoryPolicy(t *testing.T) {
+	root := t.TempDir()
+	app := newInstanceTestApp(t, root)
+	id := "1.20.1"
+	writeTestVersion(t, filepath.Join(root, ".minecraft"), id)
+
+	// 默认配置：auto_memory 开启，全局最大内存 2048 作为探测失败时的回退值。
+	globals := launchGlobalSettings(app.settingsRaw())
+	if !globals.AutoMemory || globals.MaxMemoryMB != 2048 {
+		t.Fatalf("全局合并输入 = %+v，期望 AutoMemory=true、MaxMemoryMB=2048", globals)
+	}
+	eff, err := app.instanceManager().EffectiveSettings(id, globals)
+	if err != nil {
+		t.Fatalf("EffectiveSettings 失败: %v", err)
+	}
+	if !eff.AutoMemory || eff.MaxMemoryMB != 2048 {
+		t.Errorf("默认实例合并结果 = %+v，期望 AutoMemory=true、MaxMemoryMB=2048", eff)
+	}
+
+	// 实例填了内存但没设 auto_memory：保持旧语义按手动使用实例值。
+	if err := app.SaveInstanceSettings(id, instance.InstanceSettings{
+		VersionIsolation: true,
+		MaxMemoryMB:      3072,
+	}); err != nil {
+		t.Fatalf("保存实例设置失败: %v", err)
+	}
+	eff, err = app.instanceManager().EffectiveSettings(id, globals)
+	if err != nil {
+		t.Fatalf("EffectiveSettings 失败: %v", err)
+	}
+	if eff.AutoMemory || eff.MaxMemoryMB != 3072 {
+		t.Errorf("实例手动合并结果 = %+v，期望 AutoMemory=false、MaxMemoryMB=3072", eff)
+	}
+
+	// 去掉实例的内存设置，全局关闭自动内存：按全局手动值。
+	if err := app.SaveInstanceSettings(id, instance.InstanceSettings{VersionIsolation: true}); err != nil {
+		t.Fatalf("保存实例设置失败: %v", err)
+	}
+	settings := app.settingsRaw()
+	settings.AutoMemory = false
+	settings.MaxMemoryMB = 6144
+	eff, err = app.instanceManager().EffectiveSettings(id, launchGlobalSettings(settings))
+	if err != nil {
+		t.Fatalf("EffectiveSettings 失败: %v", err)
+	}
+	if eff.AutoMemory || eff.MaxMemoryMB != 6144 {
+		t.Errorf("全局手动合并结果 = %+v，期望 AutoMemory=false、MaxMemoryMB=6144", eff)
+	}
+
+	// 实例显式开启自动内存：全局手动时仍自动，回退值取实例自己的内存。
+	auto := true
+	if err := app.SaveInstanceSettings(id, instance.InstanceSettings{
+		VersionIsolation: true,
+		AutoMemory:       &auto,
+		MaxMemoryMB:      5120,
+	}); err != nil {
+		t.Fatalf("保存实例设置失败: %v", err)
+	}
+	eff, err = app.instanceManager().EffectiveSettings(id, launchGlobalSettings(settings))
+	if err != nil {
+		t.Fatalf("EffectiveSettings 失败: %v", err)
+	}
+	if !eff.AutoMemory || eff.MaxMemoryMB != 5120 {
+		t.Errorf("实例自动合并结果 = %+v，期望 AutoMemory=true、MaxMemoryMB=5120", eff)
+	}
+}

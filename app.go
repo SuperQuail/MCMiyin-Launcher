@@ -1289,11 +1289,7 @@ func (a *App) prepareLaunch(instanceID string, testMode bool) (*launch.Plan, err
 	if err != nil {
 		return nil, err
 	}
-	effective, err := a.instanceManager().EffectiveSettings(instanceID, instance.Global{
-		JavaPath:    settings.JavaPath,
-		MaxMemoryMB: settings.MaxMemoryMB,
-		JVMArgs:     settings.JVMArgs,
-	})
+	effective, err := a.instanceManager().EffectiveSettings(instanceID, launchGlobalSettings(settings))
 	if err != nil {
 		return nil, err
 	}
@@ -1325,6 +1321,19 @@ func (a *App) prepareLaunch(instanceID string, testMode bool) (*launch.Plan, err
 		LauncherVersion:  version.Current(),
 		Language:         settings.Language,
 	})
+}
+
+// launchGlobalSettings 返回参与实例设置合并的全局设置部分。
+//
+// 全局的 auto_memory / max_memory_mb 只在实例没有自行指定内存时生效（见
+// instance.InstanceSettings.Merge）；全局最大内存同时是自动分配无法计算时的回退值。
+func launchGlobalSettings(settings config.Settings) instance.Global {
+	return instance.Global{
+		JavaPath:    settings.JavaPath,
+		MaxMemoryMB: settings.MaxMemoryMB,
+		AutoMemory:  settings.AutoMemory,
+		JVMArgs:     settings.JVMArgs,
+	}
 }
 
 // instanceName 返回实例的展示名（版本 JSON 的 id 字段，取不到时用实例 id）。

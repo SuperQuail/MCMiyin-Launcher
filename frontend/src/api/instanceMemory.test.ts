@@ -16,9 +16,12 @@ import {
   memoryBarRatio,
   memoryExceedsAvailable,
   memoryModeOf,
+  memoryPercentOf,
+  memoryPercentToMb,
   memorySettingsPatch,
   memorySliderToMb,
   memorySliderValue,
+  parseMemoryPercent,
   totalMemoryMb,
 } from "./instanceMemory";
 
@@ -50,6 +53,13 @@ describe("分配量与设备内存条", () => {
     expect(allocatedMemoryMb("auto", 0, 4096, 2048)).toBe(2048);
     expect(allocatedMemoryMb("auto", 0, 4096, 0)).toBe(4096);
     expect(allocatedMemoryMb("manual", 3072, 4096, 2048)).toBe(3072);
+  });
+
+  it("全局自动分配时继承模式取自动建议", () => {
+    expect(allocatedMemoryMb("inherit", 0, 4096, 6144, true)).toBe(6144);
+    // 自动建议无法计算时回退全局值
+    expect(allocatedMemoryMb("inherit", 0, 4096, 0, true)).toBe(4096);
+    expect(allocatedMemoryMb("inherit", 0, 4096, 6144, false)).toBe(4096);
   });
 
   it("内存条按已用段 + 分配段叠放，超出总内存时截断", () => {
@@ -121,6 +131,38 @@ describe("手动内存滑块与校验", () => {
     expect(initialManualMemory(0, 4096, 2048)).toBe(4096);
     expect(initialManualMemory(0, 0, 2048)).toBe(2048);
     expect(initialManualMemory(0, 0, 0)).toBe(INSTANCE_MEMORY_MIN);
+  });
+});
+
+describe("内存占比换算", () => {
+  it("容量与百分比互相换算，总量未知时按参考值", () => {
+    expect(memoryPercentOf(4096, 16384)).toBe(25);
+    expect(memoryPercentOf(8192, 16384)).toBe(50);
+    expect(memoryPercentOf(4096, 0)).toBe(25);
+    expect(memoryPercentToMb(25, 16384)).toBe(4096);
+    expect(memoryPercentToMb(50, 0)).toBe(MEMORY_REFERENCE_MB / 2);
+    expect(memoryPercentOf(99999, 16384)).toBe(100);
+  });
+
+  it("百分比换算结果按步长取整并钳制到可填范围", () => {
+    expect(memoryPercentToMb(0, 16384)).toBe(INSTANCE_MEMORY_MIN);
+    expect(memoryPercentToMb(100, 65536)).toBe(INSTANCE_MEMORY_MAX);
+    expect(memoryPercentToMb(1, 16384)).toBe(INSTANCE_MEMORY_MIN);
+    const value = memoryPercentToMb(33, 16384);
+    expect(value % INSTANCE_MEMORY_ROUND).toBe(0);
+    expect(value).toBeGreaterThanOrEqual(INSTANCE_MEMORY_MIN);
+    expect(value).toBeLessThanOrEqual(INSTANCE_MEMORY_MAX);
+  });
+
+  it("百分比输入文本解析：空串与越界不合法，0 与 100 合法", () => {
+    expect(parseMemoryPercent("50")).toBe(50);
+    expect(parseMemoryPercent(" 0 ")).toBe(0);
+    expect(parseMemoryPercent("100")).toBe(100);
+    expect(parseMemoryPercent("")).toBeNull();
+    expect(parseMemoryPercent("  ")).toBeNull();
+    expect(parseMemoryPercent("-1")).toBeNull();
+    expect(parseMemoryPercent("101")).toBeNull();
+    expect(parseMemoryPercent("abc")).toBeNull();
   });
 });
 

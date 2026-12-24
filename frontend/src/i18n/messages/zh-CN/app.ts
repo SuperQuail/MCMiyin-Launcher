@@ -30,6 +30,7 @@ export const app = {
   "app.accountTag.unknown": "未知",
 
   // 标题栏
+  "app.titlebar.subtitle": "MiYin Launcher",
   "app.titlebar.minimise": "最小化",
   "app.titlebar.maximise": "最大化",
   "app.titlebar.restore": "还原",

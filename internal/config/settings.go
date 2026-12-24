@@ -177,7 +177,10 @@ type Settings struct {
 	GameDir string `json:"game_dir"`
 	// JavaPath 手动指定的 java 可执行文件；空字符串表示自动探测。
 	JavaPath string `json:"java_path"`
-	// MaxMemoryMB 全局最大内存（MB），缺省 2048。
+	// AutoMemory 是否按设备物理内存自动分配堆上限，缺省 true（对齐 HMCL 的自动内存
+	// 分配）；为 false 时按 MaxMemoryMB 手动分配。
+	AutoMemory bool `json:"auto_memory"`
+	// MaxMemoryMB 手动分配时的全局最大内存（MB），缺省 2048。
 	MaxMemoryMB int `json:"max_memory_mb"`
 	// JVMArgs 全局附加 JVM 参数。
 	JVMArgs []string `json:"jvm_args"`
@@ -291,6 +294,7 @@ func Default(dataDir string) Settings {
 		Background:       defaultBackground,
 		GameDir:          defaultGameDir(dataDir),
 		JavaPath:         "",
+		AutoMemory:       true,
 		MaxMemoryMB:      defaultMaxMemoryMB,
 		JVMArgs:          []string{},
 		SelectedInstance: "",
@@ -327,8 +331,8 @@ func Default(dataDir string) Settings {
 // 但 int/string 的零值（如 max_memory_mb: 0、theme: ""）仍可能来自手工编辑过的文件，
 // 这里将其拉回合法范围。
 //
-// 说明：UseMirrors / CustomCursor / ReceivePrereleaseUpdates 一律不做「纠正」——
-// false 是合法且常见的选择，不能依默认值推断。
+// 说明：UseMirrors / CustomCursor / ReceivePrereleaseUpdates / AutoMemory 一律不做
+// 「纠正」——false 是合法且常见的选择（如手动分配内存），不能依默认值推断。
 // ProxyURL 在非 manual 模式下也保留原值，避免用户临时切换到 auto 后丢失地址。
 func (s *Settings) Normalize(dataDir string) {
 	if s == nil {

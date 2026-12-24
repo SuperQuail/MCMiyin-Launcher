@@ -89,9 +89,9 @@ async function typeInto(input: HTMLInputElement, value: string): Promise<void> {
   await flush(2);
 }
 
-function numberInput(host: HTMLElement): HTMLInputElement {
+function percentInput(host: HTMLElement): HTMLInputElement {
   const input = host.querySelector<HTMLInputElement>('.inst-mem input[type="number"]');
-  if (!input) throw new Error("找不到内存数字输入框");
+  if (!input) throw new Error("找不到内存占比输入框");
   return input;
 }
 
@@ -104,11 +104,12 @@ function saveButton(): HTMLButtonElement {
 }
 
 describe("InstanceSettingsPanel 内存", () => {
-  it("默认沿用全局：显示设备内存条与标签，不出现滑块", async () => {
+  it("默认沿用全局：按全局自动分配展示，不出现滑块", async () => {
     const { host } = await mount();
     const text = host.textContent ?? "";
+    expect(text).toContain("使用全局设置（自动分配）");
     expect(text).toContain("已使用 6.0 GiB / 总内存 16.0 GiB");
-    expect(text).toContain("游戏分配 4.0 GiB");
+    expect(text).toContain("游戏分配 6.0 GiB");
     expect(host.querySelector('input[type="range"]')).toBeNull();
     expect(host.querySelector('.inst-mem input[type="number"]')).toBeNull();
   });
@@ -122,7 +123,7 @@ describe("InstanceSettingsPanel 内存", () => {
     expect(host.querySelector('input[type="range"]')).toBeNull();
   });
 
-  it("手动模式：滑块与数字输入互相同步，超过可用内存时给出提示", async () => {
+  it("手动模式：滑块右侧显示容量，百分比输入与滑块同步，超过可用内存时给出提示", async () => {
     const { host } = await mount();
     await pickOption("游戏内存", "手动选择内存");
 
@@ -130,11 +131,12 @@ describe("InstanceSettingsPanel 内存", () => {
     expect(range).not.toBeNull();
     // 初始值取全局设置 4096 MB → 16384 MB 的 25%
     expect(Number(range?.value)).toBeCloseTo(0.25, 3);
-    expect(host.textContent ?? "").toContain("25%");
+    expect(host.querySelector(".inst-mem__size")?.textContent).toBe("4096 MB");
+    expect(percentInput(host).value).toBe("25");
 
-    await typeInto(numberInput(host), "12288");
+    await typeInto(percentInput(host), "75");
     expect(Number(range?.value)).toBeCloseTo(0.75, 3);
-    expect(host.textContent ?? "").toContain("75%");
+    expect(host.querySelector(".inst-mem__size")?.textContent).toBe("12288 MB");
     expect(host.textContent ?? "").toContain("游戏分配 12.0 GiB（设备仅 10.0 GiB 可用）");
 
     await act(async () => {
@@ -143,15 +145,19 @@ describe("InstanceSettingsPanel 内存", () => {
       range?.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await flush(2);
-    expect(numberInput(host).value).toBe("8192");
+    expect(percentInput(host).value).toBe("50");
+    expect(host.querySelector(".inst-mem__size")?.textContent).toBe("8192 MB");
     expect(host.textContent ?? "").toContain("游戏分配 8.0 GiB");
   });
 
-  it("手动值越界时禁用保存并提示范围", async () => {
+  it("百分比越界或留空时禁用保存并提示范围", async () => {
     const { host } = await mount();
     await pickOption("游戏内存", "手动选择内存");
-    await typeInto(numberInput(host), "100");
-    expect(host.textContent ?? "").toContain("取值范围 256–65536");
+    await typeInto(percentInput(host), "150");
+    expect(host.textContent ?? "").toContain("取值范围 0–100");
+    expect(saveButton().disabled).toBe(true);
+
+    await typeInto(percentInput(host), "");
     expect(saveButton().disabled).toBe(true);
   });
 
@@ -177,21 +183,21 @@ describe("InstanceSettingsPanel 内存", () => {
     expect(saved.max_memory_mb).toBe(0);
 
     await pickOption("游戏内存", "手动选择内存");
-    await typeInto(numberInput(host), "3072");
+    await typeInto(percentInput(host), "50");
     await act(async () => {
       saveButton().click();
     });
     await flush(2);
     saved = spy.mock.calls.at(-1)?.[1] as InstanceSettings;
     expect(saved.auto_memory).toBe(false);
-    expect(saved.max_memory_mb).toBe(3072);
+    expect(saved.max_memory_mb).toBe(8192);
   });
 
   it("恢复全局默认把内存与 Java 复位为继承", async () => {
     const spy = vi.spyOn(api, "saveInstanceSettings");
     const { host } = await mount();
     await pickOption("游戏内存", "手动选择内存");
-    await typeInto(numberInput(host), "3072");
+    await typeInto(percentInput(host), "50");
     await pickOption("游戏 Java", "跟随全局设置");
 
     const reset = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(
@@ -203,7 +209,7 @@ describe("InstanceSettingsPanel 内存", () => {
     await flush(2);
 
     expect(host.querySelector('input[type="range"]')).toBeNull();
-    expect(host.textContent ?? "").toContain("游戏分配 4.0 GiB");
+    expect(host.textContent ?? "").toContain("游戏分配 6.0 GiB");
     await act(async () => {
       saveButton().click();
     });
