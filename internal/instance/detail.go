@@ -121,7 +121,8 @@ func (m *Manager) versionChain(id string) []chainEntry {
 }
 
 // detectLoaders 从版本链上识别加载器：每一环独立判定，识别出的加载器按
-// 「子版本在前」的顺序返回（例如 Fabric + OptiFine 的实例会得到两条）。
+// 「子版本在前」的顺序返回。同一条版本描述里可以同时有主加载器与 OptiFine
+// （Forge + OptiFine 的补丁写在 Forge 的版本 JSON 里），因此一环可以返回多条。
 func detectLoaders(chain []chainEntry) []InstalledLoader {
 	out := make([]InstalledLoader, 0, 2)
 	seen := map[string]bool{}
@@ -130,27 +131,26 @@ func detectLoaders(chain []chainEntry) []InstalledLoader {
 		mcVersion = chain[len(chain)-1].id
 	}
 	for _, entry := range chain {
-		loader, ok := detectLoaderOfEntry(entry.id, entry.version.Libraries, mcVersion)
-		if !ok {
-			continue
+		for _, loader := range detectLoadersOfEntry(entry.id, entry.version.Libraries, mcVersion) {
+			key := loader.Kind + "/" + loader.ID
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			out = append(out, loader)
 		}
-		key := loader.Kind + "/" + loader.ID
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		out = append(out, loader)
 	}
 	return out
 }
 
-// detectLoaderOfEntry 判定单条版本描述属于哪种加载器并解析版本号。
+// detectLoadersOfEntry 判定单条版本描述里装有哪些加载器并解析版本号。
 //
-// 判定顺序与 internal/game 的实例扫描一致：neoforge → forge → legacyfabric →
-// fabric → quilt → optifine → cleanroom。版本号优先从库的 Maven 坐标里取
-// （net.fabricmc:fabric-loader:<版本>），其次从版本 id 里取。Forge 的库版本带
-// 游戏版本前缀（1.20.1-47.2.0），这里去掉前缀只留加载器版本。
-func detectLoaderOfEntry(id string, libs []versionLibrary, mcVersion string) (InstalledLoader, bool) {
+// 主加载器按 neoforge → forge → legacyfabric → fabric → quilt → cleanroom 的顺序
+// 判定（与 internal/game 的实例扫描一致），OptiFine 单独判定并排在主加载器之后。
+// 版本号优先从库的 Maven 坐标里取（net.fabricmc:fabric-loader:<版本>），其次从
+// 版本 id 里取。Forge 的库版本带游戏版本前缀（1.20.1-47.2.0），OptiFine 的带游戏
+// 版本前缀（1.12.2_HD_U_G5），这里去掉前缀只留加载器版本。
+func detectLoadersOfEntry(id string, libs []versionLibrary, mcVersion string) []InstalledLoader {
 	lowerID := strings.ToLower(strings.TrimSpace(id))
 
 	libNames := make([]string, 0, len(libs))
@@ -186,6 +186,7 @@ func detectLoaderOfEntry(id string, libs []versionLibrary, mcVersion string) (In
 		return ""
 	}
 
+	out := make([]InstalledLoader, 0, 2)
 	switch {
 	case hasLibPrefix("net.neoforged") || strings.Contains(lowerID, "neoforge"):
 		version := libVersion("net.neoforged:neoforge:")
@@ -195,7 +196,7 @@ func detectLoaderOfEntry(id string, libs []versionLibrary, mcVersion string) (In
 		if version == "" {
 			version = idSuffix(id, "neoforge-")
 		}
-		return InstalledLoader{Kind: "neoforge", Version: version, ID: id}, true
+		out = append(out, InstalledLoader{Kind: "neoforge", Version: version, ID: id})
 
 	case hasLibPrefix("net.minecraftforge") || (strings.Contains(lowerID, "forge") && !strings.Contains(lowerID, "neo")):
 		version := libVersion("net.minecraftforge:forge:")
@@ -205,7 +206,7 @@ func detectLoaderOfEntry(id string, libs []versionLibrary, mcVersion string) (In
 		if version == "" {
 			version = idSuffix(id, "forge-")
 		}
-		return InstalledLoader{Kind: "forge", Version: version, ID: id}, true
+		out = append(out, InstalledLoader{Kind: "forge", Version: version, ID: id})
 
 	case strings.Contains(lowerID, "legacyfabric") ||
 		strings.Contains(joinedNames, "legacyfabric") ||
@@ -214,23 +215,29 @@ func detectLoaderOfEntry(id string, libs []versionLibrary, mcVersion string) (In
 		if version == "" {
 			version = idSuffix(id, "fabric-loader-")
 		}
-		return InstalledLoader{Kind: "legacyfabric", Version: version, ID: id}, true
+		out = append(out, InstalledLoader{Kind: "legacyfabric", Version: version, ID: id})
 
 	case hasLibPrefix("net.fabricmc:fabric-loader"):
 		version := libVersion("net.fabricmc:fabric-loader:")
 		if version == "" {
 			version = idSuffix(id, "fabric-loader-")
 		}
-		return InstalledLoader{Kind: "fabric", Version: version, ID: id}, true
+		out = append(out, InstalledLoader{Kind: "fabric", Version: version, ID: id})
 
 	case hasLibPrefix("org.quiltmc"):
 		version := libVersion("org.quiltmc:quilt-loader:")
 		if version == "" {
 			version = idSuffix(id, "quilt-loader-")
 		}
-		return InstalledLoader{Kind: "quilt", Version: version, ID: id}, true
+		out = append(out, InstalledLoader{Kind: "quilt", Version: version, ID: id})
 
-	case strings.Contains(lowerID, "optifine") || strings.Contains(joinedNames, "optifine"):
+	case strings.Contains(lowerID, "cleanroom") || strings.Contains(joinedNames, "cleanroom"):
+		out = append(out, InstalledLoader{Kind: "cleanroom", Version: "", ID: id})
+	}
+
+	// OptiFine 的补丁库是 optifine:OptiFine（launchwrapper 库不算），
+	// 只装 OptiFine 的实例没有主加载器，这里补上它。
+	if strings.Contains(lowerID, "optifine") || strings.Contains(joinedNames, "optifine") {
 		version := libVersion("optifine:optifine:")
 		if version == "" {
 			version = idSuffix(id, "optifine_")
@@ -238,22 +245,22 @@ func detectLoaderOfEntry(id string, libs []versionLibrary, mcVersion string) (In
 		if version == "" {
 			version = idSuffix(id, "optifine-")
 		}
-		return InstalledLoader{Kind: "optifine", Version: version, ID: id}, true
-
-	case strings.Contains(lowerID, "cleanroom") || strings.Contains(joinedNames, "cleanroom"):
-		return InstalledLoader{Kind: "cleanroom", Version: "", ID: id}, true
+		out = append(out, InstalledLoader{Kind: "optifine", Version: version, ID: id})
 	}
-	return InstalledLoader{}, false
+	return out
 }
 
-// stripMCVersion 去掉加载器版本号前面的游戏版本前缀（1.20.1-47.2.0 → 47.2.0）。
+// stripMCVersion 去掉加载器版本号前面的游戏版本前缀
+// （1.20.1-47.2.0 → 47.2.0、1.12.2_HD_U_G5 → HD_U_G5）。
 func stripMCVersion(version, mcVersion string) string {
 	if mcVersion == "" {
 		return version
 	}
-	prefix := mcVersion + "-"
-	if strings.HasPrefix(version, prefix) {
-		return strings.TrimPrefix(version, prefix)
+	for _, sep := range []string{"-", "_"} {
+		prefix := mcVersion + sep
+		if strings.HasPrefix(version, prefix) {
+			return strings.TrimPrefix(version, prefix)
+		}
 	}
 	return version
 }

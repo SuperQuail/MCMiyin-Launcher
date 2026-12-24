@@ -1,6 +1,7 @@
 package modloader
 
 import (
+	"context"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
@@ -265,6 +266,160 @@ func sortVersionsDesc(versions []string) {
 	})
 }
 
+// optiFineLookupVersion 把游戏版本映射成 BMCLAPI 的 OptiFine 查询版本。
+//
+// 对齐 HMCL OptiFineRemoteVersion.toLookupVersion：1.8 → 1.8.0、1.9 → 1.9.0，
+// 其余版本原样使用。接口地址与返回的 mcversion 字段都按这个写法。
+func optiFineLookupVersion(version string) string {
+	switch v := strings.TrimSpace(version); v {
+	case "1.8":
+		return "1.8.0"
+	case "1.9":
+		return "1.9.0"
+	default:
+		return v
+	}
+}
+
+// parseOptiFineVersions 解析 BMCLAPI 的 OptiFine 版本列表。
+//
+// 接口返回一个数组，每项形如：
+//
+//	{"mcversion": "1.12.2", "type": "HD_U", "patch": "G5",
+//	 "filename": "OptiFine_1.12.2_HD_U_G5.jar", "forge": "Forge #2847"}
+//
+// 版本号由 type 与 patch 用下划线拼成（HD_U_G5、HD_U_I5_pre1）。只保留 mcversion
+// 与请求的游戏版本（或它的查询版本）一致、patch 非空的条目，按版本号从新到旧排序
+// 并去重。
+func parseOptiFineVersions(text, mcVersion string) ([]OptiFineVersion, error) {
+	var entries []struct {
+		MCVersion string  `json:"mcversion"`
+		Type      string  `json:"type"`
+		Patch     *string `json:"patch"`
+		Forge     string  `json:"forge"`
+	}
+	if err := json.Unmarshal([]byte(text), &entries); err != nil {
+		return nil, fmt.Errorf("解析 OptiFine 版本列表失败：%w", err)
+	}
+	mc := strings.TrimSpace(mcVersion)
+	lookup := optiFineLookupVersion(mc)
+	out := make([]OptiFineVersion, 0, len(entries))
+	seen := make(map[string]bool, len(entries))
+	for _, entry := range entries {
+		entryMC := strings.TrimSpace(entry.MCVersion)
+		if entryMC != mc && entryMC != lookup {
+			continue
+		}
+		kind := strings.TrimSpace(entry.Type)
+		patch := ""
+		if entry.Patch != nil {
+			patch = strings.TrimSpace(*entry.Patch)
+		}
+		if kind == "" || patch == "" {
+			continue
+		}
+		self := kind + "_" + patch
+		if seen[self] {
+			continue
+		}
+		seen[self] = true
+		out = append(out, OptiFineVersion{SelfVersion: self, Forge: strings.TrimSpace(entry.Forge)})
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		return compareOptiFineVersions(out[i].SelfVersion, out[j].SelfVersion) > 0
+	})
+	return out, nil
+}
+
+// splitOptiFineVersion 把 OptiFine 版本号拆成 BMCLAPI 的 type 与 patch 两段。
+//
+// 版本号是 type + "_" + patch，patch 本身不含下划线（G5、pre1、alpha2），因此按
+// 最后一个下划线切开即可：HD_U_G5 → (HD_U, G5)，HD_U_I5_pre1 → (HD_U_I5, pre1)。
+func splitOptiFineVersion(selfVersion string) (kind, patch string, ok bool) {
+	v := strings.TrimSpace(selfVersion)
+	idx := strings.LastIndex(v, "_")
+	if idx <= 0 || idx >= len(v)-1 {
+		return "", "", false
+	}
+	return v[:idx], v[idx+1:], true
+}
+
+// compareOptiFineVersions 自然比较两个 OptiFine 版本号（G5 > E7、I6 > H9）。
+//
+// 版本号按「字母段 / 数字段」切分后逐段比较：数字段按数值比，字母段忽略大小写
+// 按字典序比；前缀相同时段数多的更新（HD_U_G6_pre1 > HD_U_G5）。
+func compareOptiFineVersions(a, b string) int {
+	as := optiFineTokens(a)
+	bs := optiFineTokens(b)
+	n := len(as)
+	if len(bs) > n {
+		n = len(bs)
+	}
+	for i := 0; i < n; i++ {
+		if i >= len(as) {
+			return -1
+		}
+		if i >= len(bs) {
+			return 1
+		}
+		x, y := as[i], bs[i]
+		xn, xerr := strconv.Atoi(x)
+		yn, yerr := strconv.Atoi(y)
+		switch {
+		case xerr == nil && yerr == nil:
+			if xn != yn {
+				if xn < yn {
+					return -1
+				}
+				return 1
+			}
+		case xerr == nil:
+			return 1
+		case yerr == nil:
+			return -1
+		default:
+			if c := strings.Compare(strings.ToLower(x), strings.ToLower(y)); c != 0 {
+				return c
+			}
+		}
+	}
+	return 0
+}
+
+// optiFineTokens 把版本号切成字母段与数字段（分隔符 _ - . + 忽略）。
+func optiFineTokens(s string) []string {
+	out := make([]string, 0, 8)
+	start := 0
+	digit := false
+	flush := func(end int) {
+		if end > start {
+			out = append(out, s[start:end])
+		}
+		start = end
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= '0' && c <= '9':
+			if !digit {
+				flush(i)
+				digit = true
+			}
+		case c == '_' || c == '-' || c == '.' || c == '+':
+			flush(i)
+			start = i + 1
+			digit = false
+		default:
+			if digit {
+				flush(i)
+				digit = false
+			}
+		}
+	}
+	flush(len(s))
+	return out
+}
+
 // ProfileLibrary 是加载器 profile 里的一条依赖库。
 type ProfileLibrary struct {
 	// Name Maven 坐标（group:artifact:version[:classifier][@ext]）。
@@ -275,6 +430,8 @@ type ProfileLibrary struct {
 	SHA1 string `json:"sha1"`
 	// Size 文件大小（profile 直接给出，0 表示未知）。
 	Size int64 `json:"size"`
+	// Natives 旧式 natives 映射（操作系统到分类器名，如 windows -> natives-windows）。
+	Natives map[string]string `json:"natives"`
 	// Path 下载信息里的仓库相对路径（没有 downloads 时为空）。
 	Path string `json:"-"`
 	// ArtifactURL 下载信息里的完整地址（没有 downloads 时为空）。
@@ -376,4 +533,173 @@ func (p Profile) InstanceJSON(instanceID, baseVersion string) ([]byte, error) {
 		return nil, fmt.Errorf("生成版本描述文件失败：%w", err)
 	}
 	return append(data, '\n'), nil
+}
+
+// optiFineMetaDoc 是 OptiFine 元数据服务的响应结构。
+type optiFineMetaDoc struct {
+	Download []string `json:"download"`
+	File     []struct {
+		Name      string `json:"name"`
+		MCVersion string `json:"mcversion"`
+		Filename  string `json:"filename"`
+		Forge     string `json:"forge"`
+	} `json:"file"`
+}
+
+// fetchOptiFineMeta 拉取 OptiFine 元数据服务。
+func (c *Client) fetchOptiFineMeta(ctx context.Context) (optiFineMetaDoc, error) {
+	var doc optiFineMetaDoc
+	base := strings.TrimSpace(c.Endpoints.OptiFineMetadata)
+	if base == "" {
+		return doc, errors.New("未配置 OptiFine 元数据地址")
+	}
+	text, err := c.fetchText(ctx, base)
+	if err != nil {
+		return doc, err
+	}
+	if err := json.Unmarshal([]byte(text), &doc); err != nil {
+		return doc, fmt.Errorf("解析 OptiFine 元数据失败：%w", err)
+	}
+	return doc, nil
+}
+
+// optiFineMetadataEntries 返回某个游戏版本在 OptiFine 元数据服务里的条目。
+func (c *Client) optiFineMetadataEntries(ctx context.Context, mcVersion string) ([]OptiFineVersion, error) {
+	doc, err := c.fetchOptiFineMeta(ctx)
+	if err != nil {
+		return nil, err
+	}
+	mc := strings.TrimSpace(mcVersion)
+	lookup := optiFineLookupVersion(mc)
+	out := make([]OptiFineVersion, 0, 16)
+	seen := make(map[string]bool)
+	for _, item := range doc.File {
+		itemMC := strings.TrimSpace(item.MCVersion)
+		if itemMC != mc && itemMC != lookup {
+			continue
+		}
+		name := strings.TrimSpace(item.Name)
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, OptiFineVersion{
+			SelfVersion: name,
+			Forge:       strings.TrimSpace(item.Forge),
+			Filename:    strings.TrimSpace(item.Filename),
+		})
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		return compareOptiFineVersions(out[i].SelfVersion, out[j].SelfVersion) > 0
+	})
+	return out, nil
+}
+
+// sortVersionList 返回按版本号从新到旧排序的新切片（用于 meta 接口顺序不可靠的
+// 加载器版本列表）。
+func sortVersionList(versions []string) []string {
+	out := append([]string(nil), versions...)
+	sort.SliceStable(out, func(i, j int) bool {
+		return compareVersionStrings(out[i], out[j]) > 0
+	})
+	return out
+}
+
+// compareVersionStrings 比较两个版本号字符串：按数字段与文本段交替比较，
+// 数字段按数值比较且大于文本段；带 pre/alpha/beta/rc 等预发布标记的版本低于
+// 同主干的正式版。
+func compareVersionStrings(a, b string) int {
+	tokens := func(s string) []string {
+		s = strings.ToLower(strings.TrimSpace(s))
+		var out []string
+		start := 0
+		for i := 0; i < len(s); i++ {
+			isDigit := s[i] >= '0' && s[i] <= '9'
+			if i > start {
+				prevDigit := s[i-1] >= '0' && s[i-1] <= '9'
+				if isDigit != prevDigit {
+					out = append(out, s[start:i])
+					start = i
+				}
+			}
+			if s[i] == '.' || s[i] == '-' || s[i] == '_' || s[i] == '+' {
+				if i > start {
+					out = append(out, s[start:i])
+				}
+				start = i + 1
+			}
+		}
+		if start < len(s) {
+			out = append(out, s[start:])
+		}
+		return out
+	}
+	preRank := func(tok string) int {
+		switch {
+		case tok == "":
+			return 0
+		case strings.HasPrefix(tok, "snapshot"):
+			return 1
+		case strings.HasPrefix(tok, "alpha"):
+			return 2
+		case strings.HasPrefix(tok, "beta"):
+			return 3
+		case strings.HasPrefix(tok, "pre"):
+			return 4
+		case strings.HasPrefix(tok, "rc"):
+			return 5
+		}
+		return 0
+	}
+	ta, tb := tokens(a), tokens(b)
+	for i := 0; i < len(ta) || i < len(tb); i++ {
+		var x, y string
+		if i < len(ta) {
+			x = ta[i]
+		}
+		if i < len(tb) {
+			y = tb[i]
+		}
+		if x == y {
+			continue
+		}
+		if x == "" {
+			return 1
+		}
+		if y == "" {
+			return -1
+		}
+		xn, xerr := strconv.Atoi(x)
+		yn, yerr := strconv.Atoi(y)
+		if xerr == nil && yerr == nil {
+			if xn < yn {
+				return -1
+			}
+			return 1
+		}
+		xr, yr := preRank(x), preRank(y)
+		if xr != yr {
+			if xr == 0 {
+				return 1
+			}
+			if yr == 0 {
+				return -1
+			}
+			if xr < yr {
+				return -1
+			}
+			return 1
+		}
+		if xerr == nil {
+			return 1
+		}
+		if yerr == nil {
+			return -1
+		}
+		if x < y {
+			return -1
+		}
+		return 1
+	}
+	return 0
 }

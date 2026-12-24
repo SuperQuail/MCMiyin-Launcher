@@ -10,6 +10,9 @@ import (
 	"time"
 )
 
+// curseForgeAPIKey 是 CurseForge 官方接口的公共 API 密钥（与 HMCL 内置的一致）。
+const curseForgeAPIKey = "$2a$10$o8pygPrhvKBHuuh5imL2W.LCNFhB15zBYAExXx/TqTx/Zp5px2lxu"
+
 // CurseForge 接口的固定取值。
 const (
 	// curseForgeBase 是 CurseForge 官方接口根地址（不带结尾斜杠）。
@@ -135,8 +138,6 @@ type CurseForgeClient struct {
 	HTTP *http.Client
 	// Base 接口根地址（不带结尾斜杠），默认官方地址。
 	Base string
-	// APIKey 是 CurseForge API 密钥。
-	APIKey string
 	// Timeout 是单次请求的超时，<= 0 时用 curseForgeTimeout。
 	Timeout time.Duration
 }
@@ -145,10 +146,6 @@ type CurseForgeClient struct {
 //
 // 接口没有给出下载地址时返回「该文件不提供下载」。
 func (c *CurseForgeClient) File(ctx context.Context, projectID, fileID string) (CurseForgeFile, error) {
-	key := strings.TrimSpace(c.APIKey)
-	if key == "" {
-		return CurseForgeFile{}, errors.New("导入 CurseForge 整合包需要在设置中填写 API Key")
-	}
 	base := strings.TrimRight(strings.TrimSpace(c.Base), "/")
 	if base == "" {
 		base = curseForgeBase
@@ -166,7 +163,7 @@ func (c *CurseForgeClient) File(ctx context.Context, projectID, fileID string) (
 	if err != nil {
 		return CurseForgeFile{}, err
 	}
-	req.Header.Set("x-api-key", key)
+	req.Header.Set("x-api-key", curseForgeAPIKey)
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", userAgent)
 

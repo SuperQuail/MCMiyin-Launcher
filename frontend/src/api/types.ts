@@ -271,6 +271,8 @@ export interface InstallGameRequest {
   loader_version?: string;
   /** 实例名称（同时是实例目录名）；不传时由后端按版本与加载器生成。 */
   instance_name?: string;
+  /** 与主加载器一起安装的 OptiFine 版本；空串表示不安装。 */
+  optifine_version?: string;
 }
 
 /** 实例里已安装的一个加载器。 */
@@ -373,6 +375,7 @@ export function normalizeInstanceDetail(raw: unknown): InstanceDetail {
       icon: instance.icon,
       last_played: instance.last_played,
       java_major: instance.java_major,
+      optifine: instance.optifine ? String(instance.optifine) : undefined,
     },
     java_major: nonNegativeInt(value.java_major),
     java_requirement_major: nonNegativeInt(value.java_requirement_major),
@@ -671,8 +674,6 @@ export interface Settings {
   selected_account: string;
   /** 微软登录使用的客户端 ID（Azure 应用的公开客户端）。 */
   microsoft_client_id: string;
-  /** CurseForge 的 API Key（远程内容浏览用）。 */
-  curseforge_api_key: string;
   network: NetworkSettings;
   /** 多线程下载器设置。 */
   download: DownloadSettings;
@@ -693,6 +694,8 @@ export interface Instance {
   last_played?: string;
   /** 实例声明的 Java 主版本（`javaVersion.majorVersion`）；未知或缺省时为 `0`。 */
   java_major?: number;
+  /** 与主加载器同时安装的 OptiFine 版本；可选，只用于展示。 */
+  optifine?: string;
 }
 
 /** 一个账号。 */
@@ -1175,7 +1178,6 @@ export function defaultSettings(): Settings {
     selected_instance: "",
     selected_account: "",
     microsoft_client_id: "",
-    curseforge_api_key: "",
     network: {
       proxy_mode: "auto",
       proxy_url: null,
@@ -1209,7 +1211,6 @@ export function normalizeSettings(raw: unknown): Settings {
     selected_instance: value.selected_instance ?? base.selected_instance,
     selected_account: value.selected_account ?? base.selected_account,
     microsoft_client_id: value.microsoft_client_id ?? base.microsoft_client_id,
-    curseforge_api_key: value.curseforge_api_key ?? base.curseforge_api_key,
     network: {
       proxy_mode: normalizeProxyMode(value.network?.proxy_mode),
       proxy_url: value.network?.proxy_url ?? null,

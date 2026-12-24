@@ -20,17 +20,12 @@ import type {
   ContentSort,
   ContentVersion,
 } from "../../api/types";
-import { errorText, useAppState, type ViewId } from "../../state/AppState";
+import { errorText, useAppState } from "../../state/AppState";
 import { Button, Field, Progress, Select, Sheet } from "../../ui";
 import { Icon, type IconName } from "../../app/icons";
 
 /** 搜索输入的防抖时长。 */
 const SEARCH_DEBOUNCE_MS = 300;
-
-/** 错误文案是否在说缺少 CurseForge 的 API Key。 */
-function looksLikeMissingKey(message: string): boolean {
-  return /api\s*key|密钥|令牌/i.test(message);
-}
 
 /** 详情弹窗：项目信息 + 版本列表 + 安装。 */
 function ContentDetailSheet({
@@ -189,24 +184,21 @@ function ContentDetailSheet({
  * 远程内容浏览器（模组 / 资源包 / 光影 / 世界）。
  *
  * 工具栏是「搜索 + 来源 / 游戏版本 / 加载器 / 排序 + 刷新」；下面是一行一个项目的列表，
- * 点行打开详情弹窗，在详情里选版本安装到当前选中实例。「世界」分类只有 CurseForge，
- * 未配置 API Key 时直接给出提示，不发请求。
+ * 点行打开详情弹窗，在详情里选版本安装到当前选中实例。「世界」分类只有 CurseForge。
  */
 export function ContentBrowser({
   kind,
   icon,
   art,
-  onNavigate,
 }: {
   kind: ContentKindRemote;
   /** 空状态与缺省图标用的线性图标。 */
   icon: IconName;
   /** 空状态插图。 */
   art: string;
-  onNavigate: (view: ViewId) => void;
 }) {
   const app = useAppState();
-  const { searchContent, settings, selectedInstance, notify } = app;
+  const { searchContent, selectedInstance, notify } = app;
 
   const sources = contentSourceOptions(kind);
   const [source, setSource] = useState<ContentSource>(sources[0]?.value as ContentSource);
@@ -230,10 +222,6 @@ export function ContentBrowser({
   const [error, setError] = useState("");
   const [detail, setDetail] = useState<ContentProject | null>(null);
   const list = useRef<HTMLUListElement | null>(null);
-
-  /** CurseForge 的请求需要 API Key；「世界」分类在缺 Key 时不发请求。 */
-  const keyMissing = source === "curseforge" && settings.curseforge_api_key.trim() === "";
-  const blockedByKey = keyMissing && kind === "world";
 
   // 选中实例变化时同步默认筛选（用户手动改过则不覆盖）
   useEffect(() => {
@@ -291,9 +279,8 @@ export function ContentBrowser({
   );
 
   useEffect(() => {
-    if (blockedByKey) return;
     void load(0, false);
-  }, [blockedByKey, load]);
+  }, [load]);
 
   // 条件变化后回到列表顶部
   useEffect(() => {
@@ -373,15 +360,7 @@ export function ContentBrowser({
         </div>
       </div>
 
-      {blockedByKey ? (
-        <div className="dl-list__empty">
-          <img className="dl-list__art" src={art} alt="" aria-hidden="true" />
-          <p className="dl-list__empty-title">未配置 CurseForge API Key</p>
-          <Button variant="primary" onClick={() => onNavigate("settings")}>
-            前往设置
-          </Button>
-        </div>
-      ) : loading && items.length === 0 ? (
+      {loading && items.length === 0 ? (
         <div className="dl-list__loading">
           <Progress value={null} />
         </div>
@@ -389,11 +368,6 @@ export function ContentBrowser({
         <div className="dl-list__empty">
           <img className="dl-list__art" src={art} alt="" aria-hidden="true" />
           <p className="dl-list__empty-title">加载数据失败</p>
-          {looksLikeMissingKey(error) && (
-            <Button variant="primary" onClick={() => onNavigate("settings")}>
-              前往设置
-            </Button>
-          )}
           <Button variant="tonal" onClick={() => void load(0, false)}>
             重试
           </Button>

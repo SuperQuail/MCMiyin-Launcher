@@ -297,6 +297,8 @@ func Prepare(opts *Options) (*Plan, error) {
 		logConfigArg:       logConfigArg,
 		javaMajor:          selected.Major,
 		bootstrapVersion:   bootstrapVersionOf(merged.Libraries),
+		optiFine:           hasOptiFineLibrary(merged.Libraries),
+		forge:              hasForgeLibrary(merged.Libraries),
 		launcherName:       LauncherName,
 		launcherVersion:    launcherVersion,
 		testMode:           opts.TestMode,
@@ -342,6 +344,50 @@ func Prepare(opts *Options) (*Plan, error) {
 		TestMode:          opts.TestMode,
 		Warnings:          warnings,
 	}, nil
+}
+
+// hasOptiFineLibrary 判断依赖库里是否有 OptiFine（optifine / net.optifine 组，
+// 不含 launchwrapper 库）。
+func hasOptiFineLibrary(libs []library) bool {
+	for _, lib := range libs {
+		group, artifact := mavenGroupArtifact(lib.Name)
+		if group != "optifine" && group != "net.optifine" {
+			continue
+		}
+		if !strings.Contains(artifact, "launchwrapper") {
+			return true
+		}
+	}
+	return false
+}
+
+// hasForgeLibrary 判断依赖库里是否有 Forge / NeoForge / LiteLoader：与这些加载器
+// 组合时 OptiFine 要用 OptiFineForgeTweaker（见 repairOptiFineTweaker）。
+func hasForgeLibrary(libs []library) bool {
+	for _, lib := range libs {
+		group, _ := mavenGroupArtifact(lib.Name)
+		switch {
+		case strings.HasPrefix(group, "net.minecraftforge"),
+			strings.HasPrefix(group, "net.neoforged"),
+			strings.HasPrefix(group, "cpw.mods"),
+			strings.HasPrefix(group, "com.mumfrey"):
+			return true
+		}
+	}
+	return false
+}
+
+// mavenGroupArtifact 取出 Maven 坐标里的 group 与 artifact（去掉 @ext 与分类器）。
+func mavenGroupArtifact(name string) (group, artifact string) {
+	name = strings.TrimSpace(name)
+	if at := strings.LastIndex(name, "@"); at >= 0 {
+		name = name[:at]
+	}
+	parts := strings.Split(name, ":")
+	if len(parts) < 2 {
+		return strings.ToLower(strings.TrimSpace(name)), ""
+	}
+	return strings.ToLower(strings.TrimSpace(parts[0])), strings.ToLower(strings.TrimSpace(parts[1]))
 }
 
 // bootstrapVersionOf 取 Forge / NeoForge 依赖里的 BootstrapLauncher 版本

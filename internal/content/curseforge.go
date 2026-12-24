@@ -9,6 +9,9 @@ import (
 	"strings"
 )
 
+// curseForgeAPIKey 是 CurseForge 官方接口的公共 API 密钥（与 HMCL 内置的一致）。
+const curseForgeAPIKey = "$2a$10$o8pygPrhvKBHuuh5imL2W.LCNFhB15zBYAExXx/TqTx/Zp5px2lxu"
+
 // CurseForge 接口的固定参数取值（官方 API 的枚举值）。
 const (
 	// curseForgeBase 是 CurseForge 接口的官方根地址。
@@ -145,21 +148,14 @@ func curseForgeSortField(sort string) (field int, order string) {
 	}
 }
 
-// curseForgeHeaders 返回 CurseForge 接口需要的请求头；没有配置 API Key 时报错。
-func (c *Client) curseForgeHeaders() (map[string]string, error) {
-	key := strings.TrimSpace(c.CurseForgeAPIKey)
-	if key == "" {
-		return nil, errors.New("CurseForge 需要在设置中填写 API Key")
-	}
-	return map[string]string{"x-api-key": key}, nil
+// curseForgeHeaders 返回 CurseForge 接口需要的请求头（内置的公共 API 密钥）。
+func (c *Client) curseForgeHeaders() map[string]string {
+	return map[string]string{"x-api-key": curseForgeAPIKey}
 }
 
 // searchCurseForge 在 CurseForge 上搜索内容。
 func (c *Client) searchCurseForge(ctx context.Context, req SearchRequest, kind string, offset, limit int) (SearchResult, error) {
-	headers, err := c.curseForgeHeaders()
-	if err != nil {
-		return SearchResult{}, err
-	}
+	headers := c.curseForgeHeaders()
 	classID, err := curseForgeClassID(kind)
 	if err != nil {
 		return SearchResult{}, err
@@ -206,10 +202,7 @@ func (c *Client) searchCurseForge(ctx context.Context, req SearchRequest, kind s
 
 // versionsCurseForge 查询 CurseForge 项目的文件列表。
 func (c *Client) versionsCurseForge(ctx context.Context, req VersionsRequest, projectID string) ([]Version, error) {
-	headers, err := c.curseForgeHeaders()
-	if err != nil {
-		return nil, err
-	}
+	headers := c.curseForgeHeaders()
 
 	params := url.Values{}
 	params.Set("index", "0")
@@ -236,10 +229,7 @@ func (c *Client) versionsCurseForge(ctx context.Context, req VersionsRequest, pr
 
 // curseForgeVersionFile 取 CurseForge 某个文件的下载信息。
 func (c *Client) curseForgeVersionFile(ctx context.Context, projectID, fileID string) (VersionFile, error) {
-	headers, err := c.curseForgeHeaders()
-	if err != nil {
-		return VersionFile{}, err
-	}
+	headers := c.curseForgeHeaders()
 	if strings.TrimSpace(projectID) == "" {
 		return VersionFile{}, errors.New("未指定项目 id")
 	}

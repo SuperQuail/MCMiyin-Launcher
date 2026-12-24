@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"sort"
@@ -410,12 +412,41 @@ func TestCheckValidation(t *testing.T) {
 		t.Errorf("安装请求不符: %+v", target.Request)
 	}
 
-	// CurseForge 整合包缺少 API Key。
+	// CurseForge 整合包需要 CurseForge 接口可用。
 	curse := filepath.Join(t.TempDir(), "curse.zip")
 	writeTestZip(t, curse, curseFixture())
-	if _, err := Check(curse, "curse-pack", opts); err == nil ||
-		!strings.Contains(err.Error(), "API Key") {
-		t.Errorf("缺少 API Key 应报错，实际: %v", err)
+	noCurse := opts
+	noCurse.CurseForge = nil
+	if _, err := Check(curse, "curse-pack", noCurse); err == nil ||
+		!strings.Contains(err.Error(), "CurseForge 接口不可用") {
+		t.Errorf("CurseForge 接口缺失应报错，实际: %v", err)
+	}
+}
+
+// TestCurseForgeClientUsesBuiltinKey 断言 CurseForge 接口客户端始终带内置的公共密钥。
+func TestCurseForgeClientUsesBuiltinKey(t *testing.T) {
+	if curseForgeAPIKey == "" {
+		t.Fatal("内置 CurseForge 密钥不应为空")
+	}
+	var gotKey string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotKey = r.Header.Get("x-api-key")
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{
+			"id": 1, "fileName": "a.jar", "fileLength": 3, "downloadUrl": "https://cdn.example.test/a.jar",
+		}})
+	}))
+	defer server.Close()
+
+	client := &CurseForgeClient{HTTP: server.Client(), Base: server.URL}
+	file, err := client.File(context.Background(), "1", "2")
+	if err != nil {
+		t.Fatalf("File 失败: %v", err)
+	}
+	if gotKey != curseForgeAPIKey {
+		t.Errorf("x-api-key = %q，期望内置密钥", gotKey)
+	}
+	if file.URL != "https://cdn.example.test/a.jar" || file.FileName != "a.jar" {
+		t.Errorf("文件信息 = %+v", file)
 	}
 }
 

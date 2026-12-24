@@ -140,3 +140,67 @@ func TestDetailTwoLoadersInChain(t *testing.T) {
 		t.Errorf("加载器顺序或类型不对: %+v", detail.Loaders)
 	}
 }
+
+// TestDetailForgeWithOptiFine 断言 Forge + OptiFine 组合（同一个版本 JSON 里同时有
+// Forge 与 OptiFine 的库）识别出两条加载器：Forge 在前、OptiFine 在后。
+func TestDetailForgeWithOptiFine(t *testing.T) {
+	e := newTestEnv(t)
+	e.writeVersion("1.20.1", vanillaVersion("1.20.1"))
+	e.writeVersion("1.20.1-forge-optifine", map[string]any{
+		"id":           "1.20.1-forge-optifine",
+		"inheritsFrom": "1.20.1",
+		"mainClass":    "net.minecraft.launchwrapper.Launch",
+		"libraries": []any{
+			map[string]any{"name": "net.minecraftforge:forge:1.20.1-47.2.0:universal", "url": "https://maven.minecraftforge.net/"},
+			map[string]any{"name": "optifine:OptiFine:1.20.1_HD_U_I6"},
+			map[string]any{"name": "optifine:launchwrapper-of:2.3"},
+		},
+	})
+
+	detail, err := e.m.Detail("1.20.1-forge-optifine")
+	if err != nil {
+		t.Fatalf("Detail 失败: %v", err)
+	}
+	if detail.Instance.Loader != "forge" {
+		t.Errorf("Instance.Loader = %q，期望主加载器 forge", detail.Instance.Loader)
+	}
+	if len(detail.Loaders) != 2 {
+		t.Fatalf("加载器 = %+v，期望 2 条", detail.Loaders)
+	}
+	if detail.Loaders[0].Kind != "forge" || detail.Loaders[0].Version != "47.2.0" {
+		t.Errorf("第一条应是 Forge: %+v", detail.Loaders[0])
+	}
+	if detail.Loaders[1].Kind != "optifine" || detail.Loaders[1].Version != "HD_U_I6" {
+		t.Errorf("第二条应是 OptiFine: %+v", detail.Loaders[1])
+	}
+}
+
+// TestDetailOptiFineOnly 断言只装 OptiFine 的实例：加载器是 optifine，版本号去掉游戏
+// 版本前缀。
+func TestDetailOptiFineOnly(t *testing.T) {
+	e := newTestEnv(t)
+	e.writeVersion("1.12.2", vanillaVersion("1.12.2"))
+	e.writeVersion("1.12.2-optifine", map[string]any{
+		"id":           "1.12.2-optifine",
+		"inheritsFrom": "1.12.2",
+		"mainClass":    "net.minecraft.launchwrapper.Launch",
+		"libraries": []any{
+			map[string]any{"name": "optifine:OptiFine:1.12.2_HD_U_G5"},
+			map[string]any{"name": "optifine:launchwrapper-of:2.2"},
+		},
+	})
+
+	detail, err := e.m.Detail("1.12.2-optifine")
+	if err != nil {
+		t.Fatalf("Detail 失败: %v", err)
+	}
+	if detail.Instance.Loader != "optifine" {
+		t.Errorf("Instance.Loader = %q，期望 optifine", detail.Instance.Loader)
+	}
+	if detail.Instance.Version != "1.12.2" {
+		t.Errorf("Instance.Version = %q，期望 1.12.2", detail.Instance.Version)
+	}
+	if len(detail.Loaders) != 1 || detail.Loaders[0].Kind != "optifine" || detail.Loaders[0].Version != "HD_U_G5" {
+		t.Fatalf("加载器 = %+v", detail.Loaders)
+	}
+}

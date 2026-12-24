@@ -135,9 +135,6 @@ type Settings struct {
 	// MicrosoftClientID 微软账号登录使用的 Azure 应用（客户端）ID；空表示未配置，
 	// 此时无法开始微软登录。
 	MicrosoftClientID string `json:"microsoft_client_id"`
-	// CurseForgeAPIKey CurseForge 官方 API 的密钥；空表示未配置，此时无法使用
-	// CurseForge 的搜索与整合包导入。
-	CurseForgeAPIKey string `json:"curseforge_api_key"`
 	// Network 网络相关设置。
 	Network Network `json:"network"`
 	// Download 多线程下载器设置。
@@ -241,7 +238,6 @@ func (s *Settings) Normalize(dataDir string) {
 	s.SelectedInstance = strings.TrimSpace(s.SelectedInstance)
 	s.SelectedAccount = strings.TrimSpace(s.SelectedAccount)
 	s.MicrosoftClientID = strings.TrimSpace(s.MicrosoftClientID)
-	s.CurseForgeAPIKey = strings.TrimSpace(s.CurseForgeAPIKey)
 
 	s.Network.ProxyMode = normalizeEnum(s.Network.ProxyMode, defaultProxyMode, ProxyAuto, ProxyOff, ProxyManual)
 	s.Network.ProxyURL = strings.TrimSpace(s.Network.ProxyURL)

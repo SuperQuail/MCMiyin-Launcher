@@ -1,6 +1,8 @@
 package install
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -587,5 +589,188 @@ func TestTailBufferKeepsLastBytes(t *testing.T) {
 	}
 	if got := buf.String(); got != "34567890" {
 		t.Errorf("缓冲内容 = %q，期望 34567890", got)
+	}
+}
+
+// TestLoaderLibraryPlanLegacyNatives 断言旧式 natives 映射的库只下载主机平台分类器包。
+func TestLoaderLibraryPlanLegacyNatives(t *testing.T) {
+	ins := &Installer{GameDir: t.TempDir()}
+	natives := map[string]string{
+		"windows": "natives-windows-${arch}",
+		"linux":   "natives-linux",
+		"osx":     "natives-osx",
+	}
+	plan, err := ins.loaderLibraryPlan([]modloader.ProfileLibrary{
+		{Name: "org.lwjgl.lwjgl:lwjgl-platform:2.9.4+legacyfabric.18", URL: "https://maven.legacyfabric.net/", Natives: natives},
+		{Name: "org.lwjgl.lwjgl:lwjgl:2.9.4+legacyfabric.18", URL: "https://maven.legacyfabric.net/"},
+	})
+	if err != nil {
+		t.Fatalf("loaderLibraryPlan 失败: %v", err)
+	}
+	if len(plan) != 2 {
+		t.Fatalf("应生成 2 条下载，实际 %d", len(plan))
+	}
+	wantCls := nativeClassifierForHost(natives)
+	if wantCls == "" {
+		t.Fatalf("当前平台没有匹配的分类器")
+	}
+	found := false
+	for _, item := range plan {
+		if item.lib.Name != "org.lwjgl.lwjgl:lwjgl-platform:2.9.4+legacyfabric.18" {
+			continue
+		}
+		found = true
+		if !strings.HasSuffix(item.url, "lwjgl-platform-2.9.4+legacyfabric.18-"+wantCls+".jar") {
+			t.Fatalf("应下载分类器包，实际地址: %s", item.url)
+		}
+		if !strings.HasSuffix(filepath.ToSlash(item.dest), "lwjgl-platform-2.9.4+legacyfabric.18-"+wantCls+".jar") {
+			t.Fatalf("落盘路径应带分类器，实际: %s", item.dest)
+		}
+	}
+	if !found {
+		t.Fatal("缺少 lwjgl-platform 下载项")
+	}
+}
+
+// TestNativeClassifierForHost 断言 ${arch} 按主机位数展开。
+func TestNativeClassifierForHost(t *testing.T) {
+	natives := map[string]string{"windows": "natives-windows-${arch}", "linux": "natives-linux-${arch}", "osx": "natives-osx"}
+	got := nativeClassifierForHost(natives)
+	if got == "" || !strings.HasPrefix(got, "natives-") {
+		t.Fatalf("分类器不合法: %q", got)
+	}
+	if !strings.HasSuffix(got, "-64") {
+		t.Fatalf("64 位主机应展开为 64，实际: %q", got)
+	}
+	if nativeClassifierForHost(nil) != "" {
+		t.Fatal("空映射应返回空分类器")
+	}
+}
+
+// forgeLegacyInstallerZip 构造一份旧格式 Forge 安装器（install_profile.json + 通用包）。
+func forgeLegacyInstallerZip(t *testing.T, mc, forgeVersion string, extraLibs []map[string]any) []byte {
+	t.Helper()
+	installPath := "net.minecraftforge:forge:" + mc + "-" + forgeVersion
+	libs := []map[string]any{{"name": installPath, "url": "https://maven.minecraftforge.net/"}}
+	libs = append(libs, extraLibs...)
+	versionInfo, err := json.Marshal(map[string]any{
+		"id":                 mc + "-Forge" + forgeVersion,
+		"inheritsFrom":       mc,
+		"mainClass":          "net.minecraft.launchwrapper.Launch",
+		"minecraftArguments": "--username ${auth_player_name} --tweakClass cpw.mods.fml.common.launcher.FMLTweaker",
+		"libraries":          libs,
+	})
+	if err != nil {
+		t.Fatalf("序列化 versionInfo 失败: %v", err)
+	}
+	profile, err := json.Marshal(map[string]any{
+		"install": map[string]any{
+			"path":      installPath,
+			"filePath":  "forge-universal.jar",
+			"minecraft": mc,
+		},
+		"versionInfo": json.RawMessage(versionInfo),
+	})
+	if err != nil {
+		t.Fatalf("序列化 install_profile 失败: %v", err)
+	}
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, body := range map[string][]byte{
+		"install_profile.json": profile,
+		"forge-universal.jar":  []byte("universal-bytes"),
+	} {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatalf("写 zip 失败: %v", err)
+		}
+		_, _ = w.Write(body)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("关闭 zip 失败: %v", err)
+	}
+	return buf.Bytes()
+}
+
+// TestInstallGameForgeLegacyInstaller 断言旧格式 Forge 安装器不执行 Java，
+// 而是直接解出通用包、写版本描述并下载 versionInfo 里的依赖库。
+func TestInstallGameForgeLegacyInstaller(t *testing.T) {
+	f := minimalFixture(t)
+	client := testLoaderClient(t, "{}")
+	installerURL, err := client.InstallerURL(modloader.KindForge, testVersionID, "10.13.4.1614")
+	if err != nil {
+		t.Fatalf("InstallerURL 失败: %v", err)
+	}
+	extraURL := forgeLibBase + "org/example/demo/1.0/demo-1.0.jar"
+	f.fetcher.set(extraURL, []byte("extra-lib"))
+	zipData := forgeLegacyInstallerZip(t, testVersionID, "10.13.4.1614", []map[string]any{
+		{"name": "org.example:demo:1.0", "url": forgeLibBase},
+	})
+	f.fetcher.set(installerURL, zipData)
+
+	ins := f.newInstaller(Options{
+		Loader:  client,
+		JavaFor: func(int) (string, error) { t.Fatal("旧格式安装器不应选择 Java"); return "", nil },
+		RunInstaller: func(context.Context, string, string, string) (string, error) {
+			t.Fatal("旧格式安装器不应执行 Java 安装器")
+			return "", nil
+		},
+	})
+	rec := &progressRecorder{}
+	req := InstallGameRequest{
+		Version:       testVersionID,
+		Loader:        modloader.KindForge,
+		LoaderVersion: "10.13.4.1614",
+		InstanceName:  "旧版Forge",
+	}
+	if err := ins.InstallGame(context.Background(), req, rec.add); err != nil {
+		t.Fatalf("InstallGame 失败: %v", err)
+	}
+
+	instanceJSON, err := os.ReadFile(filepath.Join(f.gameDir, "versions", "旧版Forge", "旧版Forge.json"))
+	if err != nil {
+		t.Fatalf("读取实例版本描述失败: %v", err)
+	}
+	var parsed struct {
+		ID           string            `json:"id"`
+		InheritsFrom string            `json:"inheritsFrom"`
+		MainClass    string            `json:"mainClass"`
+		Libraries    []json.RawMessage `json:"libraries"`
+	}
+	if err := json.Unmarshal(instanceJSON, &parsed); err != nil {
+		t.Fatalf("解析实例版本描述失败: %v", err)
+	}
+	if parsed.ID != "旧版Forge" || parsed.InheritsFrom != testVersionID {
+		t.Fatalf("实例版本描述 id/inheritsFrom 不对: %+v", parsed)
+	}
+	if parsed.MainClass != "net.minecraft.launchwrapper.Launch" {
+		t.Fatalf("mainClass 不对: %q", parsed.MainClass)
+	}
+	universal, err := os.ReadFile(filepath.Join(f.gameDir, "libraries", "net", "minecraftforge", "forge", testVersionID+"-10.13.4.1614", "forge-"+testVersionID+"-10.13.4.1614.jar"))
+	if err != nil || string(universal) != "universal-bytes" {
+		t.Fatalf("通用包未正确落盘: %v", err)
+	}
+	extra, err := os.ReadFile(filepath.Join(f.gameDir, "libraries", "org", "example", "demo", "1.0", "demo-1.0.jar"))
+	if err != nil || string(extra) != "extra-lib" {
+		t.Fatalf("附加依赖库未正确落盘: %v", err)
+	}
+}
+
+// forgeLibBase 是旧版 Forge versionInfo 的仓库基址（测试里用假地址）。
+const forgeLibBase = "https://libs.example/"
+
+// TestReadForgeLegacyProfileRejectsNewFormat 断言带 spec 的新版安装器不走旧格式路径。
+func TestReadForgeLegacyProfileRejectsNewFormat(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "new-installer.jar")
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	w, _ := zw.Create("install_profile.json")
+	_, _ = w.Write([]byte(`{"spec":1,"versionInfo":{"id":"x"},"install":{"path":"a","filePath":"b"}}`))
+	_ = zw.Close()
+	if err := os.WriteFile(p, buf.Bytes(), 0o644); err != nil {
+		t.Fatalf("写安装器失败: %v", err)
+	}
+	if _, ok, err := readForgeLegacyProfile(p); err != nil || ok {
+		t.Fatalf("新版安装器不应识别为旧格式: ok=%v err=%v", ok, err)
 	}
 }

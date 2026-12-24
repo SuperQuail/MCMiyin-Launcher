@@ -49,23 +49,30 @@ export function duplicateInstanceName(id: string): string {
   return id + "-copy";
 }
 
-/** 实例参与搜索的字段：实例名、版本号、加载器标识与中文名。 */
+/** 实例参与搜索的字段：实例名、版本号、加载器标识与中文名、OptiFine 名称与版本。 */
 function searchFields(instance: Instance): string[] {
-  return [instance.name, instance.version, instance.loader, loaderLabel(instance.loader)];
+  const optifine = (instance.optifine ?? "").trim();
+  const fields = [instance.name, instance.version, instance.loader, loaderLabel(instance.loader)];
+  if (optifine) fields.push("OptiFine", optifine);
+  return fields;
 }
 
 /**
  * 列表行副标题：游戏版本 + 加载器（对齐 HMCL `GameItem` 的 subtitle）。
  *
- * 原版实例只有版本号；装了加载器的写成 `1.20.1, Fabric` 这样。
+ * 原版实例只有版本号；装了加载器的写成 `1.20.1, Fabric` 这样；
+ * 同时装了 OptiFine 的写作 `1.20.1, Forge · OptiFine`。
  */
 export function instanceSubtitle(instance: Instance): string {
   const version = instance.version.trim();
   const loader = instance.loader.trim().toLowerCase();
-  const label = loaderLabel(loader);
-  if (!loader || loader === "vanilla") return version || label;
-  if (!version) return label;
-  return version + ", " + label;
+  const optifine = (instance.optifine ?? "").trim();
+  const labels: string[] = [];
+  if (loader && loader !== "vanilla") labels.push(loaderLabel(loader));
+  if (optifine) labels.push("OptiFine");
+  const loaderText = labels.join(" · ");
+  if (!version) return loaderText || loaderLabel(loader);
+  return loaderText ? version + ", " + loaderText : version;
 }
 
 /**

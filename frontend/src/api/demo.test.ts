@@ -17,7 +17,8 @@ import {
   selectLatestRelease,
 } from "./demo";
 import { fileNameFromPath, fileNameFromUrl, isHttpUrl } from "./download";
-import { installerOptions } from "./installers";
+import { installerOptions, optifineOptions } from "./installers";
+import { instanceSubtitle } from "./instances";
 import { shouldOpenCrash } from "./launch";
 import {
   BACKGROUND_CUSTOM,
@@ -829,14 +830,18 @@ describe("演示后端：启动游戏", () => {
 });
 
 describe("M5 实例操作与加载器安装", () => {
-  it("listLoaders：加载器带版本清单，不支持的加载器标记为不可用", async () => {
+  it("listLoaders：加载器带版本清单，OptiFine 走单独的版本下拉", async () => {
     const api = createDemoApi();
     const loaders = await api.listLoaders("1.21.4");
     expect(loaders.find((item) => item.kind === "fabric")?.versions.length).toBeGreaterThan(0);
-    expect(loaders.find((item) => item.kind === "optifine")?.available).toBe(false);
-    // 安装向导的选项里不出现不可用的加载器
+    const optifine = loaders.find((item) => item.kind === "optifine");
+    expect(optifine?.available).toBe(true);
+    expect(optifine?.versions.length).toBeGreaterThan(0);
+    // OptiFine 不进入主加载器下拉，只在「OptiFine 版本」下拉里出现
     expect(installerOptions(loaders).some((item) => item.value === "optifine")).toBe(false);
     expect(installerOptions(loaders)[0].value).toBe("vanilla");
+    expect(optifineOptions(loaders)[0]).toEqual({ value: "", label: "不安装" });
+    expect(optifineOptions(loaders).length).toBe(optifine!.versions.length + 1);
   });
 
   it("installGame：带加载器安装，事件里的 version 是实例 id，完成后实例带加载器", async () => {
@@ -868,6 +873,67 @@ describe("M5 实例操作与加载器安装", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("installGame：Forge 与 OptiFine 组合安装，实例显示两个加载器", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = createDemoApi();
+      const done: string[] = [];
+      api.onInstallDone((event) => done.push(event.version));
+
+      // 不传实例名称时按「版本-加载器-optifine」生成
+      await api.installGame({
+        version: "1.21.4",
+        loader: "forge",
+        loader_version: "47.3.0",
+        optifine_version: "HD_U_I6",
+      });
+      await vi.advanceTimersByTimeAsync(5000);
+
+      expect(done).toEqual(["1.21.4-forge-optifine"]);
+      const created = (await api.listInstances()).find((item) => item.id === "1.21.4-forge-optifine");
+      expect(created?.loader).toBe("forge");
+      expect(created?.optifine).toBe("HD_U_I6");
+      expect(instanceSubtitle(created!)).toBe("1.21.4, Forge · OptiFine");
+
+      const detail = await api.getInstanceDetail("1.21.4-forge-optifine");
+      expect(detail.loaders).toEqual([
+        { kind: "forge", version: "47.3.0" },
+        { kind: "optifine", version: "HD_U_I6" },
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("installGame：原版与 OptiFine 组合，默认实例名带 -optifine 后缀", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = createDemoApi();
+      await api.installGame({ version: "1.21.4", loader: "vanilla", optifine_version: "HD_U_I6" });
+      await vi.advanceTimersByTimeAsync(5000);
+
+      const created = (await api.listInstances()).find((item) => item.id === "1.21.4-optifine");
+      expect(created?.loader).toBe("vanilla");
+      expect(instanceSubtitle(created!)).toBe("1.21.4, OptiFine");
+      const detail = await api.getInstanceDetail("1.21.4-optifine");
+      expect(detail.loaders).toEqual([{ kind: "optifine", version: "HD_U_I6" }]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("installGame：Fabric 与 OptiFine 的组合被拒绝", async () => {
+    const api = createDemoApi();
+    await expect(
+      api.installGame({
+        version: "1.21.4",
+        loader: "fabric",
+        loader_version: "0.16.10",
+        optifine_version: "HD_U_I6",
+      }),
+    ).rejects.toThrow();
   });
 
   it("installGame：实例名重复或已有安装任务时拒绝", async () => {
@@ -1057,20 +1123,14 @@ describe("演示后端：微软登录与外置登录", () => {
     await expect(api.openUrl("file:///c:/windows")).rejects.toThrow();
   });
 
-  it("设置里的微软客户端 ID 与 CurseForge API Key 能存取", async () => {
+  it("设置里的微软客户端 ID 能存取", async () => {
     const api = createDemoApi();
     const settings = await api.getSettings();
     expect(settings.microsoft_client_id).toBe("");
-    expect(settings.curseforge_api_key).toBe("");
 
-    await api.saveSettings({
-      ...settings,
-      microsoft_client_id: "client-id",
-      curseforge_api_key: "curse-key",
-    });
+    await api.saveSettings({ ...settings, microsoft_client_id: "client-id" });
     const saved = await api.getSettings();
     expect(saved.microsoft_client_id).toBe("client-id");
-    expect(saved.curseforge_api_key).toBe("curse-key");
   });
 });
 
@@ -1166,6 +1226,7 @@ describe("演示后端：远程内容浏览", () => {
       limit: 20,
       sort: "relevance",
     });
+    // 世界分类只有 CurseForge，直接返回结果
     expect(worlds.items.length).toBeGreaterThan(0);
     expect(worlds.items.every((item) => item.kind === "world")).toBe(true);
   });

@@ -3,7 +3,7 @@
 // 支持两个来源：
 //
 //	Modrinth     https://api.modrinth.com/v2（公开接口，不需要密钥）
-//	CurseForge   https://api.curseforge.com/v1（需要设置里填写的 API Key）
+//	CurseForge   https://api.curseforge.com/v1（请求头带内置的公共 API 密钥）
 //
 // 本包只做接口请求、结果映射与文件落盘，不关心实例目录布局：安装目标目录由调用方
 // （app 层按实例的版本隔离设置解析）传入。下载委托给 Fetcher 接口（生产环境是
@@ -199,8 +199,6 @@ type Client struct {
 	ModrinthBase string
 	// CurseForgeBase 是 CurseForge 接口根地址（不带结尾斜杠）。
 	CurseForgeBase string
-	// CurseForgeAPIKey 是 CurseForge API 密钥；为空时 CurseForge 来源不可用。
-	CurseForgeAPIKey string
 	// Fetcher 是下载器，安装内容文件时使用。
 	Fetcher Fetcher
 	// Timeout 是单次接口请求的超时，<= 0 时用 defaultTimeout。

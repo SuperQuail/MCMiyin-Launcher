@@ -261,20 +261,15 @@ func TestModrinthInstall(t *testing.T) {
 	}
 }
 
-// TestCurseForgeRequiresKey 断言没有 API Key 时 CurseForge 来源直接报错。
-func TestCurseForgeRequiresKey(t *testing.T) {
-	mux := http.NewServeMux()
-	_, client := newModrinthServer(t, mux)
-
-	if _, err := client.Search(context.Background(), SearchRequest{
-		Source: SourceCurseForge, Kind: KindMod,
-	}); err == nil || !strings.Contains(err.Error(), "CurseForge 需要在设置中填写 API Key") {
-		t.Fatalf("缺少 API Key 应报错，实际: %v", err)
+// TestCurseForgeBuiltinKey 断言 CurseForge 接口始终使用内置的公共密钥。
+func TestCurseForgeBuiltinKey(t *testing.T) {
+	if curseForgeAPIKey == "" {
+		t.Fatal("内置 CurseForge 密钥不应为空")
 	}
-	if _, err := client.Versions(context.Background(), VersionsRequest{
-		Source: SourceCurseForge, Kind: KindMod, ProjectID: "1",
-	}); err == nil || !strings.Contains(err.Error(), "API Key") {
-		t.Fatalf("缺少 API Key 应报错，实际: %v", err)
+	client := &Client{}
+	headers := client.curseForgeHeaders()
+	if headers["x-api-key"] != curseForgeAPIKey {
+		t.Fatalf("应使用内置密钥，实际: %q", headers["x-api-key"])
 	}
 }
 
@@ -302,7 +297,6 @@ func TestCurseForgeSearch(t *testing.T) {
 		})
 	})
 	_, client := newModrinthServer(t, mux)
-	client.CurseForgeAPIKey = "secret-key"
 
 	result, err := client.Search(context.Background(), SearchRequest{
 		Source:      SourceCurseForge,
@@ -316,8 +310,8 @@ func TestCurseForgeSearch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Search 失败: %v", err)
 	}
-	if gotKey != "secret-key" {
-		t.Errorf("x-api-key = %q", gotKey)
+	if gotKey != curseForgeAPIKey {
+		t.Errorf("x-api-key = %q，期望内置密钥", gotKey)
 	}
 	if gotQuery.Get("gameId") != "432" || gotQuery.Get("classId") != "6" {
 		t.Errorf("游戏或分类参数不符: %v", gotQuery)
@@ -373,7 +367,6 @@ func TestCurseForgeVersions(t *testing.T) {
 		})
 	})
 	_, client := newModrinthServer(t, mux)
-	client.CurseForgeAPIKey = "key"
 
 	versions, err := client.Versions(context.Background(), VersionsRequest{
 		Source: SourceCurseForge, Kind: KindMod, ProjectID: "238222", GameVersion: "1.20.1", Loader: "fabric",
@@ -415,7 +408,6 @@ func TestCurseForgeInstall(t *testing.T) {
 		}})
 	})
 	_, client := newModrinthServer(t, mux)
-	client.CurseForgeAPIKey = "key"
 	fetcher := &fakeFetcher{files: map[string][]byte{"https://cdn.example.test/jei.jar": []byte("jei!")}}
 	client.Fetcher = fetcher
 
@@ -468,7 +460,6 @@ func TestWorldInstall(t *testing.T) {
 		}})
 	})
 	_, client := newModrinthServer(t, mux)
-	client.CurseForgeAPIKey = "key"
 	client.Fetcher = &fakeFetcher{files: map[string][]byte{
 		"https://cdn.example.test/world.zip": buildWorldZip(t, map[string]string{
 			"level.dat":        "level",
@@ -500,7 +491,6 @@ func TestWorldInstallRejectsZipSlip(t *testing.T) {
 		}})
 	})
 	_, client := newModrinthServer(t, mux)
-	client.CurseForgeAPIKey = "key"
 	client.Fetcher = &fakeFetcher{files: map[string][]byte{
 		"https://cdn.example.test/evil.zip": buildWorldZip(t, map[string]string{
 			"../../escape.txt": "evil",

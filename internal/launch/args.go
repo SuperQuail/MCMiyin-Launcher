@@ -75,6 +75,11 @@ type argsContext struct {
 	// 空表示版本链里没有它（不是 Forge / NeoForge 1.17+ 实例）。
 	bootstrapVersion string
 
+	// optiFine / forge 是版本链的依赖库里是否有 OptiFine 与 Forge / NeoForge /
+	// LiteLoader，用于修正 OptiFine 的 tweakClass（见 repairOptiFineTweaker）。
+	optiFine bool
+	forge    bool
+
 	launcherName    string
 	launcherVersion string
 	testMode        bool
@@ -89,8 +94,9 @@ type argsContext struct {
 //  4. 默认 JVM 属性：-Djava.library.path / -Dminecraft.launcher.brand /
 //     -Dminecraft.launcher.version / -Dminecraft.client.jar，版本 JSON 的
 //     logging.client.argument（-Dlog4j.configurationFile=${path}），日志输出编码，
-//     以及 -XX:-OmitStackTraceInFastThrow（版本 JSON 的 arguments.jvm 里已经写了
-//     同名参数时不重复加，对齐 HMCL 的 addDefault）
+//     -XX:-OmitStackTraceInFastThrow，以及 FML 的两个校验开关
+//     （-Dfml.ignoreInvalidMinecraftCertificates / -Dfml.ignorePatchDiscrepancies，
+//     对齐 HMCL 的默认参数；版本 JSON 的 arguments.jvm 里已经写了同名参数时不重复加）
 //  5. 版本 JSON 的 arguments.jvm（rules 过滤 + 占位符替换）
 //  6. -cp <classpath>：arguments.jvm 里已经有 -cp / --class-path 就不补（现代版本自带
 //     "-cp ${classpath}"）；legacy 版本没有 arguments 段，由这里补在 mainClass 前面
@@ -162,6 +168,13 @@ func buildArguments(c *argsContext) []string {
 		args = append(args, "-XX:-OmitStackTraceInFastThrow")
 	}
 
+	// 4.4 FML 的校验开关（对齐 HMCL DefaultLauncher）：OptiFine 会改写客户端类，FML 的
+	// 二进制补丁校验发现校验和不一致时直接退出（「There is a binary discrepancy …」），
+	// 因此装了 OptiFine 的 Forge 实例必须忽略该差异。版本 JSON 与用户参数里已经写了
+	// 同名参数时不重复追加。
+	args = appendDefaultProp(args, jvmArgs, "-Dfml.ignoreInvalidMinecraftCertificates=", "-Dfml.ignoreInvalidMinecraftCertificates=true")
+	args = appendDefaultProp(args, jvmArgs, "-Dfml.ignorePatchDiscrepancies=", "-Dfml.ignorePatchDiscrepancies=true")
+
 	// 5. 版本 JSON 的 jvm 参数。Forge / NeoForge 的 BootstrapLauncher 需要修正
 	// -DignoreList（见 repairIgnoreList）。
 	jvmArgs = repairIgnoreList(jvmArgs, c)
@@ -176,15 +189,17 @@ func buildArguments(c *argsContext) []string {
 	args = append(args, c.mainClass)
 
 	// 8. 游戏参数。
+	gameArgs := make([]string, 0, 32)
 	if strings.TrimSpace(c.minecraftArguments) != "" {
 		// legacy（1.12 及更早）：整串参数按空白切分，再逐个替换占位符。
 		for _, token := range tokenize(c.minecraftArguments) {
-			args = append(args, substitute(token, values))
+			gameArgs = append(gameArgs, substitute(token, values))
 		}
 	}
 	if c.arguments != nil {
-		args = append(args, resolveArguments(c.arguments.Game, values, c.env)...)
+		gameArgs = append(gameArgs, resolveArguments(c.arguments.Game, values, c.env)...)
 	}
+	args = append(args, repairOptiFineTweaker(gameArgs, c.optiFine, c.forge)...)
 	// 自定义分辨率：版本 JSON 里带 has_custom_resolution 规则的参数已经给出
 	// --width / --height（老版本没有这段参数），参数里没有时在这里补上。
 	if c.windowWidth > 0 && c.windowHeight > 0 && !containsArg(args, "--width") {
@@ -204,6 +219,70 @@ func buildArguments(c *argsContext) []string {
 	}
 
 	return args
+}
+
+// OptiFine 的 tweakClass 取值。
+const (
+	// optiFineTweaker 是独立安装（原版 + OptiFine）用的 tweakClass。
+	optiFineTweaker = "optifine.OptiFineTweaker"
+	// optiFineForgeTweaker 是与 Forge / LiteLoader 组合时用的 tweakClass。
+	optiFineForgeTweaker = "optifine.OptiFineForgeTweaker"
+)
+
+// repairOptiFineTweaker 修正 OptiFine 的 tweakClass（对齐 HMCL LaunchManifestNormalizer）。
+//
+// OptiFine 的独立 tweaker 会把 --gameDir / --assetsDir / --version 再追加进启动参数，
+// 而 LaunchWrapper 会把所有 tweaker 的启动参数拼在一起：装了 Forge（或 LiteLoader）时
+// 这会让游戏收到重复的 --version 而启动失败，因此与 Forge 组合时改用
+// optifine.OptiFineForgeTweaker（它的启动参数为空）。同一个 tweakClass 只保留一条。
+func repairOptiFineTweaker(gameArgs []string, optiFine, forge bool) []string {
+	if !optiFine {
+		return gameArgs
+	}
+	want := optiFineTweaker
+	if forge || hasForgeTweaker(gameArgs) {
+		want = optiFineForgeTweaker
+	}
+	out := make([]string, 0, len(gameArgs)+2)
+	replaced := false
+	for i := 0; i < len(gameArgs); i++ {
+		if gameArgs[i] != "--tweakClass" || i+1 >= len(gameArgs) {
+			out = append(out, gameArgs[i])
+			continue
+		}
+		value := gameArgs[i+1]
+		i++
+		if value != optiFineTweaker && value != optiFineForgeTweaker {
+			out = append(out, "--tweakClass", value)
+			continue
+		}
+		if replaced {
+			// 重复的 OptiFine tweakClass：只保留第一条。
+			continue
+		}
+		replaced = true
+		out = append(out, "--tweakClass", want)
+	}
+	if !replaced {
+		out = append(out, "--tweakClass", want)
+	}
+	return out
+}
+
+// hasForgeTweaker 判断游戏参数里是否已经有 Forge 的 tweakClass。
+func hasForgeTweaker(gameArgs []string) bool {
+	for i := 0; i+1 < len(gameArgs); i++ {
+		if gameArgs[i] != "--tweakClass" {
+			continue
+		}
+		switch gameArgs[i+1] {
+		case "net.minecraftforge.legacy._1_5_2.LibraryFixerTweaker",
+			"cpw.mods.fml.common.launcher.FMLTweaker",
+			"net.minecraftforge.fml.common.launcher.FMLTweaker":
+			return true
+		}
+	}
+	return false
 }
 
 // bootstrapLauncherMain 是 Forge / NeoForge 1.17+ 的主类。

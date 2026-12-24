@@ -26,7 +26,7 @@ const PROXY_OPTIONS: { value: ProxyMode; label: string; hint: string }[] = [
  *
  * 六个分组：更新（检查 / 下载 / 安装 + 预发行开关 + 代理与镜像）、
  * 下载（多线程下载器 + 自定义链接 + 任务列表）、外观（自定义指针 + 背景缩略图网格）、
- * 账号（微软登录客户端 ID / CurseForge API Key）、游戏（目录 / Java / 内存 / 虚拟机参数）、关于。
+ * 账号（微软登录客户端 ID）、游戏（目录 / Java / 内存 / 虚拟机参数）、关于。
  * 界面**固定夜间调色**，因此不提供主题选项。所有改动都提交到 `SaveSettings`，
  * 文本输入在失焦或回车时提交。
  */
@@ -44,7 +44,6 @@ export function SettingsView() {
   const [memory, setMemory] = useState(String(app.settings.max_memory_mb));
   const [jvmArgs, setJvmArgs] = useState(joinJvmArgs(app.settings.jvm_args));
   const [clientId, setClientId] = useState(app.settings.microsoft_client_id);
-  const [curseKey, setCurseKey] = useState(app.settings.curseforge_api_key);
 
   useEffect(() => {
     setProxyUrl(app.settings.network.proxy_url ?? "");
@@ -53,7 +52,6 @@ export function SettingsView() {
     setMemory(String(app.settings.max_memory_mb));
     setJvmArgs(joinJvmArgs(app.settings.jvm_args));
     setClientId(app.settings.microsoft_client_id);
-    setCurseKey(app.settings.curseforge_api_key);
   }, [
     app.settings.network.proxy_url,
     app.settings.game_dir,
@@ -61,7 +59,6 @@ export function SettingsView() {
     app.settings.max_memory_mb,
     app.settings.jvm_args,
     app.settings.microsoft_client_id,
-    app.settings.curseforge_api_key,
   ]);
 
   const memoryNumber = Number.parseInt(memory, 10);
@@ -96,11 +93,6 @@ export function SettingsView() {
   function commitClientId(): void {
     if (clientId.trim() === app.settings.microsoft_client_id) return;
     void app.patchSettings({ microsoft_client_id: clientId.trim() });
-  }
-
-  function commitCurseKey(): void {
-    if (curseKey.trim() === app.settings.curseforge_api_key) return;
-    void app.patchSettings({ curseforge_api_key: curseKey.trim() });
   }
 
   return (
@@ -267,20 +259,6 @@ export function SettingsView() {
                 onBlur={commitClientId}
                 onKeyDown={(event) => {
                   if (event.key === "Enter") commitClientId();
-                }}
-              />
-            </Field>
-          </SettingRow>
-
-          <SettingRow title="CurseForge API Key" sub="浏览 CurseForge 远程内容时使用">
-            <Field>
-              <input
-                type="text"
-                value={curseKey}
-                onChange={(event) => setCurseKey(event.target.value)}
-                onBlur={commitCurseKey}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") commitCurseKey();
                 }}
               />
             </Field>

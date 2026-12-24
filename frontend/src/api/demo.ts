@@ -7,7 +7,8 @@
  */
 
 import { fileNameFromPath, fileNameFromUrl } from "./download";
-import { defaultInstanceName, validateInstanceName } from "./instances";
+import { defaultInstallName, supportsOptifine } from "./installers";
+import { validateInstanceName } from "./instances";
 import {
   BACKGROUND_CUSTOM,
   DEFAULT_INSTANCE_SETTINGS,
@@ -204,7 +205,7 @@ export const DEMO_GAME_MANIFEST: GameManifest = {
 /**
  * 演示用的加载器选项（`ListLoaders`）。
  *
- * `optifine` 标记为不可用，用来演示「不可用的加载器不进入安装向导的下拉选项」。
+ * `optifine` 可用的版本是 OptiFine 自版本号，在安装向导里走单独的「OptiFine 版本」下拉。
  */
 export const DEMO_LOADERS: LoaderOption[] = [
   { kind: "vanilla", available: true, versions: [] },
@@ -217,7 +218,7 @@ export const DEMO_LOADERS: LoaderOption[] = [
   { kind: "legacyfabric", available: true, versions: ["0.14.4", "0.14.2"] },
   { kind: "forge", available: true, versions: ["47.3.0", "47.2.20", "47.2.0", "47.1.3"] },
   { kind: "neoforge", available: true, versions: ["21.1.80", "21.1.72", "21.1.65"] },
-  { kind: "optifine", available: false, versions: [] },
+  { kind: "optifine", available: true, versions: ["HD_U_I6", "HD_U_I5", "HD_U_G8", "HD_U_G5"] },
 ];
 
 /** 演示里各加载器默认安装的版本号（生成实例详情时用）。 */
@@ -734,11 +735,16 @@ export function createDemoApi(): LauncherApi {
     return found;
   }
 
-  /** 演示里实例已安装的加载器：非原版实例按加载器默认版本生成一条。 */
+  /** 演示里实例已安装的加载器：非原版实例按加载器默认版本生成一条，装了 OptiFine 时再补一条。 */
   function loaderListOf(instance: Instance): InstalledLoader[] {
+    const installed: InstalledLoader[] = [];
     const loader = instance.loader.trim().toLowerCase();
-    if (!loader || loader === "vanilla") return [];
-    return [{ kind: loader, version: DEMO_LOADER_VERSION[loader] ?? "" }];
+    if (loader && loader !== "vanilla") {
+      installed.push({ kind: loader, version: DEMO_LOADER_VERSION[loader] ?? "" });
+    }
+    const optifine = (instance.optifine ?? "").trim();
+    if (optifine) installed.push({ kind: "optifine", version: optifine });
+    return installed;
   }
 
   function contentOf(id: string): InstanceContent {
@@ -807,6 +813,8 @@ export function createDemoApi(): LauncherApi {
     version: string;
     loader: string;
     loaderVersion?: string;
+    /** 与主加载器一起安装的 OptiFine 版本；空串表示不安装。 */
+    optifineVersion?: string;
   }
 
   /** 整个安装的已知总字节（各阶段 `bytes` 之和）。 */
@@ -840,6 +848,7 @@ export function createDemoApi(): LauncherApi {
   /** 安装收尾：写入实例列表并推送 `install:done`（真实后端安装完成后同样可在实例页看到）。 */
   function finishInstall(target: DemoInstallTarget): void {
     const id = target.id;
+    const optifine = (target.optifineVersion ?? "").trim();
     if (!instances.some((item) => item.id === id)) {
       instances = [
         ...instances,
@@ -849,17 +858,19 @@ export function createDemoApi(): LauncherApi {
           version: target.version,
           loader: target.loader,
           path: settings.game_dir + "\\versions\\" + id,
+          ...(optifine ? { optifine } : {}),
         },
       ];
     }
+    const installed: InstalledLoader[] = [];
     if (target.loader !== "vanilla") {
-      instanceLoaders.set(id, [
-        {
-          kind: target.loader,
-          version: target.loaderVersion || DEMO_LOADER_VERSION[target.loader] || "",
-        },
-      ]);
+      installed.push({
+        kind: target.loader,
+        version: target.loaderVersion || DEMO_LOADER_VERSION[target.loader] || "",
+      });
     }
+    if (optifine) installed.push({ kind: "optifine", version: optifine });
+    if (installed.length > 0) instanceLoaders.set(id, installed);
     emitInstallProgress({
       version: target.eventVersion,
       stage: "done",
@@ -1483,12 +1494,18 @@ export function createDemoApi(): LauncherApi {
       const version = request.version.trim();
       if (!version) throw new Error("缺少游戏版本");
       const loader = request.loader || "vanilla";
-      const name = defaultInstanceName(version, loader);
-      const instanceName = (request.instance_name ?? "").trim() || name;
+      const optifine = (request.optifine_version ?? "").trim();
+      if (optifine && !supportsOptifine(loader)) {
+        throw new Error("OptiFine 只能与原版、Forge 或 NeoForge 组合安装");
+      }
+      const instanceName =
+        (request.instance_name ?? "").trim() || defaultInstallName(version, loader, optifine);
       if (instances.some((item) => item.id === instanceName)) {
         throw new Error("实例名称已存在：" + instanceName);
       }
-      emitLog("（演示模式）开始安装 " + version + "（" + loader + "）");
+      emitLog(
+        "（演示模式）开始安装 " + version + "（" + loader + (optifine ? " + OptiFine " + optifine : "") + "）",
+      );
       startInstall({
         eventVersion: instanceName,
         id: instanceName,
@@ -1496,6 +1513,7 @@ export function createDemoApi(): LauncherApi {
         version,
         loader,
         loaderVersion: request.loader_version,
+        optifineVersion: optifine,
       });
     },
 
@@ -1571,7 +1589,7 @@ export function createDemoApi(): LauncherApi {
       if (installed.length === 0) throw new Error("该实例没有安装加载器");
       instanceLoaders.delete(instanceId);
       instances = instances.map((item) =>
-        item.id === instanceId ? { ...item, loader: "vanilla" } : item,
+        item.id === instanceId ? { ...item, loader: "vanilla", optifine: undefined } : item,
       );
       emitLog("（演示模式）已移除加载器 " + target.loader);
     },

@@ -9,7 +9,7 @@ import {
   gameKindIcon,
   gameKindLabel,
 } from "../../api/versions";
-import { errorText, useAppState, type ViewId } from "../../state/AppState";
+import { errorText, useAppState } from "../../state/AppState";
 import { Button, Choice, Field, Progress, Select } from "../../ui";
 import { Icon, type IconName } from "../../app/icons";
 import { ContentBrowser } from "./ContentBrowser";
@@ -236,7 +236,7 @@ const CONTENT_KINDS: Record<string, ContentKindRemote> = {
  * 两组（新游戏 / 游戏内容）共用同一个 radio 组名。右侧「游戏」栏是版本清单与安装，
  * 「整合包」栏是本地导入，其余四栏是远程内容浏览（模组 / 资源包 / 光影 / 世界）。
  */
-export function DownloadView({ onNavigate }: { onNavigate: (view: ViewId) => void }) {
+export function DownloadView() {
   const app = useAppState();
   const [active, setActive] = useState(CATEGORIES[0].id);
   const category = CATEGORIES.find((item) => item.id === active) ?? CATEGORIES[0];
@@ -289,13 +289,7 @@ export function DownloadView({ onNavigate }: { onNavigate: (view: ViewId) => voi
           ) : active === "pack" ? (
             <PackPanel busy={modpack.busy} onImport={() => void modpack.start()} />
           ) : contentKind ? (
-            <ContentBrowser
-              key={active}
-              kind={contentKind}
-              icon={category.icon}
-              art={category.art}
-              onNavigate={onNavigate}
-            />
+            <ContentBrowser key={active} kind={contentKind} icon={category.icon} art={category.art} />
           ) : null}
         </section>
       </div>

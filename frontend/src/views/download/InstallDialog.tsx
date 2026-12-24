@@ -3,15 +3,15 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../../api/bridge";
 import {
   buildInstallRequest,
+  defaultInstallName,
   installerOptions,
   loaderVersions,
   needsLoaderVersion,
+  optifineOptions,
+  optifineVersions,
+  supportsOptifine,
 } from "../../api/installers";
-import {
-  VANILLA_LOADER,
-  defaultInstanceName,
-  validateInstanceName,
-} from "../../api/instances";
+import { VANILLA_LOADER, validateInstanceName } from "../../api/instances";
 import type { LoaderOption } from "../../api/types";
 import { gameKindLabel } from "../../api/versions";
 import { errorText, useAppState } from "../../state/AppState";
@@ -20,10 +20,11 @@ import { InstallErrorSheet } from "./InstallErrorSheet";
 import { InstallProgress } from "./InstallProgress";
 
 /**
- * 安装向导的表单状态（对齐 HMCL 的安装设置）：加载器清单、加载器版本与实例名称。
+ * 安装向导的表单状态（对齐 HMCL 的安装设置）：加载器清单、加载器版本、OptiFine 与实例名称。
  *
  * 加载器清单来自 `ListLoaders`：读取中与失败时下拉禁用，失败时可重试；
- * 不可用的加载器不进入下拉选项，原版始终可选。`active` 为假（正在安装或弹窗关闭）时不读取。
+ * 不可用的加载器不进入下拉选项，原版始终可选。OptiFine 只在原版 / Forge / NeoForge
+ * 下可选，换到其他加载器时清空。`active` 为假（正在安装或弹窗关闭）时不读取。
  */
 function useInstallForm(version: string | null, active: boolean) {
   const app = useAppState();
@@ -32,6 +33,7 @@ function useInstallForm(version: string | null, active: boolean) {
   const [loadError, setLoadError] = useState("");
   const [loader, setLoader] = useState(VANILLA_LOADER);
   const [loaderVersion, setLoaderVersion] = useState("");
+  const [optifine, setOptifine] = useState("");
   const [name, setName] = useState("");
   /** 用户手动填写实例名称后，切换加载器不再覆盖它。 */
   const [nameEdited, setNameEdited] = useState(false);
@@ -55,7 +57,8 @@ function useInstallForm(version: string | null, active: boolean) {
   useEffect(() => {
     setLoader(VANILLA_LOADER);
     setLoaderVersion("");
-    setName(version ? defaultInstanceName(version, VANILLA_LOADER) : "");
+    setOptifine("");
+    setName(version ? defaultInstallName(version, VANILLA_LOADER) : "");
     setNameEdited(false);
     setLoaders([]);
     setLoadError("");
@@ -67,15 +70,31 @@ function useInstallForm(version: string | null, active: boolean) {
 
   const options = useMemo(() => installerOptions(loaders), [loaders]);
   const versions = useMemo(() => loaderVersions(loaders, loader), [loaders, loader]);
+  const optifines = useMemo(() => optifineVersions(loaders), [loaders]);
+  const optifineChoices = useMemo(() => optifineOptions(loaders), [loaders]);
 
   // 加载器版本默认取最新的一项；换回原版时清空
   useEffect(() => {
     setLoaderVersion(needsLoaderVersion(loader) ? (versions[0] ?? "") : "");
   }, [loader, versions]);
 
+  // 清单读取完成后，OptiFine 不可用或换了主加载器时清空已选版本
+  useEffect(() => {
+    if (!optifine) return;
+    if (supportsOptifine(loader) && optifines.includes(optifine)) return;
+    setOptifine("");
+  }, [loader, optifine, optifines]);
+
   function changeLoader(next: string): void {
     setLoader(next);
-    if (!nameEdited && version) setName(defaultInstanceName(version, next));
+    const nextOptifine = supportsOptifine(next) ? optifine : "";
+    if (nextOptifine !== optifine) setOptifine(nextOptifine);
+    if (!nameEdited && version) setName(defaultInstallName(version, next, nextOptifine));
+  }
+
+  function changeOptifine(next: string): void {
+    setOptifine(next);
+    if (!nameEdited && version) setName(defaultInstallName(version, loader, next));
   }
 
   const nameError = validateInstanceName(name);
@@ -84,7 +103,7 @@ function useInstallForm(version: string | null, active: boolean) {
     if (!version || nameError || busy) return;
     setBusy(true);
     try {
-      await app.installGame(buildInstallRequest(version, loader, loaderVersion, name));
+      await app.installGame(buildInstallRequest(version, loader, loaderVersion, name, optifine));
     } finally {
       setBusy(false);
     }
@@ -99,6 +118,10 @@ function useInstallForm(version: string | null, active: boolean) {
     changeLoader,
     loaderVersion,
     setLoaderVersion,
+    optifine,
+    changeOptifine,
+    optifineChoices,
+    optifineAvailable: optifines.length > 0,
     versions,
     name,
     setName: (value: string) => {
@@ -228,11 +251,25 @@ export function InstallDialog() {
           </div>
         )}
 
+        {supportsOptifine(form.loader) && form.optifineAvailable && (
+          <div className="install-form__row">
+            <span className="install-form__label">OptiFine 版本</span>
+            <div className="install-form__control">
+              <Select
+                value={form.optifine}
+                options={form.optifineChoices}
+                ariaLabel="OptiFine 版本"
+                onChange={form.changeOptifine}
+              />
+            </div>
+          </div>
+        )}
+
         <Field label="实例名称" error={form.nameError || undefined} wide>
           <input
             type="text"
             value={form.name}
-            placeholder={defaultInstanceName(version, form.loader)}
+            placeholder={defaultInstallName(version, form.loader, form.optifine)}
             onChange={(event) => form.setName(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter") void form.submit();

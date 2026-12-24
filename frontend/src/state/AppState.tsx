@@ -15,7 +15,8 @@ import { setCustomCursorEnabled } from "../api/customCursor";
 import { nextSpeedState, type SpeedState } from "../api/downloadSpeed";
 import { installErrorText } from "../api/installError";
 import type { InstallState } from "../api/installProgress";
-import { defaultInstanceName, findInstalledInstance } from "../api/instances";
+import { defaultInstallName } from "../api/installers";
+import { findInstalledInstance } from "../api/instances";
 import {
   appendLaunchLine,
   isLaunching,
@@ -919,7 +920,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       if (installRef.current?.status === "running") return;
       // 后端把实例 id 当作事件里的 version，装完后按它选中新实例
       const instanceName =
-        request.instance_name?.trim() || defaultInstanceName(request.version, request.loader);
+        request.instance_name?.trim() ||
+        defaultInstallName(request.version, request.loader, request.optifine_version ?? "");
       autoSelectRef.current = { version: instanceName, launch: false };
       applyInstall(freshInstall(instanceName, request.version));
       try {

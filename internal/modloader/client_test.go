@@ -60,6 +60,7 @@ func (f *fakeMeta) client() *Client {
 		NeoForgeMaven:          base + "/neoforge/maven",
 		NeoForgeLegacyMetadata: base + "/neoforge-legacy/maven-metadata.xml",
 		NeoForgeLegacyMaven:    base + "/neoforge-legacy/maven",
+		OptiFineBMCL:           base,
 	}
 	return c
 }
@@ -75,6 +76,7 @@ func standardPaths() map[string]string {
 		"/neoforge/maven-metadata.xml":                           neoforgeMetadataFixture,
 		"/neoforge-legacy/maven-metadata.xml":                    neoforgeLegacyMetadataFixture,
 		"/fabric/v2/versions/loader/1.20.1/0.15.11/profile/json": fabricProfileFixture,
+		"/optifine/1.20.1":                                       optiFineListFixture,
 	}
 }
 
@@ -105,13 +107,18 @@ func TestListLoaders(t *testing.T) {
 		}
 	}
 	forge := byKind[KindForge]
-	if !forge.Available || len(forge.Versions) != 4 || forge.Versions[0] != "47.4.32" {
+	if !forge.Available || len(forge.Versions) != 4 || forge.Versions[0] != "47.10.0" {
 		t.Errorf("forge 选项不对: %+v", forge)
 	}
 	// 1.20.1 的 NeoForge 走 net.neoforged:forge 仓库，版本号去掉游戏版本前缀。
 	neoforge := byKind[KindNeoForge]
 	if !neoforge.Available || len(neoforge.Versions) != 3 || neoforge.Versions[0] != "47.1.106" {
 		t.Errorf("1.20.1 的 NeoForge 选项不对: %+v", neoforge)
+	}
+	// OptiFine 的版本号是 type_patch，最新在前。
+	optifine := byKind[KindOptiFine]
+	if !optifine.Available || len(optifine.Versions) == 0 || optifine.Versions[0] != "HD_U_I6" {
+		t.Errorf("optifine 选项不对: %+v", optifine)
 	}
 }
 

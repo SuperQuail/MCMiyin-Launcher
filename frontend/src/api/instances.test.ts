@@ -41,6 +41,15 @@ describe("实例行副标题（对齐 HMCL GameItem）", () => {
   it("原版只有版本号", () => {
     expect(instanceSubtitle(INSTANCES[3])).toBe("1.20.4");
   });
+
+  it("同时装了 OptiFine：加载器名后接 OptiFine", () => {
+    expect(instanceSubtitle(makeInstance({ id: "1.20.1-forge-of", loader: "forge", optifine: "HD_U_I6" }))).toBe(
+      "1.20.1, Forge · OptiFine",
+    );
+    expect(instanceSubtitle(makeInstance({ id: "1.20.4-of", version: "1.20.4", optifine: "HD_U_I6" }))).toBe(
+      "1.20.4, OptiFine",
+    );
+  });
 });
 
 describe("实例搜索过滤（对齐 HMCL GameListPage.createPredicate）", () => {
@@ -69,6 +78,15 @@ describe("实例搜索过滤（对齐 HMCL GameListPage.createPredicate）", () 
     ]);
     expect(filterInstances(INSTANCES, "FABRIC").map((item) => item.id)).toEqual(["1.20.1-fabric"]);
     expect(filterInstances(INSTANCES, "原版").map((item) => item.id)).toEqual(["1.20.4"]);
+  });
+
+  it("按 OptiFine 过滤（名称与版本号都认）", () => {
+    const list = [
+      ...INSTANCES,
+      makeInstance({ id: "1.20.1-forge-of", loader: "forge", optifine: "HD_U_I6" }),
+    ];
+    expect(filterInstances(list, "optifine").map((item) => item.id)).toEqual(["1.20.1-forge-of"]);
+    expect(filterInstances(list, "HD_U_I6").map((item) => item.id)).toEqual(["1.20.1-forge-of"]);
   });
 
   it("没有命中就返回空列表（界面显示「搜索无结果」）", () => {

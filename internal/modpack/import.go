@@ -58,7 +58,7 @@ type Target struct {
 // Check 校验整合包与实例名，返回导入目标。
 //
 // 校验内容：文件存在且格式可识别、实例名合法且不与已有实例或游戏版本冲突、
-// 加载器与版本能安装、CurseForge 整合包已配置 API Key。失败时返回中文原因。
+// 加载器与版本能安装、CurseForge 整合包有可用的 CurseForge 接口。失败时返回中文原因。
 func Check(zipPath, instanceName string, opts Options) (Target, error) {
 	if strings.TrimSpace(opts.GameDir) == "" {
 		return Target{}, errors.New("未设置游戏目录，请先在设置里选择游戏目录")
@@ -104,7 +104,7 @@ func Check(zipPath, instanceName string, opts Options) (Target, error) {
 		return Target{}, err
 	}
 	if preview.Format == FormatCurseForge && opts.CurseForge == nil {
-		return Target{}, errors.New("导入 CurseForge 整合包需要在设置中填写 API Key")
+		return Target{}, errors.New("CurseForge 接口不可用，无法导入 CurseForge 整合包")
 	}
 
 	return Target{

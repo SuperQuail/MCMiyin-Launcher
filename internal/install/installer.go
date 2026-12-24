@@ -37,6 +37,32 @@ func runInstallerProcess(ctx context.Context, javaPath, installerJar, gameDir st
 	return tail, nil
 }
 
+// runPatcherProcess 执行 `java -cp <安装器> optifine.Patcher <基础版本客户端 jar> <安装器> <输出 jar>`，
+// 用于旧版 OptiFine 安装器给客户端 jar 打补丁。
+//
+// 返回进程输出的最后几行（tail），便于失败时在错误信息里展示；ctx 被取消时
+// 返回 ctx.Err()。
+func runPatcherProcess(ctx context.Context, javaPath, installerJar, baseJar, destJar string) (string, error) {
+	runCtx, cancel := context.WithTimeout(ctx, installerTimeout)
+	defer cancel()
+
+	cmd := hiddenCmd(runCtx, javaPath, "-cp", installerJar, "optifine.Patcher", baseJar, installerJar, destJar)
+	out := &tailBuffer{limit: tailBufferLimit}
+	cmd.Stdout = out
+	cmd.Stderr = out
+	cmd.WaitDelay = 2 * time.Second
+
+	err := cmd.Run()
+	tail := lastLines(out.String(), 5)
+	if err != nil {
+		if cerr := ctx.Err(); cerr != nil {
+			return tail, cerr
+		}
+		return tail, err
+	}
+	return tail, nil
+}
+
 // tailBuffer 是一个只保留最后 limit 字节的输出缓冲。
 //
 // 安装器的 stdout 与 stderr 由两个 goroutine 并发写入，因此这里加锁。

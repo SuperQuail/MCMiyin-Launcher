@@ -1511,19 +1511,16 @@ func (a *App) modpackOptions() (modpack.Options, error) {
 		DataDir:   a.dataDir,
 		Installer: ins,
 		Fetcher:   dl,
-	}
-	if key := strings.TrimSpace(settings.CurseForgeAPIKey); key != "" {
-		opts.CurseForge = &modpack.CurseForgeClient{
-			HTTP:   httpClientFor(settings.Network),
-			APIKey: key,
-		}
+		CurseForge: &modpack.CurseForgeClient{
+			HTTP: httpClientFor(settings.Network),
+		},
 	}
 	return opts, nil
 }
 
 // ImportModpack 导入整合包：先装原版与加载器，再放入整合包内容，完成后选中新实例。
 //
-// 校验（文件、格式、实例名、加载器、CurseForge API Key）同步返回；通过后在后台执行，
+// 校验（文件、格式、实例名、加载器）同步返回；通过后在后台执行，
 // 通过 install:progress / install:done / install:error / install:canceled 事件汇报，
 // 事件里的 version 字段是新实例 id。
 func (a *App) ImportModpack(path, instanceName string) error {
@@ -1601,7 +1598,7 @@ func (a *App) setSelectedInstance(id string) {
 
 // ---------- 远程内容 ----------
 
-// contentClient 构造远程内容客户端（走网络设置与 CurseForge API Key）。
+// contentClient 构造远程内容客户端（走网络设置）。
 func (a *App) contentClient() (*content.Client, error) {
 	settings := a.GetSettings()
 	dl := a.downloaderInstance()
@@ -1609,7 +1606,6 @@ func (a *App) contentClient() (*content.Client, error) {
 		return nil, errors.New("下载器尚未就绪")
 	}
 	client := content.NewClient(httpClientFor(settings.Network))
-	client.CurseForgeAPIKey = strings.TrimSpace(settings.CurseForgeAPIKey)
 	client.Fetcher = dl
 	return client, nil
 }

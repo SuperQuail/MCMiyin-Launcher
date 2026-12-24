@@ -79,6 +79,9 @@ type Options struct {
 	// RunInstaller 运行 Forge / NeoForge 安装器；nil 时执行
 	// `java -jar <安装器> --installClient <游戏目录>`。
 	RunInstaller InstallerRunner
+	// RunPatcher 运行旧版 OptiFine 安装器的 Patcher；nil 时执行
+	// `java -cp <安装器> optifine.Patcher <基础版本客户端 jar> <安装器> <输出 jar>`。
+	RunPatcher PatcherRunner
 }
 
 // StageProgress 是一次安装进度事件。
@@ -329,6 +332,12 @@ func (i *Installer) libraryPlan(v versionJSON) ([]libraryDownload, error) {
 		if art := lib.Downloads.Artifact; art != nil {
 			rel, url, sha1, size = art.Path, art.URL, art.SHA1, art.Size
 		} else if isPureNativesLibrary(lib) {
+			continue
+		}
+		// OptiFine 相关库（optifine:OptiFine、optifine:launchwrapper-of 等）由 OptiFine
+		// 安装流程生成，没有可下载的来源：本地缺失时不尝试去官方仓库下载（对齐 HMCL），
+		// 由启动前的文件校验报出来。
+		if url == "" && strings.TrimSpace(lib.URL) == "" && isOptiFineGroup(lib.Name) {
 			continue
 		}
 		if rel == "" {

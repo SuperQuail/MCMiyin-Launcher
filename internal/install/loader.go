@@ -8,6 +8,8 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,7 +18,7 @@ import (
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/modloader"
 )
 
-// InstallGameRequest 是安装游戏（原版 + 可选加载器）的请求。
+// InstallGameRequest 是安装游戏（原版 + 可选加载器 + 可选 OptiFine）的请求。
 type InstallGameRequest struct {
 	// Version 要安装的原版 Minecraft 版本 id（1.20.1 等）。
 	Version string `json:"version"`
@@ -28,6 +30,9 @@ type InstallGameRequest struct {
 	// InstanceName 实例名（实例目录名）；留空时默认 <Version>-<Loader>，
 	// vanilla 时实例就是 <Version>。
 	InstanceName string `json:"instance_name"`
+	// OptifineVersion 同时安装的 OptiFine 版本（如 HD_U_G5），留空表示不安装。
+	// OptiFine 只能与原版、Forge 或 NeoForge 组合安装。
+	OptifineVersion string `json:"optifine_version"`
 }
 
 // normalizedLoader 返回规范化后的加载器种类（空值按 vanilla 处理）。
@@ -39,11 +44,17 @@ func (r InstallGameRequest) normalizedLoader() string {
 	return loader
 }
 
+// normalizedOptiFine 返回去掉首尾空白的 OptiFine 版本（空表示不安装）。
+func (r InstallGameRequest) normalizedOptiFine() string {
+	return strings.TrimSpace(r.OptifineVersion)
+}
+
 // InstanceID 返回这次安装产生的实例 id。
 //
-// vanilla 的实例就是原版版本 id；其余加载器的实例名取自 InstanceName（去掉首尾
-// 空白），留空时默认 <Version>-<Loader>。实例 id 必须是安全的目录名，且不能与
-// 基础版本同名（否则会覆盖原版版本目录）。
+// 只装原版时实例就是原版版本 id；其余情况（加载器或 OptiFine）的实例名取自
+// InstanceName（去掉首尾空白），留空时默认 <Version>-<Loader>（原版加 OptiFine 时
+// 为 <Version>-optifine），装了 OptiFine 再追加 -optifine（<Version>-forge-optifine）。
+// 实例 id 必须是安全的目录名，且不能与基础版本同名（否则会覆盖原版版本目录）。
 func (r InstallGameRequest) InstanceID() (string, error) {
 	version := strings.TrimSpace(r.Version)
 	if version == "" {
@@ -53,12 +64,19 @@ func (r InstallGameRequest) InstanceID() (string, error) {
 		return "", fmt.Errorf("版本 id %q 含非法字符", r.Version)
 	}
 	loader := r.normalizedLoader()
-	if loader == modloader.KindVanilla {
+	optifine := r.normalizedOptiFine()
+	if loader == modloader.KindVanilla && optifine == "" {
 		return version, nil
 	}
 	name := strings.TrimSpace(r.InstanceName)
 	if name == "" {
-		name = version + "-" + loader
+		name = version
+		if loader != modloader.KindVanilla {
+			name += "-" + loader
+		}
+		if optifine != "" {
+			name += "-" + modloader.KindOptiFine
+		}
 	}
 	if !game.ValidInstanceID(name) {
 		return "", fmt.Errorf("实例名 %q 含非法字符，不能包含 / \\ : 或 ..", r.InstanceName)
@@ -82,6 +100,8 @@ func loaderLabel(kind string) string {
 		return "Forge"
 	case modloader.KindNeoForge:
 		return "NeoForge"
+	case modloader.KindOptiFine:
+		return "OptiFine"
 	case modloader.KindVanilla:
 		return "原版"
 	default:
@@ -100,8 +120,14 @@ func (i *Installer) loaderClient() *modloader.Client {
 // CheckInstallGame 校验安装请求并返回实例 id，同时确认目标实例目录尚不存在。
 //
 // 校验失败时返回带中文说明的错误；app 层在启动安装前调用它，这样参数错误与
-// 实例重名能立即返回给界面。
+// 实例重名能立即返回给界面。装了 OptiFine 时会查询 OptiFine 版本列表确认该版本
+// 可用（列表有缓存）。
 func (i *Installer) CheckInstallGame(req InstallGameRequest) (string, error) {
+	return i.checkInstallGame(context.Background(), req)
+}
+
+// checkInstallGame 是 CheckInstallGame 的实现（带 ctx，供后台安装复用）。
+func (i *Installer) checkInstallGame(ctx context.Context, req InstallGameRequest) (string, error) {
 	if err := i.check(); err != nil {
 		return "", err
 	}
@@ -113,30 +139,60 @@ func (i *Installer) CheckInstallGame(req InstallGameRequest) (string, error) {
 	switch loader {
 	case modloader.KindVanilla, modloader.KindFabric, modloader.KindQuilt,
 		modloader.KindLegacyFabric, modloader.KindForge, modloader.KindNeoForge:
+	case modloader.KindOptiFine:
+		return "", errors.New("不支持的加载器 \"optifine\"：OptiFine 通过 optifine_version 选项安装")
 	default:
 		return "", fmt.Errorf("不支持的加载器 %q", req.Loader)
+	}
+	optifine := req.normalizedOptiFine()
+	if optifine != "" {
+		switch loader {
+		case modloader.KindVanilla, modloader.KindForge, modloader.KindNeoForge:
+		default:
+			return "", errors.New("OptiFine 只能与原版、Forge 或 NeoForge 组合安装")
+		}
 	}
 	if loader != modloader.KindVanilla && strings.TrimSpace(req.LoaderVersion) == "" {
 		return "", errors.New("未指定加载器版本")
 	}
-	if loader != modloader.KindVanilla {
+	if loader != modloader.KindVanilla || optifine != "" {
 		dir := filepath.Join(i.GameDir, "versions", instanceID)
 		if _, err := os.Stat(dir); err == nil {
 			return "", fmt.Errorf("实例 %s 已存在", instanceID)
 		}
 	}
+	if optifine != "" {
+		if err := i.checkOptiFineVersion(ctx, strings.TrimSpace(req.Version), optifine, loader); err != nil {
+			return "", err
+		}
+	}
 	return instanceID, nil
 }
 
-// InstallGame 安装游戏：先装原版 Version，再按需安装加载器并生成实例的版本描述文件。
+// checkOptiFineVersion 确认指定的 OptiFine 版本在该游戏版本下可用，并与主加载器兼容。
+func (i *Installer) checkOptiFineVersion(ctx context.Context, mcVersion, optifine, loader string) error {
+	info, ok, err := i.loaderClient().FindOptiFineVersion(ctx, mcVersion, optifine)
+	if err != nil {
+		return fmt.Errorf("查询 OptiFine 版本列表失败：%v", err)
+	}
+	if !ok {
+		return fmt.Errorf("游戏版本 %s 没有可用的 OptiFine 版本 %s", mcVersion, optifine)
+	}
+	if (loader == modloader.KindForge || loader == modloader.KindNeoForge) && !info.SupportsForge() {
+		return fmt.Errorf("OptiFine %s 不支持与 %s 组合安装，请换一个 OptiFine 版本", optifine, loaderLabel(loader))
+	}
+	return nil
+}
+
+// InstallGame 安装游戏：先装原版 Version，再按需安装加载器，最后按需安装 OptiFine。
 //
 // 阶段与原版安装相同（manifest → version → client → libraries → natives → assets），
-// 加载器安装归入 loader 阶段，最后统一发一条 done。onProgress 里的 Version 字段是
-// 实例 id（vanilla 时等于原版版本 id）。
+// 加载器与 OptiFine 安装归入 loader 阶段，最后统一发一条 done。onProgress 里的
+// Version 字段是实例 id（只装原版时等于原版版本 id）。
 //
-// 加载器安装失败时会清理本次创建的半成品实例目录，不留下损坏的版本目录。
+// 加载器或 OptiFine 安装失败时会清理本次创建的半成品实例目录，不留下损坏的版本目录。
 func (i *Installer) InstallGame(ctx context.Context, req InstallGameRequest, onProgress func(StageProgress)) error {
-	instanceID, err := i.CheckInstallGame(req)
+	instanceID, err := i.checkInstallGame(ctx, req)
 	if err != nil {
 		return err
 	}
@@ -155,6 +211,12 @@ func (i *Installer) InstallGame(ctx context.Context, req InstallGameRequest, onP
 	if loader := req.normalizedLoader(); loader != modloader.KindVanilla {
 		if err := i.installLoader(ctx, p, req, instanceID); err != nil {
 			// 清理半成品：本次创建的实例目录不保留。
+			_ = os.RemoveAll(filepath.Join(i.GameDir, "versions", instanceID))
+			return err
+		}
+	}
+	if req.normalizedOptiFine() != "" {
+		if err := i.installOptiFine(ctx, p, req, instanceID); err != nil {
 			_ = os.RemoveAll(filepath.Join(i.GameDir, "versions", instanceID))
 			return err
 		}
@@ -239,18 +301,54 @@ func (i *Installer) installProfileLoader(ctx context.Context, p *progressEmitter
 // 地址优先用 downloads.artifact.url，其次用库条目的 url 基址拼 Maven 相对路径，
 // 都没有时退回官方 Maven 仓库；摘要与大小优先取 downloads.artifact，其次取库条目
 // 上的 sha1 / size（Fabric / Quilt 的 profile 把它们写在库条目上）。
+// nativeClassifierForHost 从旧式 natives 映射里取当前操作系统对应的分类器名，
+// 并把 ${arch} 展开为主机位数。
+func nativeClassifierForHost(natives map[string]string) string {
+	if len(natives) == 0 {
+		return ""
+	}
+	osKey := ""
+	switch runtime.GOOS {
+	case "windows":
+		osKey = "windows"
+	case "darwin":
+		osKey = "osx"
+	default:
+		osKey = runtime.GOOS
+	}
+	cls := strings.TrimSpace(natives[osKey])
+	if cls == "" {
+		return ""
+	}
+	bits := "32"
+	if strconv.IntSize == 64 {
+		bits = "64"
+	}
+	return strings.ReplaceAll(cls, "${arch}", bits)
+}
+
 func (i *Installer) loaderLibraryPlan(libs []modloader.ProfileLibrary) ([]libraryDownload, error) {
 	root := filepath.Join(i.GameDir, "libraries")
 	plan := make([]libraryDownload, 0, len(libs))
 	for _, lib := range libs {
 		rel := strings.TrimSpace(lib.Path)
+		url := strings.TrimSpace(lib.ArtifactURL)
+		if rel == "" && url == "" && len(lib.Natives) > 0 {
+			// 旧式纯 natives 库（如 LegacyFabric 1.8.9 的 lwjgl-platform）没有普通 jar，
+			// 只下载当前平台的分类器包，供启动时解压。
+			if cls := nativeClassifierForHost(lib.Natives); cls != "" {
+				rel = mavenPathWithClassifier(lib.Name, cls)
+			}
+			if rel == "" {
+				continue
+			}
+		}
 		if rel == "" {
 			rel = mavenPath(lib.Name)
 		}
 		if rel == "" {
 			continue
 		}
-		url := strings.TrimSpace(lib.ArtifactURL)
 		if url == "" {
 			if base := strings.TrimSpace(lib.URL); base != "" {
 				url = strings.TrimRight(base, "/") + "/" + strings.TrimLeft(rel, "/")
@@ -305,6 +403,15 @@ func (i *Installer) installInstallerLoader(ctx context.Context, p *progressEmitt
 		return fmt.Errorf("install: 下载 %s 安装器失败: %w", label, err)
 	}
 	p.emit(StageLoader, label+" 安装器已就绪", 1, 1)
+
+	// 旧格式安装器（1.7.10、1.12.2 等）不需要运行 Java：直接解出通用包并写加载器版本描述。
+	if handled, err := i.installLegacyForgeInstaller(ctx, p, req, instanceID, jarPath); handled {
+		if err != nil {
+			return err
+		}
+		p.emit(StageLoader, label+" 加载器已安装", 1, 1)
+		return nil
+	}
 
 	javaPath, err := i.chooseInstallerJava(java.RequiredMajorForGameVersion(version))
 	if err != nil {
