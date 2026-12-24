@@ -107,6 +107,14 @@
   user-select: none;
 }
 
+.titlebar__brand {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
 .titlebar__icon {
   width: 22px;
   height: 22px;
@@ -115,11 +123,23 @@
   border-radius: 5px;
 }
 
+.titlebar__brand-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+
 .titlebar__name {
   font-size: 14px;
   font-weight: 600;
   letter-spacing: 0.2px;
   text-shadow: 0 1px 2px rgba(8, 12, 24, 0.35);
+}
+
+.titlebar__sub {
+  font-size: 9.5px;
+  letter-spacing: 0.6px;
+  opacity: 0.72;
 }
 
 .titlebar__sep {
@@ -261,6 +281,10 @@
 /* 窄窗：顶栏是单行 flex，窗口按钮位于最右侧，超宽时最先被挤出窗口的是它们，
    因此收起页面标题并收紧间距，窗口按钮始终保留。 */
 @media (max-width: 990px) {
+  .titlebar__sub {
+    display: none;
+  }
+
   .titlebar__view {
     display: none;
   }

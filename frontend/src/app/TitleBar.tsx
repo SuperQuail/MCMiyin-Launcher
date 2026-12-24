@@ -100,8 +100,13 @@ export function TitleBar({ title }: { title: string }) {
         toggleMaximise();
       }}
     >
-      <img className="titlebar__icon" src={TITLE_ICON} alt="" aria-hidden="true" draggable={false} />
-      <span className="titlebar__name">{t("app.title")}</span>
+      <span className="titlebar__brand">
+        <img className="titlebar__icon" src={TITLE_ICON} alt="" aria-hidden="true" draggable={false} />
+        <span className="titlebar__brand-text">
+          <span className="titlebar__name">{t("app.title")}</span>
+          <span className="titlebar__sub">{t("app.titlebar.subtitle")}</span>
+        </span>
+      </span>
       <span className="titlebar__sep" aria-hidden="true">
         /
       </span>
