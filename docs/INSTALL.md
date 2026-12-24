@@ -562,13 +562,11 @@ BMCLAPI 资源变化重启（分片请求收到 416 或 `Content-Range` 总长�
   - `TestLastLines` / `TestTailBufferKeepsLastBytes`：安装器输出截取。
 - 运行：`go test ./internal/install/... && go vet ./internal/install/...`。
 
-真机验证（Windows，2026-12，临时目录）：`InstallGame` 安装 1.20.1 + Fabric 0.16.10（原版 64 个
-依赖库 + 7 个 natives 包 + 资源对象 + 加载器 2 个库），随后 `launch.Prepare` 通过、`RepairVersion`
-零补全；`InstallGame` 安装 1.20.1 + Forge 47.4.32（安装器约 155 秒完成，生成
-`versions/1.20.1-forge-47.4.32` 后改名为实例名），`Prepare` 通过。`ListLoaders("1.20.1")` 返回
-fabric / quilt / forge 可用（各 30 个版本，最新在前），legacyfabric 与 neoforge 不可用
-（前者不支持 1.20.1，后者因为测试网络连不上 `maven.neoforged.net`）；`ListLoaders("1.8.9")`
-返回 legacyfabric 与 forge 可用。
+真机验证（Windows，临时目录）：`InstallGame` 可安装并启动 Fabric（1.20.1 / 1.21.4）、Quilt
+（1.20.1）、LegacyFabric（1.8.9）、Forge（1.7.10 / 1.12.2 / 1.20.1）、OptiFine（1.12.2）以及
+Forge + OptiFine 组合（1.7.10 / 1.12.2）；安装后 `launch.Prepare` 通过、`RepairVersion` 零补全。
+`ListLoaders` 按游戏版本返回可用加载器与版本（最新在前，最多 30 个）；NeoForge 的 maven 仓库
+（`maven.neoforged.net`）在部分网络环境下不可达，此时该加载器标记为不可用。
 
 ---
 
