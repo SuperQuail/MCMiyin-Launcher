@@ -130,43 +130,17 @@ func looksLikeWindowsPath(value string) bool {
 	return false
 }
 
-// windowsDirCandidates 扫描 Windows 上的常见 Java 安装目录。
+// windowsDirCandidates 扫描 Windows 上的常见 Java 安装目录与官方运行时。
 //
-// 覆盖 Oracle/OpenJDK 的 `Program Files\Java`、各家发行商（Adoptium / Microsoft /
-// Zulu / Amazon Corretto / BellSoft / GraalVM），以及用户目录下的 .jdks 与 .gradle/jdks。
+// 目录列表由 windowsJavaBaseDirs 给出：Program Files 与 Program Files (x86) 下各发行商
+// （Java / Eclipse Adoptium / Eclipse Foundation / AdoptOpenJDK / Microsoft / Zulu /
+// Amazon Corretto / BellSoft / GraalVM / Semeru）、用户目录下的 .jdks / .gradle\jdks /
+// .sdkman\candidates\java、%LOCALAPPDATA%\Programs\Eclipse Adoptium，以及官方启动器的
+// 运行时（MS Store 包、Minecraft Launcher\runtime、.minecraft\runtime）。
 func windowsDirCandidates() []string {
-	bases := make([]string, 0, 12)
-
-	for _, env := range []string{"ProgramFiles", "ProgramFiles(x86)"} {
-		root := strings.TrimSpace(os.Getenv(env))
-		if root == "" {
-			continue
-		}
-		bases = append(bases,
-			filepath.Join(root, "Java"),
-			filepath.Join(root, "Eclipse Adoptium"),
-			filepath.Join(root, "Eclipse Foundation"),
-			filepath.Join(root, "Microsoft"),
-			filepath.Join(root, "Zulu"),
-			filepath.Join(root, "Amazon Corretto"),
-			filepath.Join(root, "BellSoft"),
-			filepath.Join(root, "GraalVM"),
-		)
-	}
-	if home := homeDir(); home != "" {
-		bases = append(bases,
-			filepath.Join(home, ".jdks"),
-			filepath.Join(home, ".gradle", "jdks"),
-			filepath.Join(home, ".sdkman", "candidates", "java"),
-		)
-	}
-	if local := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); local != "" {
-		bases = append(bases, filepath.Join(local, "Programs", "Eclipse Adoptium"))
-	}
-
 	out := make([]string, 0, 16)
-	for _, base := range bases {
-		out = append(out, scanJavaDir(base, 3)...)
+	for _, base := range windowsJavaBaseDirs(os.Getenv) {
+		out = append(out, scanJavaDir(base.dir, base.depth)...)
 	}
 	return out
 }

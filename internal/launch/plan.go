@@ -55,6 +55,9 @@ type Options struct {
 	InstanceName string
 	// JavaPath 用户指定的 java 可执行文件；空表示自动探测。
 	JavaPath string
+	// ExtraJavaDirs 是额外参与 Java 探测的目录（启动器托管的 Java 目录与游戏目录下的
+	// runtime）；JavaPath 非空时不使用。
+	ExtraJavaDirs []string
 	// MaxMemoryMB 最大内存（MB）；<= 0 时用默认 2048。
 	MaxMemoryMB int
 	// AutoMemory 是否按主机物理内存自动计算堆上限（对齐 HMCL 的自动内存分配）；
@@ -657,18 +660,19 @@ func bitsOf(arch string) string {
 	}
 }
 
-// javaVerify / javaFindFor 是包级变量：单测里可以替换，避免依赖本机安装的 Java。
+// javaVerify / javaFindForIn 是包级变量：单测里可以替换，避免依赖本机安装的 Java。
 // 生产环境使用 internal/java 的实现。
 var (
-	javaVerify  = java.Verify
-	javaFindFor = java.FindFor
+	javaVerify    = java.Verify
+	javaFindForIn = java.FindForIn
 )
 
 // chooseJava 选出这次启动要用的 Java。
 //
 // 用户在设置里显式指定了 Java 路径时只使用该路径（对齐 FileSettings 语义：指定后即按
 // 指定值使用，不会静默替换为其它版本）：路径不可用或主版本与要求不符时均报错返回，
-// 由用户修改设置。未指定时按版本要求自动探测。
+// 由用户修改设置。未指定时按版本要求自动探测，并把 Options.ExtraJavaDirs 一起交给
+// 探测（启动器托管的 Java 目录与游戏目录下的 runtime）。
 func chooseJava(opts *Options, required int) (java.Java, error) {
 	custom := strings.TrimSpace(opts.JavaPath)
 	if custom != "" {
@@ -682,7 +686,7 @@ func chooseJava(opts *Options, required int) (java.Java, error) {
 		}
 		return j, nil
 	}
-	j, _, err := javaFindFor(required, "")
+	j, _, err := javaFindForIn(required, "", opts.ExtraJavaDirs...)
 	if err != nil {
 		return java.Java{}, err
 	}

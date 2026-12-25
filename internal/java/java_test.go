@@ -21,6 +21,9 @@ func TestParseMajor(t *testing.T) {
 		{"17", 17},
 		{"21", 21},
 		{"21.0.3", 21},
+		{"25", 25},
+		{"25.0.1", 25},
+		{"25-ea", 25},
 		{"26.0.1", 26},
 		{"21-ea", 21},
 		{"17.0.2+8", 17},
@@ -173,7 +176,7 @@ func TestSelectJavaExactMatch(t *testing.T) {
 		t.Errorf("选中的是 %s，期望版本号最高的 17.0.11", got.Path)
 	}
 
-	// 没有匹配的主版本：错误信息里要带需要的版本与找到的列表。
+	// 没有匹配的主版本：错误信息是多行文本，带需要的版本与找到的列表。
 	_, err = selectJava(all, 11)
 	if err == nil {
 		t.Fatal("selectJava(11) 应当返回错误")
@@ -188,11 +191,68 @@ func TestSelectJavaExactMatch(t *testing.T) {
 	if !strings.Contains(msg, "请在设置中指定 Java 路径") {
 		t.Errorf("错误信息里没有可操作提示: %s", msg)
 	}
+	wantLines := []string{
+		"未找到合适的 Java：需要 Java 11",
+		"已找到：",
+		`- Java 8（1.8.0_392）：C:\jdk8\bin\java.exe`,
+		`- Java 17（17.0.9）：C:\jdk17a\bin\java.exe`,
+		`- Java 17（17.0.11）：C:\jdk17b\bin\java.exe`,
+		`- Java 21（21.0.3）：C:\jdk21\bin\java.exe`,
+		"请在设置中指定 Java 路径",
+	}
+	if msg != strings.Join(wantLines, "\n") {
+		t.Errorf("多行错误文案 = %q，期望 %q", msg, strings.Join(wantLines, "\n"))
+	}
 
 	// 一个都没有。
 	_, err = selectJava(nil, 17)
-	if err == nil || !strings.Contains(err.Error(), "本机未找到任何 Java") {
-		t.Errorf("空列表的错误信息不对: %v", err)
+	if err == nil {
+		t.Fatal("selectJava(nil, 17) 应当返回错误")
+	}
+	wantEmpty := strings.Join([]string{
+		"未找到合适的 Java：需要 Java 17",
+		"本机未找到任何 Java",
+		"请在设置中指定 Java 路径",
+	}, "\n")
+	if err.Error() != wantEmpty {
+		t.Errorf("空列表的错误文案 = %q，期望 %q", err.Error(), wantEmpty)
+	}
+}
+
+// TestSelectJavaErrorListsAtMostFive 断言找到的 Java 最多列 5 个，超出时说明总数。
+func TestSelectJavaErrorListsAtMostFive(t *testing.T) {
+	all := make([]Java, 0, 7)
+	for i := 0; i < 7; i++ {
+		all = append(all, Java{
+			Path:    `C:\jdk\bin\java.exe`,
+			Version: "21.0.3",
+			Major:   21,
+		})
+	}
+	_, err := selectJava(all, 25)
+	if err == nil {
+		t.Fatal("selectJava(25) 应当返回错误")
+	}
+	lines := strings.Split(err.Error(), "\n")
+	if len(lines) != 9 {
+		t.Fatalf("错误文案应有 9 行（标题 + 已找到 + 5 条 + 总数 + 提示），实际 %d 行: %q", len(lines), err.Error())
+	}
+	if lines[0] != "未找到合适的 Java：需要 Java 25" {
+		t.Errorf("首行 = %q", lines[0])
+	}
+	if lines[1] != "已找到：" {
+		t.Errorf("第二行 = %q", lines[1])
+	}
+	for i := 2; i < 7; i++ {
+		if !strings.HasPrefix(lines[i], "- Java 21（21.0.3）：") {
+			t.Errorf("第 %d 行 = %q，期望列出 Java 21", i+1, lines[i])
+		}
+	}
+	if lines[7] != "（共 7 个，仅列出前 5 个）" {
+		t.Errorf("总数行 = %q", lines[7])
+	}
+	if lines[8] != "请在设置中指定 Java 路径" {
+		t.Errorf("末行 = %q", lines[8])
 	}
 }
 

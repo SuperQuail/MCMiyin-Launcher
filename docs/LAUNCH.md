@@ -53,13 +53,30 @@ internal/java（Java 探测与选择：customPath → JAVA_HOME → PATH → 注
 4. Windows 注册表：`HKLM\SOFTWARE\JavaSoft\{Java Runtime Environment,Java Development Kit,JRE,JDK}`、
    对应的 `WOW6432Node`，以及 Eclipse Adoptium / AdoptOpenJDK / Microsoft / Zulu / Amazon Corretto /
    BellSoft / GraalVM 的厂商键（只用标准库：并发调 `reg query <key> /s` 解析 `REG_SZ` 路径）；
-5. 常见安装目录：`Program Files\Java\*`、`Program Files\Eclipse Adoptium\*`、`Microsoft\*`、`Zulu\*`、
-   `Amazon Corretto\*`、`BellSoft\*`、`GraalVM\*`、`%LOCALAPPDATA%\Programs\Eclipse Adoptium`，
-   以及用户目录下的 `.jdks` / `.gradle\jdks` / `.sdkman\candidates\java`；
-   类 Unix 平台看 `/usr/java`、`/usr/lib*/jvm`、`/Library/Java/JavaVirtualMachines`、Homebrew 等。
+5. 常见安装目录：`Program Files` 与 `Program Files (x86)` 下的 `Java`、`Eclipse Adoptium`、
+   `Eclipse Foundation`、`AdoptOpenJDK`、`Microsoft`、`Zulu`、`Amazon Corretto`、`BellSoft`、
+   `GraalVM`、`Semeru`，`%LOCALAPPDATA%\Programs\Eclipse Adoptium`，以及用户目录下的
+   `.jdks` / `.gradle\jdks` / `.sdkman\candidates\java`；类 Unix 平台看 `/usr/java`、
+   `/usr/lib*/jvm`、`/Library/Java/JavaVirtualMachines`、Homebrew 等；
+6. 官方启动器与 Minecraft 自带的运行时（目录结构是
+   `<runtime>/<component>/<platform>/<component>/bin/java.exe`，扫描深度 4）：
+   - `%LOCALAPPDATA%\Packages\Microsoft.4297127D64EC6_8wekyb3d8bbwe\LocalCache\Local\runtime`
+     与通配包名 `%LOCALAPPDATA%\Packages\Microsoft.4297127D64EC6_*\LocalCache\Local\runtime`；
+   - `%ProgramFiles(x86)%\Minecraft Launcher\runtime`（环境变量缺失时回退
+     `C:\Program Files (x86)\Minecraft Launcher\runtime`）与 `%ProgramFiles%\Minecraft Launcher\runtime`；
+   - `%APPDATA%\.minecraft\runtime`、`%USERPROFILE%\.minecraft\runtime`；
+   - 类 Unix：`~/.minecraft/runtime`（Linux）与
+     `~/Library/Application Support/minecraft/runtime`（macOS，目录里是
+     `<component>/mac-os/<component>/jre.bundle/Contents/Home/bin/java`）；
+7. 启动时额外给出的目录（`launch.Options.ExtraJavaDirs` → `java.DetectAllIn` / `java.FindForIn`）：
+   启动器托管的 Java 目录 `<dataDir>/java` 与游戏目录下的 `<gameDir>/runtime`；
+   `ListJavaRuntimes` 也会扫描 `<gameDir>/runtime`。
 
-同一真实路径只留一个（`filepath.EvalSymlinks` + Windows 下小写化），避免 `jdk-1.8` 与
-`jdk1.8.0_301` 这类目录联接被算成两个 Java。
+扫描目录时跟随符号链接与 Windows 目录联接（`.jdks` 下的链接 JDK 也能找到），同一真实目录只进入一次
+（`os.SameFile` 判断，链接成环时也能终止）；每层最多读 64 个子目录，发行商目录深度 3、官方运行时深度 4。
+
+同一真实路径只留一个（`filepath.EvalSymlinks` + Windows 下小写化，另用 `os.SameFile` 再判一次，
+覆盖 Windows 目录联接解析不出目标的情况），避免 `jdk-1.8` 与 `jdk1.8.0_301` 这类目录联接被算成两个 Java。
 
 ### 2.2 版本与架构解析
 
@@ -74,20 +91,36 @@ internal/java（Java 探测与选择：customPath → JAVA_HOME → PATH → 注
 
 探测命令都带 5 秒超时、Windows 上带 `HideWindow`（启动器为 GUI 程序，需避免控制台窗口闪现）。
 
-### 2.3 选择规则（`FindFor(requiredMajor, customPath)`）
+### 2.3 选择规则（`FindFor(requiredMajor, customPath)` / `FindForIn(..., extraDirs...)`）
 
 - `requiredMajor > 0`：只接受**主版本号精确相等**的 Java，多个候选取版本号最高的一个
-  （`1.8.0_431` > `1.8.0_391`）；一个都不匹配时报错，错误信息里带上需要的版本与已找到的列表：
-  `未找到合适的 Java：需要 Java 17，已找到 Java 8（1.8.0_431，C:\...）、Java 26（...），请在设置中指定 Java 路径`。
+  （`1.8.0_431` > `1.8.0_391`）；一个都不匹配时报错，错误信息是多行文本（界面按多行展示）：
+
+  ```
+  未找到合适的 Java：需要 Java 25
+  已找到：
+  - Java 21（21.0.6）：C:\Program Files\Eclipse Adoptium\jdk-21.0.6.7-hotspot\bin\java.exe
+  - Java 8（1.8.0_491）：C:\Program Files\Java\jre1.8.0_491\bin\java.exe
+  请在设置中指定 Java 路径
+  ```
+
+  找到的 Java 最多列 5 个，超出时加一行 `（共 N 个，仅列出前 5 个）`。
 - `requiredMajor == 0`：`customPath` 可用就用它，否则取版本号最高的一个。
-- 本机一个 Java 都没有：`未找到合适的 Java：… 本机未找到任何 Java，请在设置中指定 Java 路径`。
+- 本机一个 Java 都没有：
+
+  ```
+  未找到合适的 Java：需要 Java 25
+  本机未找到任何 Java
+  请在设置中指定 Java 路径
+  ```
 
 `launch` 里的实际策略（`chooseJava`）：
 
 - **设置里指定了 Java 路径就只用它**（对齐 `FileSettings` 语义，不静默替换）：路径不存在或无法执行
   → `设置中指定的 Java 路径不存在：…`；主版本与游戏要求不符 →
   `设置中指定的 Java 与游戏不兼容：需要 Java 17，当前为 Java 8（1.8.0_392），请在设置中修改 Java 路径`。
-- 没指定就按版本要求自动探测（上面的 `FindFor`）。
+- 没指定就按版本要求自动探测（上面的 `FindFor`，并把 `launch.Options.ExtraJavaDirs` 一起传入，
+  让启动器托管的 Java 目录与游戏目录下的 `runtime` 也参与选择）。
 
 ### 2.4 版本要求的主版本（`requiredJavaMajor`）
 
@@ -676,7 +709,7 @@ pause
 
 | 情况 | 文案 |
 | --- | --- |
-| 找不到 Java | `未找到合适的 Java：需要 Java 17，已找到 …，请在设置中指定 Java 路径` |
+| 找不到 Java | 多行文本（见 §2.3）：`未找到合适的 Java：需要 Java 17`、`已找到：`、逐行的 `- Java X（版本）：<路径>`、`请在设置中指定 Java 路径` |
 | 指定 Java 不可用 | `设置中指定的 Java 路径不存在：…，请在设置中重新选择 Java 路径` |
 | 指定 Java 版本不符 | `设置中指定的 Java 与游戏不兼容：需要 Java 17，当前为 Java 8（…），请在设置中修改 Java 路径` |
 | 补全失败 | `自动补全游戏文件失败：…` |

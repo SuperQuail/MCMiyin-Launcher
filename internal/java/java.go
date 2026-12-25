@@ -6,8 +6,16 @@
 //  3. PATH 上的 java(.exe)；
 //  4. Windows 注册表（HKLM\SOFTWARE\JavaSoft\... 与 WOW6432Node、Eclipse Adoptium /
 //     Microsoft / Zulu / Amazon Corretto / BellSoft / GraalVM 等厂商键）；
-//  5. 常见安装目录（C:\Program Files\Java\*、Eclipse Adoptium、Microsoft、Zulu、
-//     Amazon Corretto、BellSoft、GraalVM，以及用户目录下的 .jdks / .gradle/jdks）。
+//  5. 常见安装目录（Program Files 与 Program Files (x86) 下的 Java、Eclipse Adoptium、
+//     Eclipse Foundation、AdoptOpenJDK、Microsoft、Zulu、Amazon Corretto、BellSoft、
+//     GraalVM、Semeru，以及用户目录下的 .jdks / .gradle/jdks / .sdkman）；
+//  6. 官方启动器的运行时（MS Store 包、Minecraft Launcher\runtime、.minecraft\runtime，
+//     类 Unix 平台是 ~/.minecraft/runtime 与 macOS 的
+//     ~/Library/Application Support/minecraft/runtime）；
+//  7. 调用方给出的额外目录（DetectAllIn / FindForIn：启动器托管的 Java 目录与游戏目录下的
+//     runtime）。
+//
+// 扫描时跟随符号链接与 Windows 目录联接，同一真实目录只进入一次。
 //
 // 版本解析优先读 JDK/JRE 根目录下的 release 文件（JAVA_VERSION="..."、OS_ARCH="..."），
 // 读取失败时才执行 `<java> -version`。整个包只使用标准库；探测不到 Java 时返回空列表而不报错，
@@ -45,9 +53,9 @@ func (j Java) Label() string {
 	return fmt.Sprintf("Java %d", j.Major)
 }
 
-// String 返回带路径的描述，用于错误提示里列出找到的 Java。
+// String 返回「Java 17（17.0.11）：<路径>」形式的描述，用于错误提示里逐行列出找到的 Java。
 func (j Java) String() string {
-	return fmt.Sprintf("%s %s", j.Label(), j.Path)
+	return fmt.Sprintf("%s：%s", j.Label(), j.Path)
 }
 
 // DetectAll 扫描本机所有可用的 Java，按真实路径去重（符号链接 / 目录联接只留一个）。
@@ -55,8 +63,18 @@ func (j Java) String() string {
 // customPath 非空且可用时排在最前（用户显式指定的优先级最高）。探测不到任何 Java 时
 // 返回空切片，不报错。
 func DetectAll(customPath string) []Java {
+	return DetectAllIn(customPath)
+}
+
+// DetectAllIn 在 DetectAll 的基础上追加扫描 extraDirs。
+//
+// 额外目录用于启动器托管的 Java 目录（<dataDir>/java）与游戏目录下的 runtime，
+// 按官方运行时的四层结构（<dir>/<component>/<platform>/<component>/bin/java(.exe)）
+// 扫描；结果仍按真实路径去重，空目录与不存在的目录跳过。
+func DetectAllIn(customPath string, extraDirs ...string) []Java {
 	javas := make([]Java, 0, 4)
 	seen := make(map[string]bool, 4)
+	infos := make([]os.FileInfo, 0, 4)
 	add := func(path string, verify bool) {
 		j, ok := probe(path, verify)
 		if !ok {
@@ -65,6 +83,15 @@ func DetectAll(customPath string) []Java {
 		key := canonicalPath(j.Path)
 		if seen[key] {
 			return
+		}
+		// Windows 目录联接上的 EvalSymlinks 可能解析不出目标，再用文件标识判一次重。
+		if info, err := os.Stat(j.Path); err == nil {
+			for _, existing := range infos {
+				if os.SameFile(existing, info) {
+					return
+				}
+			}
+			infos = append(infos, info)
 		}
 		seen[key] = true
 		javas = append(javas, j)
@@ -77,6 +104,11 @@ func DetectAll(customPath string) []Java {
 	for _, p := range candidatePaths() {
 		add(p, false)
 	}
+	for _, dir := range extraDirs {
+		for _, p := range scanJavaDir(dir, runtimeScanDepth) {
+			add(p, false)
+		}
+	}
 	return javas
 }
 
@@ -85,10 +117,15 @@ func DetectAll(customPath string) []Java {
 //   - requiredMajor > 0：只接受主版本号精确相等的 Java，多个候选取版本号最高的一个；
 //   - requiredMajor == 0：优先用 customPath（可用时），否则取版本号最高的一个。
 //
-// 找不到时返回错误（信息里带上已找到的 Java 列表与需要的版本），同时把探测到的列表
-// 一起返回，方便调用方或界面展示。
+// 找不到时返回错误（多行文案，带上需要的版本与已找到的 Java 列表），同时把探测到的
+// 列表一起返回，方便调用方或界面展示。
 func FindFor(requiredMajor int, customPath string) (Java, []Java, error) {
-	all := DetectAll(customPath)
+	return FindForIn(requiredMajor, customPath)
+}
+
+// FindForIn 与 FindFor 相同，但额外扫描 extraDirs（见 DetectAllIn）。
+func FindForIn(requiredMajor int, customPath string, extraDirs ...string) (Java, []Java, error) {
+	all := DetectAllIn(customPath, extraDirs...)
 
 	// requiredMajor == 0 表示「版本不限」：用户指定的路径优先（DetectAll 已校验其可执行性，
 	// 可执行时必然出现在 all 中）。
@@ -108,10 +145,11 @@ func FindFor(requiredMajor int, customPath string) (Java, []Java, error) {
 //
 //   - requiredMajor > 0：只看主版本号精确相等的，取版本号最高的一个；
 //   - requiredMajor == 0：取版本号最高的一个。
+//
+// 找不到时返回多行错误（见 javaSelectError）。
 func selectJava(all []Java, requiredMajor int) (Java, error) {
 	if len(all) == 0 {
-		return Java{}, fmt.Errorf("未找到合适的 Java：%s本机未找到任何 Java，请在设置中指定 Java 路径",
-			requirementText(requiredMajor))
+		return Java{}, javaSelectError(requiredMajor, all)
 	}
 
 	if requiredMajor > 0 {
@@ -125,13 +163,48 @@ func selectJava(all []Java, requiredMajor int) (Java, error) {
 			}
 		}
 		if !found {
-			return Java{}, fmt.Errorf("未找到合适的 Java：%s已找到 %s，请在设置中指定 Java 路径",
-				requirementText(requiredMajor), joinLabels(all))
+			return Java{}, javaSelectError(requiredMajor, all)
 		}
 		return best, nil
 	}
 
 	return pickHighest(all), nil
+}
+
+// javaSelectError 生成找不到合适 Java 时的多行错误文案（界面按多行展示）。
+//
+// 形如：
+//
+//	未找到合适的 Java：需要 Java 25
+//	已找到：
+//	- Java 21（21.0.6）：C:\Program Files\Eclipse Adoptium\...\bin\java.exe
+//	- Java 8（1.8.0_491）：C:\Program Files\Java\...\bin\java.exe
+//	请在设置中指定 Java 路径
+//
+// 本机一个 Java 都没有时第二段是「本机未找到任何 Java」；找到的 Java 最多列 5 个，
+// 超出时追加一行说明总数。
+func javaSelectError(requiredMajor int, all []Java) error {
+	lines := make([]string, 0, 8)
+	if requiredMajor > 0 {
+		lines = append(lines, fmt.Sprintf("未找到合适的 Java：需要 Java %d", requiredMajor))
+	} else {
+		lines = append(lines, "未找到合适的 Java")
+	}
+	if len(all) == 0 {
+		lines = append(lines, "本机未找到任何 Java")
+	} else {
+		lines = append(lines, "已找到：")
+		const maxShown = 5
+		for i, j := range all {
+			if i == maxShown {
+				lines = append(lines, fmt.Sprintf("（共 %d 个，仅列出前 %d 个）", len(all), maxShown))
+				break
+			}
+			lines = append(lines, "- "+j.String())
+		}
+	}
+	lines = append(lines, "请在设置中指定 Java 路径")
+	return errors.New(strings.Join(lines, "\n"))
 }
 
 // pickHighest 取版本号最高的一个（版本号相同时保留靠前的那个，保证结果稳定）。
@@ -206,28 +279,6 @@ func CanonicalPath(path string) string {
 		return ""
 	}
 	return canonicalPath(p)
-}
-
-// requirementText 生成「需要 Java N，」这样的前缀；requiredMajor<=0 时返回空串。
-func requirementText(requiredMajor int) string {
-	if requiredMajor <= 0 {
-		return ""
-	}
-	return fmt.Sprintf("需要 Java %d，", requiredMajor)
-}
-
-// joinLabels 把找到的 Java 拼成一行，最多列 5 个（再多就用省略号）。
-func joinLabels(all []Java) string {
-	const maxShown = 5
-	parts := make([]string, 0, len(all))
-	for i, j := range all {
-		if i == maxShown {
-			parts = append(parts, fmt.Sprintf("等 %d 个", len(all)))
-			break
-		}
-		parts = append(parts, j.String())
-	}
-	return strings.Join(parts, "、")
 }
 
 // canonicalPath 取路径的真实路径（解析符号链接 / Windows 目录联接），失败时退回原路径。

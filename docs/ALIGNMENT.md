@@ -39,6 +39,7 @@
 | 25 | `internal/launch`、`internal/instance`、`internal/config`、`app_memory.go` | 最大内存只能手填，不看设备物理内存；取不到可用内存时也无从判断 | 全局设置新增 `auto_memory`（缺省 true，对齐 HMCL 的 `autoMemory` 默认开启）；实例设置用 `auto_memory` 三态（`nil` 沿用 / `true` 自动 / `false` 手动）覆盖，判定顺序为「实例 `auto_memory` → 实例 `max_memory_mb`（填了具体内存仍按手动）→ 全局 `auto_memory`」；新增 `QueryPhysicalMemory`（Windows `GlobalMemoryStatusEx`、Linux `/proc/meminfo`、macOS `sysctl` + `vm_stat`）与 `AutoAllocateMemoryMB`（256 MiB 预留、8 / 16 GiB 分段 0.8 / 0.4 / 0.2、按 1 MiB 对齐、32 位 768 MiB 上限与 256 MiB 下限、64 位 24 GiB 上限与 512 MiB 下限），无法计算时回退实例或全局的 `max_memory_mb`，用户或版本 JSON 已写 `-Xmx` 时不追加默认值；绑定 `GetSystemMemory` 供界面展示设备内存与建议值 | HMCL `PhysicalMemoryStatus`、`HMCLGameRepository.getAutoAllocatedMemory`、`GameSettings.autoMemory`（默认 true） |
 | 26 | `internal/config`、`app.go` | 设置界面里的游戏目录总是绝对路径，看不出哪一个是「默认目录」 | `GetSettings().GameDir` 按展示形式返回：默认目录是相对值 `.minecraft`（与 `settings.json` 一致），自定义目录是绝对路径；内部逻辑仍用绝对路径，`SaveSettings` 收到 `.minecraft` / 空串 / 默认目录绝对路径都解析回当前启动器下的默认目录 | HMCL 设置页用 `PortablePath` 展示与保存游戏目录 |
 | 27 | `internal/auth`、`internal/launch`、`app.go` | 外置登录只做到「用户名密码登录 + 一个账号一条记录」：没有角色选择、不保存登录名与用户属性、启动只注入 `-javaagent`、元数据不缓存、删除认证服务器会留下悬空账号 | 新增 `AuthenticateSession` / `RefreshWithProfile` 与绑定 `BeginAuthlibLogin` / `CompleteAuthlibLogin`（服务器没选定角色时返回待选角色与票据，选角时在 refresh 请求里带 `selectedProfile`）；账号新增 `login_name` 与 `user_properties`（Yggdrasil `user.properties` 解析成 map），角色 UUID 统一规整成带连字符小写；启动参数补齐三件套（`-javaagent:<jar>=<url>`、`-Dauthlibinjector.side=client`、`-Dauthlibinjector.yggdrasil.prefetched=<元数据 Base64>`），`${user_properties}` 取 `{name:[value]}` 形态的 JSON；元数据原文缓存到 `<dataDir>/cache/authlib-metadata` 并在启动时优先联网、失败退回缓存；删除认证服务器时清理它名下的账号与待选会话并同步选中项；注入器清单或下载失败时沿用本地可用 jar | HMCL `YggdrasilAccount`（选角再 refresh）、`YggdrasilSession.toAuthInfo`、`AuthlibInjectorAccount.getLaunchArguments`、`AuthlibInjectorServer` 的元数据缓存、`Accounts.removeDanglingAuthlibInjectorAccounts` |
+| 28 | `internal/java`、`internal/launch`、`app.go` | 启动找不到机器上的 Java 25：官方启动器与 Minecraft 自带运行时（MS Store 包、`Minecraft Launcher\runtime`、`.minecraft\runtime`）从不扫描，启动器自己下载到 `<dataDir>/java` 的运行时也不参与启动时的选择，符号链接 / Windows 目录联接下的 JDK（如 `.jdks` 里的链接）被跳过，发行商目录缺 `AdoptOpenJDK` 与 `Semeru`；缺 Java 的错误是挤在一行的长文本 | 扫描来源补齐 HMCL 的官方运行时与发行商目录（`Program Files` / `Program Files (x86)` 下加 `AdoptOpenJDK`、`Semeru`；MS Store 包固定包名与 `Microsoft.4297127D64EC6_*` 通配、`Minecraft Launcher\runtime`（`Program Files (x86)` 缺失时回退默认路径）、`%APPDATA%` 与 `%USERPROFILE%\.minecraft\runtime`、`~/.minecraft/runtime`、macOS 的 `~/Library/Application Support/minecraft/runtime` 与 `jre.bundle/Contents/Home`）；扫描跟随符号链接与目录联接并用 `os.SameFile` 防环去重；新增 `DetectAllIn` / `FindForIn`，启动时额外扫描 `<dataDir>/java` 与 `<gameDir>/runtime`（`launch.Options.ExtraJavaDirs`），`ListJavaRuntimes` 也扫描 `<gameDir>/runtime`；找不到合适 Java 时返回多行文案（首行说明需要的版本，逐行 `- Java X（版本）：<路径>` 最多 5 个，超出注明总数，末行提示在设置中指定） | HMCL `JavaManager.searchAllOfficialJava` / `searchJavaInProgramFiles` / `searchAllJavaInRepository`、`KNOWN_VENDOR_DIRECTORIES` |
 
 ---
 
@@ -86,6 +87,7 @@
 | 实例 `lastPlayed` | 记录启动时间 | 启动成功后在实例目录写 `.lastplayed`（Unix 毫秒），缺失时退回目录 mtime | 与 HMCL 的语义一致，且兼容旧实例目录 |
 | 实例图标 | 支持自定义图标集 | `icon.png` | 现有实例页只需一张图标 |
 | 实例继承链深度上限 | 递归解析 | 16 层（`game` / `install` / `launch` 一致） | 防止环形继承挂死 |
+| Java 探测结果的缓存 | 写入 `javaCache.json`，按可执行文件大小 / 修改时间 / release 文件哈希复用 | 不缓存探测结果，每次启动重新扫描（注册表查询并发，单条 3 秒超时；各目录按深度 3 / 4、每层最多 64 个子目录读取） | 新安装的 Java 立刻可见，避免缓存过期导致「装了 Java 却选不到」 |
 
 ### 2.4 远程更新（HSCL 对齐）
 
@@ -102,6 +104,7 @@
 | `logging.client` 下载与 `${path}` 替换 | 1.7 及以上改为启动器自写的 `log4j2.xml`（第 23 项）；1.6.4 及更早沿用 `logging.client`（第 1、2、3 项） |
 | 日志渲染 | 1.7 及以上写实例目录 `log4j2.xml`（1.7 / 1.12 两套 pattern）；真机 1.7.10 日志输出为 `[HH:MM:SS] [线程/级别]: 消息` 纯文本、无 `<log4j:` 行；1.12 布局用 log4j 2.8.1 验证 `{nolookups}` 不展开 `${…}` 且 `NETWORK_PACKETS` 被过滤 |
 | 账号头像 | 会话服务器纹理 → 皮肤 → `drawAvatar` 裁剪 → 缓存（第 24 项）；离线账号与取不到皮肤时由界面退回名字首字母 |
+| Java 探测 | 目录来源对齐 HMCL `JavaManager`（含官方运行时、`AdoptOpenJDK` / `Semeru`、`.jdks` / `.sdkman` / `.gradle`）；跟随符号链接与 Windows 目录联接并按 `os.SameFile` 去重；启动时额外扫描 `<dataDir>/java` 与 `<gameDir>/runtime`；找不到合适 Java 时给出多行文案（最多列 5 个、超出注明总数）（第 28 项） |
 | 自动内存分配 | 全局 `auto_memory` 缺省 true，实例三态覆盖（判定顺序见 `docs/M5.md` §3）→ 物理内存探测 → 公式（256 MiB 预留、8 / 16 GiB 分段、1 MiB 对齐、32 / 64 位上下限）→ 回退实例或全局的 `max_memory_mb` → 生成 `-Xmx`（第 25 项）；用户或版本 JSON 已写 `-Xmx` 时不追加默认值；`GetSystemMemory` 给界面展示总量 / 可用 / 已用与 64 位建议值 |
 | 设置里的游戏目录 | 对外展示为相对值 `.minecraft`（默认目录）或绝对路径（自定义目录），内部逻辑按绝对路径工作（第 26 项）；`SaveSettings` 传 `.minecraft` / 空串 / 默认目录绝对路径都回到默认目录 |
 | `jar`（继承版本指定父 jar） | 安装、补全、启动三处取用顺序一致（`jar` → 实例自身 → 根版本） |

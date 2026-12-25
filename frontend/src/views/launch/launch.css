@@ -279,7 +279,7 @@
 /* ---------- 启动失败弹窗 ---------- */
 
 .sheet__card.launch-err-sheet {
-  width: min(480px, 92vw);
+  width: min(560px, 92vw);
 }
 
 .launch-err__summary {
@@ -290,11 +290,18 @@
   font-size: 13px;
   line-height: 1.7;
   color: var(--on-surface);
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
   word-break: break-word;
 }
 
+.launch-err__summary > span {
+  flex: 1;
+  min-width: 0;
+}
+
 .launch-err__summary .icon {
+  flex: none;
   width: 16px;
   height: 16px;
   margin-top: 2px;

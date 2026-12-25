@@ -147,8 +147,13 @@ func (a *App) ListJavaRuntimes() ([]JavaRuntime, error) {
 			javaSourceDownloaded, rt.Vendor))
 	}
 
-	// 系统里探测到的运行时（JAVA_HOME、PATH、注册表与常见安装目录）。
-	for _, probed := range java.DetectAll(settings.JavaPath) {
+	// 系统里探测到的运行时（JAVA_HOME、PATH、注册表、常见安装目录与官方运行时），
+	// 以及游戏目录下的 runtime。
+	extra := make([]string, 0, 1)
+	if dir := strings.TrimSpace(a.settingsRaw().GameDir); dir != "" {
+		extra = append(extra, filepath.Join(dir, "runtime"))
+	}
+	for _, probed := range java.DetectAllIn(settings.JavaPath, extra...) {
 		add(javaRuntimeFrom(probed, javaSourceDetected, guessJavaVendor(probed.Path)))
 	}
 	return out, nil

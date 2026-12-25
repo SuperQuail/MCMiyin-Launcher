@@ -377,11 +377,11 @@ func TestPrepareJavaMismatchWithCustomPath(t *testing.T) {
 
 func TestPrepareJavaNotFound(t *testing.T) {
 	g := prepareLegacyGame(t)
-	old := javaFindFor
-	javaFindFor = func(requiredMajor int, customPath string) (java.Java, []java.Java, error) {
-		return java.Java{}, nil, errors.New("未找到合适的 Java：需要 Java 8，本机未找到任何 Java，请在设置中指定 Java 路径")
+	old := javaFindForIn
+	javaFindForIn = func(requiredMajor int, customPath string, extraDirs ...string) (java.Java, []java.Java, error) {
+		return java.Java{}, nil, errors.New("未找到合适的 Java：需要 Java 8\n本机未找到任何 Java\n请在设置中指定 Java 路径")
 	}
-	t.Cleanup(func() { javaFindFor = old })
+	t.Cleanup(func() { javaFindForIn = old })
 
 	_, err := Prepare(&Options{
 		GameDir:    g.root,

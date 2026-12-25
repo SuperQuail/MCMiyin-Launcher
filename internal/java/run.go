@@ -79,34 +79,75 @@ func commonCandidates() []string {
 // scanJavaDir 在 base 下最多向下查找 depth 层，收集所有 `<dir>/bin/java(.exe)` 候选。
 //
 // 常见的厂商目录结构都是一层（Program Files\Java\jdk-17\bin\java.exe），macOS 的
-// .jdk 包是三层（X.jdk/Contents/Home/bin/java），因此 depth 取 3 即可全覆盖。
+// .jdk 包是三层（X.jdk/Contents/Home/bin/java），官方运行时是四层
+// （runtime/<component>/<platform>/<component>/bin/java.exe），因此调用方按目录
+// 结构给出 3 或 4。符号链接与 Windows 目录联接按目标目录处理（os.Stat 跟随链接），
+// 同一真实目录只进入一次（按 os.SameFile 判断，链接成环时也能终止）。
 // 目录不存在或无法读取时跳过，不报错；每层最多读取 64 个子目录，避免指向过大的目录。
 func scanJavaDir(base string, depth int) []string {
+	out := make([]string, 0, 4)
+	visited := make([]os.FileInfo, 0, 8)
+	scanJavaDirInto(base, depth, &visited, &out)
+	return out
+}
+
+// scanJavaDirInto 是 scanJavaDir 的递归实现，visited 记录已经进入过的目录。
+func scanJavaDirInto(base string, depth int, visited *[]os.FileInfo, out *[]string) {
 	if depth <= 0 || strings.TrimSpace(base) == "" {
-		return nil
+		return
 	}
+	info, err := os.Stat(base)
+	if err != nil || !info.IsDir() {
+		return
+	}
+	for _, seen := range *visited {
+		if os.SameFile(seen, info) {
+			return
+		}
+	}
+	*visited = append(*visited, info)
+
 	entries, err := os.ReadDir(base)
 	if err != nil {
-		return nil
+		return
 	}
-	out := make([]string, 0, 4)
 	const maxEntries = 64
 	for i, entry := range entries {
 		if i >= maxEntries {
 			break
 		}
-		if !entry.IsDir() {
-			continue
-		}
 		dir := filepath.Join(base, entry.Name())
-		candidate := filepath.Join(dir, "bin", javaExeName())
-		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-			out = append(out, candidate)
+		// 符号链接与 Windows 目录联接的 DirEntry.IsDir 为 false，这里用 os.Stat 跟随链接判断。
+		child, err := os.Stat(dir)
+		if err != nil || !child.IsDir() {
 			continue
 		}
-		out = append(out, scanJavaDir(dir, depth-1)...)
+		if candidate := javaExecutableIn(dir); candidate != "" {
+			*out = append(*out, candidate)
+			continue
+		}
+		scanJavaDirInto(dir, depth-1, visited, out)
 	}
-	return out
+}
+
+// javaExecutableIn 返回 dir 下 java 可执行文件的路径，找不到时返回空串。
+//
+// 依次检查普通布局的 <dir>/bin/java(.exe)、macOS 官方运行时的
+// <dir>/jre.bundle/Contents/Home/bin/java，以及 macOS .jdk 包的
+// <dir>/Contents/Home/bin/java。
+func javaExecutableIn(dir string) string {
+	rels := []string{
+		filepath.Join("bin", javaExeName()),
+		filepath.Join("jre.bundle", "Contents", "Home", "bin", javaExeName()),
+		filepath.Join("Contents", "Home", "bin", javaExeName()),
+	}
+	for _, rel := range rels {
+		candidate := filepath.Join(dir, rel)
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			return candidate
+		}
+	}
+	return ""
 }
 
 // homeDir 返回用户主目录；取不到时返回空串。

@@ -27,6 +27,7 @@ import (
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/game"
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/install"
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/instance"
+	"github.com/SuperQuail/MCMiyin-Launcher/internal/java"
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/launch"
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/modloader"
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/modpack"
@@ -1487,6 +1488,7 @@ func (a *App) prepareLaunch(instanceID string, testMode bool) (*launch.Plan, err
 		InstanceID:       instanceID,
 		InstanceName:     a.instanceName(settings.GameDir, instanceID),
 		JavaPath:         effective.JavaPath,
+		ExtraJavaDirs:    javaSearchDirs(a.dataDir, settings.GameDir),
 		MaxMemoryMB:      effective.MaxMemoryMB,
 		AutoMemory:       effective.AutoMemory,
 		MinMemoryMB:      settings.Launch.MinMemoryMB,
@@ -1511,6 +1513,19 @@ func (a *App) prepareLaunch(instanceID string, testMode bool) (*launch.Plan, err
 		LauncherVersion:  version.Current(),
 		Language:         settings.Language,
 	})
+}
+
+// javaSearchDirs 返回启动时额外参与 Java 探测的目录：启动器托管的 Java 目录
+// （<dataDir>/java）与游戏目录下的 runtime（官方启动器把运行时放在这里）。
+func javaSearchDirs(dataDir, gameDir string) []string {
+	dirs := make([]string, 0, 2)
+	if managed := java.ManagedRoot(dataDir); managed != "" {
+		dirs = append(dirs, managed)
+	}
+	if dir := strings.TrimSpace(gameDir); dir != "" {
+		dirs = append(dirs, filepath.Join(dir, "runtime"))
+	}
+	return dirs
 }
 
 // launchGlobalSettings 返回参与实例设置合并的全局设置部分。

@@ -98,19 +98,19 @@ func (g *fakeGameDir) path(rel string) string {
 
 // stubJava 把 Java 探测替换成固定结果，返回恢复函数。
 //
-// Prepare 里的 Java 选择走 javaFindFor / javaVerify 两个包级变量，测试里替换掉它们
+// Prepare 里的 Java 选择走 javaFindForIn / javaVerify 两个包级变量，测试里替换掉它们
 // 就不依赖本机装了什么 Java。
 func stubJava(t *testing.T, j java.Java) {
 	t.Helper()
-	oldFind, oldVerify := javaFindFor, javaVerify
-	javaFindFor = func(requiredMajor int, customPath string) (java.Java, []java.Java, error) {
+	oldFind, oldVerify := javaFindForIn, javaVerify
+	javaFindForIn = func(requiredMajor int, customPath string, extraDirs ...string) (java.Java, []java.Java, error) {
 		return j, []java.Java{j}, nil
 	}
 	javaVerify = func(path string) (java.Java, error) {
 		return j, nil
 	}
 	t.Cleanup(func() {
-		javaFindFor, javaVerify = oldFind, oldVerify
+		javaFindForIn, javaVerify = oldFind, oldVerify
 	})
 }
 
