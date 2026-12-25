@@ -1,8 +1,9 @@
 
 /* ---------- 点击波纹 ----------
  *
- * 全局 mousedown 监听在落点插入 `<span class="ripple">`，位置与尺寸由 JS 计算；
- * 波纹放在独立的 `.ripple-layer` 中按目标矩形裁剪，避免目标重新渲染时丢失定位祖先。
+ * 外壳的全局 mousedown 监听（`app/ripple.ts`）在落点插入 `<span class="ripple">`，
+ * 位置与尺寸由 JS 计算；波纹放在独立的 `.ripple-layer` 中按目标矩形裁剪，
+ * 避免目标重新渲染时丢失定位祖先。
  *
  * overflow: hidden：波纹需要裁剪在元素圆角内，否则会溢出为方块。
  */
@@ -31,47 +32,8 @@
   }
 }
 
-/* ---------- 页面切换 ----------
- *
- * 成对的进入 / 离开过渡类：离开的页面先淡出并轻微上移，进入的页面随后淡入，
- * 位移方向统一向上。
- */
-.view-enter-active {
-  transition: opacity 0.2s ease, transform 0.24s cubic-bezier(0.2, 0.8, 0.3, 1);
-}
-
-.view-leave-active {
-  transition: opacity 0.12s ease, transform 0.12s ease;
-}
-
-.view-enter-from {
-  opacity: 0;
-  transform: translateY(10px);
-}
-
-.view-leave-to {
-  opacity: 0;
-  transform: translateY(-6px);
-}
-
 @media (prefers-reduced-motion: reduce) {
   .ripple {
     display: none;
-  }
-
-  /* 悬停抬起由各组件自身的 :hover 负责，这里只在减少动效时取消 */
-  .slot:hover,
-  .variant:hover {
-    transform: none;
-  }
-
-  .view-enter-active,
-  .view-leave-active {
-    transition: none;
-  }
-
-  .view-enter-from,
-  .view-leave-to {
-    transform: none;
   }
 }

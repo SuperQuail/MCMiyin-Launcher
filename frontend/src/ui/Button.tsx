@@ -14,6 +14,7 @@ export function Button({
   disabled = false,
   loading = false,
   title,
+  current = false,
   type = "button",
   onClick,
   children,
@@ -24,6 +25,8 @@ export function Button({
   /** 正在处理：转圈 + 禁用（异步动作别只靠 disabled，用户分不清"没点上"和"在跑"）。 */
   loading?: boolean;
   title?: string;
+  /** 导航项标记当前所在页面：写成 `aria-current="page"`，读屏据此播报当前页。 */
+  current?: boolean;
   type?: "button" | "submit";
   onClick?: (event: React.MouseEvent<HTMLButtonElement>) => void;
   children: ReactNode;
@@ -37,6 +40,7 @@ export function Button({
       type={type}
       disabled={disabled || loading}
       title={title}
+      aria-current={current ? "page" : undefined}
       onClick={onClick}
       aria-busy={loading || undefined}
     >

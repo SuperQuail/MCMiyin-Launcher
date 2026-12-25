@@ -456,7 +456,13 @@
   .text-input,
   .sel__trigger,
   .sel__popup,
-  .disclosure {
+  .disclosure,
+  .nav,
+  .menu-float,
+  .launch__menu,
+  .launch__bar,
+  .dtabs,
+  .tabs .choice__options {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }

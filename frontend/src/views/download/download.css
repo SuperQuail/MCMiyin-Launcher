@@ -511,27 +511,39 @@
   list-style: none;
 }
 
-.cb-row {
+/* 行本体是控件层的 `Button`：整行可聚焦、可回车触发，读屏也能读出条目名称 */
+.cb-row > .btn {
   display: flex;
   align-items: flex-start;
+  justify-content: flex-start;
   gap: 12px;
+  width: 100%;
+  height: auto;
   padding: 10px 14px 10px 18px;
-  cursor: pointer;
-  transition:
-    background var(--duration-fast) var(--ease),
-    box-shadow var(--duration-fast) var(--ease);
+  border-radius: 0;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--on-surface);
+  text-align: left;
+  /* 按钮默认不换行；简介需要两行截断，这里恢复换行 */
+  white-space: normal;
 }
 
 .cb-row + .cb-row {
   box-shadow: inset 0 1px 0 0 var(--glass-line);
 }
 
-.cb-row:hover {
+.cb-row > .btn.btn-text:not(:disabled):hover {
   background: var(--glass-hover);
 }
 
-.cb-row:active {
+.cb-row > .btn.btn-text:not(:disabled):active {
   background: var(--glass-press);
+}
+
+.cb-row > .btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .cb-row__icon {

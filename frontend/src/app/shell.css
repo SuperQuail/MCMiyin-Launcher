@@ -196,6 +196,8 @@
   transition:
     background var(--duration-fast) var(--ease),
     box-shadow var(--duration-fast) var(--ease);
+  /* 有新版本时轻微脉冲，吸引注意（对齐 HSCL 的 .update-badge） */
+  animation: update-pulse 2.4s ease-in-out infinite;
 }
 
 .titlebar__update > .btn.btn-text:not(:disabled):hover {
@@ -206,6 +208,18 @@
 .titlebar__update > .btn:disabled {
   background: rgba(255, 255, 255, 0.78);
   color: var(--topbar-pill-text);
+  /* 下载中不需要再吸引注意 */
+  animation: none;
+}
+
+@keyframes update-pulse {
+  0%,
+  100% {
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+  }
+  50% {
+    box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.26);
+  }
 }
 
 /* ---------- 更新提示弹窗 ---------- */
@@ -540,13 +554,6 @@
   color: var(--on-surface-variant);
 }
 
-.nav__foot-icon {
-  width: 16px;
-  height: 16px;
-  object-fit: contain;
-  opacity: 0.85;
-}
-
 .nav__version {
   font-variant-numeric: tabular-nums;
 }
@@ -846,7 +853,8 @@
 
 .menu-float {
   position: fixed;
-  z-index: 60;
+  /* 高于弹窗（60）与下拉弹层（70）：在弹窗里右键时菜单也要压在最上层 */
+  z-index: 80;
   min-width: 196px;
   padding: 6px;
   border: none;

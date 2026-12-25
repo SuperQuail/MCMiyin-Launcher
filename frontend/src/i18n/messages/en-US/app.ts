@@ -58,6 +58,14 @@ export const app = {
   "app.update.readyNoteSize": "Version {version} ({size}) has been downloaded.",
   "app.update.executable": "Executable: {path}",
 
+  // 右键菜单
+  "app.contextMenu.cut": "Cut",
+  "app.contextMenu.copy": "Copy",
+  "app.contextMenu.paste": "Paste",
+  "app.contextMenu.selectAll": "Select all",
+  "app.contextMenu.refresh": "Refresh data",
+  "app.contextMenu.openDataDir": "Open data folder",
+
   // 启动区
   "app.launch.start": "Launch Game",
   "app.launch.installing": "Installing Game",
@@ -86,6 +94,7 @@ export const app = {
   "notify.deleteFailed": "Failed to delete the instance: {error}",
   "notify.openFolderFailed": "Failed to open the folder: {error}",
   "notify.openGameDirFailed": "Failed to open the game directory: {error}",
+  "notify.openDataDirFailed": "Failed to open the data folder: {error}",
   "notify.loadJavaFailed": "Failed to load the Java list: {error}",
   "notify.javaDownloadFailed": "Failed to download Java: {error}",
   "notify.javaCanceled": "Java download canceled",

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { formatBytes, formatDate, MIYIN, plainNotes } from "../api/art";
 import { useI18n } from "../i18n";
@@ -14,10 +14,12 @@ import { CrashSheet } from "../views/launch/CrashSheet";
 import { LaunchErrorSheet } from "../views/launch/LaunchErrorSheet";
 import { LaunchLogSheet } from "../views/launch/LaunchLogSheet";
 import { SettingsView } from "../views/settings/SettingsView";
+import { ContextMenu } from "./ContextMenuHost";
 import { LaunchPane } from "./LaunchPane";
 import { Sidebar } from "./Sidebar";
 import { TitleBar } from "./TitleBar";
 import { viewTitle } from "./nav";
+import { spawnRipple } from "./ripple";
 
 /**
  * 外壳：标题栏 / 左侧导航 / 中间内容区 / 右下角启动区 / 全局提示与弹窗。
@@ -36,6 +38,12 @@ export function AppShell() {
   useLayoutEffect(() => {
     if (content.current) content.current.scrollTop = 0;
   }, [view]);
+
+  // 点击波纹：全局监听一次，落点在可点元素上时从按下处扩散
+  useEffect(() => {
+    window.addEventListener("mousedown", spawnRipple);
+    return () => window.removeEventListener("mousedown", spawnRipple);
+  }, []);
 
   const go = (next: ViewId) => setView(next);
 
@@ -95,6 +103,9 @@ export function AppShell() {
         onPause={app.pauseToasts}
         onResume={app.resumeToasts}
       />
+
+      {/* 右键菜单：整个窗口统一拦截原生菜单，输入框里给编辑动作 */}
+      <ContextMenu onOpenSettings={() => setView("settings")} />
 
       {/* 安装弹窗（确认 / 进度 / 失败）：窗口级，下载页与启动区共用 */}
       <InstallDialog />

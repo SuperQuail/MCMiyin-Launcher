@@ -2,7 +2,7 @@
 type: feat
 scope: memory
 packages:
-  go@github.com/SuperQuail/MCMiyin-Launcher: minor
+  go@github.com/SuperQuail/MCMiyin-Launcher: patch
   npm@minecraft-miyin-launcher-ui: patch
 ---
 

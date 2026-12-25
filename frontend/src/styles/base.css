@@ -242,69 +242,6 @@ textarea {
   margin-top: 16px;
 }
 
-/* 圆标 + 图标：更新完成提示用 */
-.sheet__badge {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 52px;
-  height: 52px;
-  margin-bottom: 14px;
-  border-radius: 50%;
-  background: var(--accent-soft);
-}
-
-.sheet__icon {
-  width: 26px;
-  height: 26px;
-  fill: none;
-  stroke: var(--accent);
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-/* ---------- 运行中的面板清单（退出确认框） ---------- */
-.run-list {
-  margin: 0 0 12px;
-  padding: 0;
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.run-list li {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 9px 12px;
-  border: 1px solid var(--outline);
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
-  font-size: 12.5px;
-}
-
-.run-list__dot {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--success);
-  box-shadow: 0 0 0 3px var(--success-soft);
-}
-
-.run-list__name {
-  font-weight: 600;
-}
-
-.run-list__addr {
-  margin-left: auto;
-  color: var(--on-surface-variant);
-  font-size: 11.5px;
-  font-variant-numeric: tabular-nums;
-}
-
 /* ---------- 按钮的处理中状态（react/ui/Button 的 loading）---------- */
 .btn--loading {
   position: relative;

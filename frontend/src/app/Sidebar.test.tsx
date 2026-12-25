@@ -149,3 +149,21 @@ describe("Sidebar 入口再次点击", () => {
     expect(nav.current()).toBe("home");
   });
 });
+
+describe("Sidebar 当前页标记", () => {
+  it("当前页面的入口按钮带 aria-current，其余不带", async () => {
+    await mountNav("download");
+    const marked = [...document.body.querySelectorAll<HTMLButtonElement>('button[aria-current="page"]')];
+    expect(marked).toHaveLength(1);
+    expect(marked[0].textContent).toContain("下载");
+
+    // 标记挂在按钮本身：读屏在焦点落到按钮上时才会播报当前页
+    expect(document.body.querySelector(".nav__item[aria-current]")).toBeNull();
+  });
+
+  it("账号卡在账号页时按钮带 aria-current", async () => {
+    await mountNav("accounts");
+    const card = document.body.querySelector<HTMLButtonElement>(".nav__card .btn[aria-current='page']");
+    expect(card).not.toBeNull();
+  });
+});

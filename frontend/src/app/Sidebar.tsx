@@ -55,8 +55,8 @@ function NavItem({
   onClick: () => void;
 }) {
   return (
-    <div className={"nav__item" + (active ? " nav__item--on" : "")} aria-current={active ? "page" : undefined}>
-      <Button variant="text" onClick={onClick}>
+    <div className={"nav__item" + (active ? " nav__item--on" : "")}>
+      <Button variant="text" current={active} onClick={onClick}>
         <Icon name={icon} />
         <span className="nav__label">{label}</span>
       </Button>
@@ -113,7 +113,7 @@ export function Sidebar({ view, onNavigate }: { view: ViewId; onNavigate: (view:
             className={"nav__card" + (view === "accounts" ? " nav__card--on" : "")}
             ref={accountCard}
           >
-            <Button variant="text" onClick={() => go("accounts")}>
+            <Button variant="text" current={view === "accounts"} onClick={() => go("accounts")}>
               <span className="nav__avatar">
                 {account ? (
                   accountAvatar ? (
@@ -145,7 +145,7 @@ export function Sidebar({ view, onNavigate }: { view: ViewId; onNavigate: (view:
         <div className="nav__group">
           <h2 className="nav__title">{tr("app.sidebar.group.games")}</h2>
           <div className={"nav__card" + (view === "instance" ? " nav__card--on" : "")}>
-            <Button variant="text" onClick={() => go("instance")}>
+            <Button variant="text" current={view === "instance"} onClick={() => go("instance")}>
               <span className="nav__instance-icon">
                 <img
                   src={instance ? instanceIconSrc(instance, instanceIcons) : DECOR.craftTable}

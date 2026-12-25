@@ -175,7 +175,6 @@ export function AuthlibLoginSheet({ onClose }: { onClose: () => void }) {
 
   return (
     <Sheet
-      className="authlib-sheet"
       title={
         step === "profiles"
           ? t("accounts.authlib.selectCharacter")

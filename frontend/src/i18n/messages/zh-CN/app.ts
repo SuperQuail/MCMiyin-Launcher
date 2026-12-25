@@ -58,6 +58,14 @@ export const app = {
   "app.update.readyNoteSize": "新版本 {version}（{size}）已下载完成。",
   "app.update.executable": "可执行文件：{path}",
 
+  // 右键菜单
+  "app.contextMenu.cut": "剪切",
+  "app.contextMenu.copy": "复制",
+  "app.contextMenu.paste": "粘贴",
+  "app.contextMenu.selectAll": "全选",
+  "app.contextMenu.refresh": "刷新数据",
+  "app.contextMenu.openDataDir": "打开数据目录",
+
   // 启动区
   "app.launch.start": "启动游戏",
   "app.launch.installing": "安装游戏",
@@ -86,6 +94,7 @@ export const app = {
   "notify.deleteFailed": "删除实例失败：{error}",
   "notify.openFolderFailed": "打开文件夹失败：{error}",
   "notify.openGameDirFailed": "打开游戏目录失败：{error}",
+  "notify.openDataDirFailed": "打开数据目录失败：{error}",
   "notify.loadJavaFailed": "读取 Java 列表失败：{error}",
   "notify.javaDownloadFailed": "下载 Java 失败：{error}",
   "notify.javaCanceled": "已取消下载 Java",

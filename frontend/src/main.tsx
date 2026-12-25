@@ -2,6 +2,7 @@ import { createRoot } from "react-dom/client";
 
 import { applyInitialCursor } from "./api/customCursor";
 import { App } from "./app/App";
+import { installWebviewGuards } from "./app/webviewGuards";
 import { applyInitialTheme } from "./state/theme";
 
 import "./styles/tokens.css";
@@ -15,6 +16,10 @@ import "./styles/glass.css";
 applyInitialTheme();
 // 自定义鼠标指针：默认开启，在首帧之前替换样式表中的 cursor 规则，避免短暂显示系统指针
 applyInitialCursor();
+// 屏蔽浏览器的默认行为（刷新、缩放、拖入文件跳转、中键新窗口）；开发模式保留开发者工具快捷键
+installWebviewGuards({
+  allow: import.meta.env.DEV ? ["F12", "Ctrl+Shift+I", "Ctrl+Shift+J", "Ctrl+Shift+C"] : [],
+});
 
 const container = document.getElementById("app");
 if (!container) throw new Error("Mount point #app not found");

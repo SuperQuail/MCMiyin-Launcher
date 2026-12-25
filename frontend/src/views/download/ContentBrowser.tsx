@@ -451,32 +451,34 @@ export function ContentBrowser({
             {items.map((project) => {
               const tags = contentProjectTags(project);
               return (
-                <li key={project.id} className="cb-row" onClick={() => setDetail(project)}>
-                  <span className="cb-row__icon">
-                    {project.icon_url ? (
-                      <img src={project.icon_url} alt="" aria-hidden="true" />
-                    ) : (
-                      <Icon name={icon} />
+                <li key={project.id} className="cb-row">
+                  <Button variant="text" onClick={() => setDetail(project)}>
+                    <span className="cb-row__icon">
+                      {project.icon_url ? (
+                        <img src={project.icon_url} alt="" aria-hidden="true" />
+                      ) : (
+                        <Icon name={icon} />
+                      )}
+                    </span>
+                    <span className="cb-row__text">
+                      <span className="cb-row__title" title={project.title}>
+                        {project.title}
+                      </span>
+                      <span className="cb-row__desc" title={project.description}>
+                        {project.description}
+                      </span>
+                      <span className="cb-row__meta">{contentProjectMeta(project)}</span>
+                    </span>
+                    {tags.length > 0 && (
+                      <span className="cb-row__tags">
+                        {tags.map((tag) => (
+                          <span className="dl-tag" key={tag}>
+                            {tag}
+                          </span>
+                        ))}
+                      </span>
                     )}
-                  </span>
-                  <span className="cb-row__text">
-                    <span className="cb-row__title" title={project.title}>
-                      {project.title}
-                    </span>
-                    <span className="cb-row__desc" title={project.description}>
-                      {project.description}
-                    </span>
-                    <span className="cb-row__meta">{contentProjectMeta(project)}</span>
-                  </span>
-                  {tags.length > 0 && (
-                    <span className="cb-row__tags">
-                      {tags.map((tag) => (
-                        <span className="dl-tag" key={tag}>
-                          {tag}
-                        </span>
-                      ))}
-                    </span>
-                  )}
+                  </Button>
                 </li>
               );
             })}
