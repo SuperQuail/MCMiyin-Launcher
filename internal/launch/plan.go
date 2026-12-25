@@ -139,7 +139,8 @@ type Plan struct {
 	Java java.Java
 	// Executable 实际启动使用的可执行文件（Windows 上可能是同目录的 javaw.exe）。
 	Executable string
-	// RequiredJavaMajor 版本要求的 Java 主版本。
+	// RequiredJavaMajor 版本要求的最低 Java 主版本（选中的 Java 可能更高，见
+	// javaConstraints）。
 	RequiredJavaMajor int
 	// MainClass 主类。
 	MainClass string
@@ -251,7 +252,7 @@ func Prepare(opts *Options) (*Plan, error) {
 	quickPlay := quickPlayOf(opts, rootID)
 
 	// 2. 主机环境（rules 求值 + natives 分类器过滤）。
-	e := hostEnvironment(featuresOf(opts, quickPlay))
+	e := hostEnvironment(featuresOf(opts, quickPlay, rootID))
 	if osName := strings.TrimSpace(opts.OS); osName != "" {
 		e.OS = normalizeOS(osName)
 	}
@@ -263,9 +264,11 @@ func Prepare(opts *Options) (*Plan, error) {
 		e.OSVersion = version
 	}
 
-	// 3. 需要的 Java 主版本与具体 Java。
-	required := requiredJavaMajor(merged, id)
-	selected, err := chooseJava(opts, required)
+	// 3. 需要的 Java 主版本与具体 Java。约束按版本 JSON 的 javaVersion（或按游戏版本
+	// 推出的最低要求）与旧版 LaunchWrapper 的上限算出，见 javaConstraints。
+	javaWant := javaConstraints(merged, rootID, e.Arch)
+	required := javaWant.Minimum
+	selected, err := chooseJava(opts, javaWant)
 	if err != nil {
 		return nil, err
 	}
@@ -351,7 +354,7 @@ func Prepare(opts *Options) (*Plan, error) {
 	if opts.VersionIsolation {
 		runDir = versionDir
 	}
-	windowWidth, windowHeight := resolutionOf(opts)
+	windowWidth, windowHeight := resolutionOf(opts, rootID)
 	accountName := strings.TrimSpace(opts.Account.Name)
 	accountUUID := strings.TrimSpace(opts.Account.UUID)
 	if accountUUID == "" && accountName != "" {
@@ -428,8 +431,19 @@ func Prepare(opts *Options) (*Plan, error) {
 	if logConfigPath != "" && logConfigArg == "" {
 		warnings = append(warnings, fmt.Sprintf("日志配置文件 %s 不存在，本次启动不追加日志配置参数", logConfigPath))
 	}
+	if opts.WindowWidth > 0 && opts.WindowHeight > 0 && windowWidth == 0 {
+		warnings = append(warnings, fmt.Sprintf("版本 %s 不支持自定义分辨率（需要 1.6 及以上），已忽略分辨率设置", rootID))
+	}
 	if quickPlay.kind != "" && !quickPlay.supported {
-		warnings = append(warnings, fmt.Sprintf("版本 %s 不支持快速进入（需要 1.20 及以上），已忽略快速进入设置", rootID))
+		// 1.20 之前没有快速进入参数：多人游戏退回 --server / --port（见 appendQuickPlayArgs），
+		// 只有地址解析不了时才提示；快速进入存档在旧版本上不支持。
+		if quickPlay.kind == quickPlayMultiplayer {
+			if _, _, ok := splitServerAddress(quickPlay.target); !ok {
+				warnings = append(warnings, fmt.Sprintf("快速进入的服务器地址 %q 无法解析，已忽略快速进入设置", quickPlay.target))
+			}
+		} else {
+			warnings = append(warnings, fmt.Sprintf("版本 %s 不支持快速进入（需要 1.20 及以上），已忽略快速进入设置", rootID))
+		}
 	}
 	if assetsIndex != "" {
 		if index, err := readAssetIndex(filepath.Join(assetsDir, "indexes", assetsIndex+".json")); err == nil && index.needsVirtualAssets() {
@@ -563,14 +577,38 @@ func bootstrapVersionOf(libs []library) string {
 	return ""
 }
 
-// resolutionOf 返回生效的自定义窗口尺寸：宽高都大于 0 才启用，否则都为 0。
+// resolutionOf 返回生效的自定义窗口尺寸：宽高都大于 0 且游戏版本支持自定义分辨率
+// 才启用，否则都为 0。
 //
-// 对齐 HMCL DefaultLauncher.getFeatures：has_custom_resolution 要求宽高都非零。
-func resolutionOf(opts *Options) (width, height int) {
-	if opts.WindowWidth > 0 && opts.WindowHeight > 0 {
+// 对齐 HMCL DefaultLauncher.getFeatures：has_custom_resolution 要求宽高都非零，且
+// 游戏版本在 1.6（快照 13w25a）及以上——更早的版本不认识 --width / --height，传进去
+// 会因为「未知参数」直接退出。
+func resolutionOf(opts *Options, gameVersion string) (width, height int) {
+	if opts.WindowWidth > 0 && opts.WindowHeight > 0 && customResolutionSupported(gameVersion) {
 		return opts.WindowWidth, opts.WindowHeight
 	}
 	return 0, 0
+}
+
+// customResolutionSupported 判断游戏版本是否支持 --width / --height（1.6 / 13w25a 起）。
+func customResolutionSupported(version string) bool {
+	v := strings.TrimSpace(version)
+	if v == "" {
+		return false
+	}
+	if java.GameVersionAtLeast(v, "1.6") {
+		return true
+	}
+	m := snapshotVersionPattern.FindStringSubmatch(strings.ToLower(v))
+	if m == nil {
+		return false
+	}
+	year := int(m[1][0]-'0')*10 + int(m[1][1]-'0')
+	week := int(m[2][0]-'0')*10 + int(m[2][1]-'0')
+	if year != 13 {
+		return year > 13
+	}
+	return week >= 25
 }
 
 // quickPlayConfig 是整理后的快速进入设置：类型与目标只有都非空才生效。
@@ -623,8 +661,8 @@ func quickPlaySupported(version string) bool {
 // 规则的 --width / --height 参数生效）；快速进入按类型开启对应的 is_quick_play_*
 // 特性（版本不支持时全部保持 false）；测试模式下 is_demo 为 true，让带
 // {"features":{"is_demo":true}} 规则的参数生效。
-func featuresOf(opts *Options, qp quickPlayConfig) map[string]bool {
-	width, height := resolutionOf(opts)
+func featuresOf(opts *Options, qp quickPlayConfig, gameVersion string) map[string]bool {
+	width, height := resolutionOf(opts, gameVersion)
 	enabled := qp.kind != "" && qp.supported
 	return map[string]bool{
 		"has_custom_resolution":      width > 0 && height > 0,
@@ -660,53 +698,105 @@ func bitsOf(arch string) string {
 	}
 }
 
-// javaVerify / javaFindForIn 是包级变量：单测里可以替换，避免依赖本机安装的 Java。
+// javaVerify / javaFindSuitable 是包级变量：单测里可以替换，避免依赖本机安装的 Java。
 // 生产环境使用 internal/java 的实现。
 var (
-	javaVerify    = java.Verify
-	javaFindForIn = java.FindForIn
+	javaVerify       = java.Verify
+	javaFindSuitable = java.FindSuitableIn
 )
 
 // chooseJava 选出这次启动要用的 Java。
 //
 // 用户在设置里显式指定了 Java 路径时只使用该路径（对齐 FileSettings 语义：指定后即按
-// 指定值使用，不会静默替换为其它版本）：路径不可用或主版本与要求不符时均报错返回，
-// 由用户修改设置。未指定时按版本要求自动探测，并把 Options.ExtraJavaDirs 一起交给
-// 探测（启动器托管的 Java 目录与游戏目录下的 runtime）。
-func chooseJava(opts *Options, required int) (java.Java, error) {
+// 指定值使用，不会静默替换为其它版本）：路径不可用或主版本不在版本允许的范围内时均
+// 报错返回，由用户修改设置。未指定时按版本要求自动探测，并把 Options.ExtraJavaDirs
+// 一起交给探测（启动器托管的 Java 目录与游戏目录下的 runtime）。
+func chooseJava(opts *Options, want java.Constraints) (java.Java, error) {
 	custom := strings.TrimSpace(opts.JavaPath)
 	if custom != "" {
 		j, err := javaVerify(custom)
 		if err != nil {
 			return java.Java{}, fmt.Errorf("%v，请在设置中重新选择 Java 路径", err)
 		}
-		if required > 0 && j.Major != required {
-			return java.Java{}, fmt.Errorf("设置中指定的 Java 与游戏不兼容：需要 Java %d，当前为 %s，请在设置中修改 Java 路径",
-				required, j.Label())
+		if !want.Allows(j) {
+			return java.Java{}, fmt.Errorf("设置中指定的 Java 与游戏不兼容：需要 %s，当前为 %s，请在设置中修改 Java 路径",
+				want.Label(), j.Label())
 		}
 		return j, nil
 	}
-	j, _, err := javaFindForIn(required, "", opts.ExtraJavaDirs...)
+	j, _, err := javaFindSuitable(want, "", opts.ExtraJavaDirs...)
 	if err != nil {
 		return java.Java{}, err
 	}
 	return j, nil
 }
 
-// requiredJavaMajor 取版本要求的 Java 主版本。
+// launchWrapperMain 是 LaunchWrapper 的主类（1.6 – 1.12.2 的 Forge / OptiFine 与
+// 1.6 – 1.12.2 的部分整合包用它启动）。
+const launchWrapperMain = "net.minecraft.launchwrapper.Launch"
+
+// javaConstraints 计算版本对 Java 的约束（对齐 HMCL JavaVersionConstraint）：
 //
-// 优先取版本 JSON 的 javaVersion.majorVersion（官方清单从 1.13 起都有该字段，
-// 加载器补丁 JSON 通常不写，由继承链合并时自父版本继承）。缺失时按游戏版本号
-// 启发式判断，见 java.RequiredMajorForGameVersion。
-func requiredJavaMajor(v versionJSON, id string) int {
+//   - 最低主版本：优先取版本 JSON 的 javaVersion.majorVersion（官方清单从 1.13 起都有该
+//     字段，加载器补丁 JSON 通常不写，由继承链合并时自父版本继承）；缺失时按游戏版本号
+//     启发式判断（java.RequiredMajorForGameVersion）；
+//   - 最高主版本：主类是 LaunchWrapper 且依赖里带 launchwrapper < 1.13、游戏版本在
+//     1.12 及以下时只能是 Java 8 及以下（LaunchWrapper 假定系统类加载器是
+//     URLClassLoader，Java 9 起不再是）；版本 JSON 自己要求更高的 Java 时不受此限制；
+//   - 主机架构：与主机同架构的 Java 优先。
+//
+// 没有精确匹配的 Java 时接受范围内的其它版本（例如机器上只有 Java 21 时，要求 Java 17
+// 的 1.20.1 仍可用它启动），与 HMCL 一致。
+func javaConstraints(v versionJSON, rootID, hostArch string) java.Constraints {
+	c := java.Constraints{HostArch: hostArch}
 	if v.JavaVersion != nil && v.JavaVersion.MajorVersion > 0 {
-		return v.JavaVersion.MajorVersion
+		c.Minimum = v.JavaVersion.MajorVersion
+	} else {
+		ver := strings.TrimSpace(v.ID)
+		if ver == "" {
+			ver = rootID
+		}
+		c.Minimum = java.RequiredMajorForGameVersion(ver)
 	}
-	ver := strings.TrimSpace(v.ID)
-	if ver == "" {
-		ver = id
+	if usesLegacyLaunchWrapper(v, rootID) && c.Minimum <= 8 {
+		c.Maximum = 8
 	}
-	return java.RequiredMajorForGameVersion(ver)
+	return c
+}
+
+// usesLegacyLaunchWrapper 判断版本是否用 LaunchWrapper 1.13 之前的版本启动（1.12 及
+// 更早的 Forge / OptiFine 与部分整合包）：这种版本只能运行在 Java 8 及以下。
+func usesLegacyLaunchWrapper(v versionJSON, rootID string) bool {
+	if strings.TrimSpace(v.MainClass) != launchWrapperMain {
+		return false
+	}
+	if java.GameVersionAtLeast(rootID, "1.13") {
+		return false
+	}
+	for _, lib := range v.Libraries {
+		_, artifact := mavenGroupArtifact(lib.Name)
+		if artifact != "launchwrapper" {
+			continue
+		}
+		version := mavenVersionOf(lib.Name)
+		if version != "" && java.CompareVersions(version, "1.13") < 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// mavenVersionOf 取出 Maven 坐标里的版本（group:artifact:version[:classifier]）。
+func mavenVersionOf(name string) string {
+	name = strings.TrimSpace(name)
+	if at := strings.LastIndex(name, "@"); at >= 0 {
+		name = name[:at]
+	}
+	parts := strings.Split(name, ":")
+	if len(parts) < 3 {
+		return ""
+	}
+	return strings.TrimSpace(parts[2])
 }
 
 // resolveClientJar 决定客户端 jar 的路径。

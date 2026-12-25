@@ -480,3 +480,158 @@ func TestAvatarFallsBackToStaleCache(t *testing.T) {
 		t.Error("没有缓存时应当返回错误")
 	}
 }
+
+// TestAccountTextureReturnsRawSkinAndCachesByURL 检查皮肤原图按纹理地址哈希缓存。
+func TestAccountTextureReturnsRawSkinAndCachesByURL(t *testing.T) {
+	skin := skinPNG(t, 64, 64, func(img *image.NRGBA) {
+		fillRect(img, 8, 8, 16, 16, color.NRGBA{R: 255, A: 255})
+	})
+	stub := newAvatarStub(t, skin)
+	skinDir := filepath.Join(t.TempDir(), "skins")
+	client := stub.client("", nil)
+	client.SkinCacheDir = skinDir
+
+	texture, err := client.AccountTexture(context.Background(), microsoftAccount())
+	if err != nil {
+		t.Fatalf("AccountTexture 失败: %v", err)
+	}
+	if !bytes.Equal(texture.Data, skin) {
+		t.Error("返回的皮肤字节应与假皮肤一致")
+	}
+	if texture.Model != "" {
+		t.Errorf("档案里的 textures 没写 metadata.model 时模型应为空，实际 %q", texture.Model)
+	}
+
+	// 缓存落在 <SkinCacheDir>/<哈希前两位>/<哈希>（哈希取自皮肤地址最后一段）。
+	wantPath := filepath.Join(skinDir, "al", "alex")
+	if _, err := os.Stat(wantPath); err != nil {
+		t.Errorf("皮肤缓存应写到 %q: %v", wantPath, err)
+	}
+
+	// 第二次取皮肤不该再下载（档案仍要查一次以拿到最新皮肤地址）。
+	if _, err := client.AccountTexture(context.Background(), microsoftAccount()); err != nil {
+		t.Fatalf("AccountTexture 失败: %v", err)
+	}
+	if profile, skinHits := stub.hits(); profile != 2 || skinHits != 1 {
+		t.Errorf("命中皮肤缓存时不该重复下载（档案 %d / 皮肤 %d）", profile, skinHits)
+	}
+}
+
+// TestAccountTextureReportsSlimModel 检查档案的 textures 属性里 metadata.model=slim 能被读出。
+func TestAccountTextureReportsSlimModel(t *testing.T) {
+	skin := skinPNG(t, 64, 64, nil)
+	stub := newAvatarStub(t, skin)
+	stub.mu.Lock()
+	stub.textures = texturesValueWithModel(stub.server.URL+"/skin/slim.png", "slim")
+	stub.mu.Unlock()
+
+	texture, err := stub.client("", nil).AccountTexture(context.Background(), microsoftAccount())
+	if err != nil {
+		t.Fatalf("AccountTexture 失败: %v", err)
+	}
+	if texture.Model != "slim" {
+		t.Errorf("Model = %q，期望 slim", texture.Model)
+	}
+}
+
+// texturesValueWithModel 生成带 metadata.model 的 textures 属性值。
+func texturesValueWithModel(skinURL, model string) string {
+	payload := map[string]any{
+		"textures": map[string]any{
+			"SKIN": map[string]any{
+				"url":      skinURL,
+				"metadata": map[string]any{"model": model},
+			},
+		},
+	}
+	data, _ := json.Marshal(payload)
+	return base64.StdEncoding.EncodeToString(data)
+}
+
+// TestDefaultSkinIsStablePerUUID 检查同一个 UUID 每次拿到的默认皮肤与模型都相同。
+func TestDefaultSkinIsStablePerUUID(t *testing.T) {
+	first, err := DefaultSkin(testUUID)
+	if err != nil {
+		t.Fatalf("DefaultSkin 失败: %v", err)
+	}
+	second, err := DefaultSkin(testUUID)
+	if err != nil {
+		t.Fatalf("DefaultSkin 失败: %v", err)
+	}
+	if !bytes.Equal(first.Data, second.Data) || first.Model != second.Model {
+		t.Error("同一 UUID 的默认皮肤应稳定不变")
+	}
+	if first.Model != "slim" && first.Model != "wide" {
+		t.Errorf("默认皮肤模型 = %q，期望 slim 或 wide", first.Model)
+	}
+	if _, err := decodeSkin(first.Data); err != nil {
+		t.Errorf("默认皮肤应当是合法的 64×64 皮肤: %v", err)
+	}
+
+	// 不同 UUID 至少不能全部落到同一个默认皮肤上（9 个默认皮肤 × 2 种模型）。
+	models := map[string]bool{}
+	datas := map[string]bool{}
+	for i := 0; i < 32; i++ {
+		uuid := auth.OfflineUUID(string(rune('a'+i%26)) + "player")
+		texture, err := DefaultSkin(uuid)
+		if err != nil {
+			t.Fatalf("DefaultSkin 失败: %v", err)
+		}
+		models[texture.Model] = true
+		datas[string(texture.Data)] = true
+	}
+	if len(models) < 2 {
+		t.Error("不同 UUID 应当覆盖 slim 与 wide 两种默认皮肤模型")
+	}
+	if len(datas) < 4 {
+		t.Errorf("不同 UUID 应当覆盖多个默认皮肤（实际只出现 %d 种）", len(datas))
+	}
+}
+
+// TestDefaultAvatarIs64x64 检查默认头像能产出 64×64 PNG 且带不透明的脸部。
+func TestDefaultAvatarIs64x64(t *testing.T) {
+	data, err := DefaultAvatar(testUUID)
+	if err != nil {
+		t.Fatalf("DefaultAvatar 失败: %v", err)
+	}
+	out := decodeAvatar(t, data)
+	if got := out.NRGBAAt(32, 32); got.A != 0xff {
+		t.Errorf("默认头像中央像素应不透明，实际 %+v", got)
+	}
+}
+
+// TestAvatarForUUID 检查按 UUID 取头像走 Mojang 会话服务器。
+func TestAvatarForUUID(t *testing.T) {
+	skin := skinPNG(t, 64, 64, func(img *image.NRGBA) {
+		fillRect(img, 8, 8, 16, 16, color.NRGBA{G: 255, A: 255})
+	})
+	stub := newAvatarStub(t, skin)
+	client := stub.client("", nil)
+
+	data, err := client.AvatarForUUID(context.Background(), testUUID)
+	if err != nil {
+		t.Fatalf("AvatarForUUID 失败: %v", err)
+	}
+	out := decodeAvatar(t, data)
+	if got := out.NRGBAAt(32, 32); got.G != 255 {
+		t.Errorf("头像中央应为假皮肤的脸色，实际 %+v", got)
+	}
+	if _, err := client.AvatarForUUID(context.Background(), "not-a-uuid"); err == nil {
+		t.Error("非法 UUID 应当报错")
+	}
+}
+
+// TestUUIDSkinCachePathRejectsUnsafeHash 检查皮肤缓存路径不会越出缓存目录。
+func TestSkinCachePathRejectsUnsafeHash(t *testing.T) {
+	client := &Client{SkinCacheDir: t.TempDir()}
+	for _, raw := range []string{"", "https://example.com/", "https://example.com/skin/..", "https://example.com/skin/../evil"} {
+		path := client.skinCachePath(raw)
+		if path == "" {
+			continue
+		}
+		clean := filepath.Clean(client.SkinCacheDir)
+		if !strings.HasPrefix(filepath.Clean(path), clean+string(os.PathSeparator)) {
+			t.Errorf("皮肤缓存路径 %q 越出了缓存目录 %q", path, clean)
+		}
+	}
+}

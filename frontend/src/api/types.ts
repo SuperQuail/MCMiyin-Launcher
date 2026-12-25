@@ -766,6 +766,8 @@ export function normalizeInstanceDetail(raw: unknown): InstanceDetail {
       last_played: instance.last_played,
       java_major: instance.java_major,
       optifine: instance.optifine ? String(instance.optifine) : undefined,
+      loader_version: instance.loader_version ? String(instance.loader_version) : undefined,
+      modpack: instance.modpack === true ? true : undefined,
     },
     java_major: nonNegativeInt(value.java_major),
     java_requirement_major: nonNegativeInt(value.java_requirement_major),
@@ -1030,6 +1032,24 @@ export interface DownloadTask {
   created_at: number;
 }
 
+/** 下载缓存目录的信息（`GetDownloadCacheInfo` 的结果）。 */
+export interface DownloadCacheInfo {
+  /** 缓存目录的绝对路径。 */
+  dir: string;
+  size_bytes: number;
+  files: number;
+}
+
+/** 下载缓存信息归一化：缺失字段补 0。 */
+export function normalizeDownloadCacheInfo(raw: unknown): DownloadCacheInfo {
+  const value = (raw ?? {}) as Partial<DownloadCacheInfo>;
+  return {
+    dir: String(value.dir ?? ""),
+    size_bytes: nonNegativeInt(value.size_bytes),
+    files: nonNegativeInt(value.files),
+  };
+}
+
 /** 网络与更新通道设置。 */
 export interface NetworkSettings {
   proxy_mode: ProxyMode;
@@ -1090,6 +1110,10 @@ export interface Instance {
   java_major?: number;
   /** 与主加载器同时安装的 OptiFine 版本；可选，只用于展示。 */
   optifine?: string;
+  /** 主加载器的版本号（如 Forge 的 `47.2.0`）；后端未给出时缺省。 */
+  loader_version?: string;
+  /** 该实例是否由整合包导入生成；「更新整合包」只对这类实例可用。 */
+  modpack?: boolean;
 }
 
 /** 一个账号。 */
@@ -1280,6 +1304,92 @@ export function normalizeAuthlibLoginResult(raw: unknown): AuthlibLoginResult {
   };
 }
 
+/** 离线账号的皮肤来源（对齐 Go 侧 `auth.SkinSource*`）。 */
+export type OfflineSkinSource =
+  | "default"
+  | "steve"
+  | "alex"
+  | "local"
+  | "little_skin"
+  | "custom_skin_loader_api";
+
+/** 离线账号的皮肤设置（`SetOfflineSkin` 的请求体）。 */
+export interface OfflineSkin {
+  source: OfflineSkinSource;
+  /** `wide` / `slim`；空串表示交给皮肤站决定。 */
+  model?: string;
+  /** CustomSkinAPI 的服务地址（只有 `custom_skin_loader_api` 使用）。 */
+  csl_api?: string;
+  /** 本地皮肤图片路径（只有 `local` 使用）。 */
+  skin_path?: string;
+  cape_path?: string;
+}
+
+/** 皮肤模型：宽型或纤细。 */
+export type SkinModel = "wide" | "slim";
+
+/** 账号皮肤信息（`GetAccountSkin` 的结果，皮肤面板的预览用）。 */
+export interface AccountSkin {
+  model: string;
+  /** `sessionserver` / `local` / `little_skin` / `custom_skin_loader_api` / `default`。 */
+  source: string;
+  /** 皮肤原图 PNG 的 data URI；没有具体皮肤文件时为空串。 */
+  data_uri: string;
+  /** 是否是离线账号的自定义皮肤设置。 */
+  offline: boolean;
+}
+
+/** 账号皮肤信息归一化。 */
+export function normalizeAccountSkin(raw: unknown): AccountSkin {
+  const value = (raw ?? {}) as Partial<AccountSkin>;
+  return {
+    model: value.model === "slim" ? "slim" : "wide",
+    source: String(value.source ?? "default"),
+    data_uri: String(value.data_uri ?? ""),
+    offline: value.offline === true,
+  };
+}
+
+/** 离线皮肤来源的显示名。 */
+export function offlineSkinSourceLabel(source: string): string {
+  const keys: Record<string, MessageKey> = {
+    default: "api.skin.source.default",
+    steve: "api.skin.source.steve",
+    alex: "api.skin.source.alex",
+    local: "api.skin.source.local",
+    little_skin: "api.skin.source.littleSkin",
+    custom_skin_loader_api: "api.skin.source.customApi",
+  };
+  return keys[source] ? t(keys[source]) : source;
+}
+
+/** 离线皮肤来源的可选项（对齐 HMCL 离线账号皮肤面板）。 */
+export function offlineSkinSourceOptions(): { value: OfflineSkinSource; label: string }[] {
+  const order: OfflineSkinSource[] = [
+    "default",
+    "steve",
+    "alex",
+    "local",
+    "little_skin",
+    "custom_skin_loader_api",
+  ];
+  return order.map((source) => ({ value: source, label: offlineSkinSourceLabel(source) }));
+}
+
+/** 皮肤模型的可选项（上传皮肤时用）。 */
+export function skinModelOptions(): { value: string; label: string }[] {
+  return [
+    { value: "", label: t("api.skin.model.auto") },
+    { value: "wide", label: t("api.skin.model.wide") },
+    { value: "slim", label: t("api.skin.model.slim") },
+  ];
+}
+
+/** 皮肤模型归一化：只认 `wide` / `slim`，其余按宽型。 */
+export function normalizeSkinModel(raw: unknown): SkinModel {
+  return raw === "slim" ? "slim" : "wide";
+}
+
 /** 整合包格式。 */
 export type ModpackFormat = "mrpack" | "curseforge" | "multimc";
 
@@ -1334,6 +1444,8 @@ export interface ContentSearchRequest {
   offset: number;
   limit: number;
   sort: ContentSort;
+  /** 分类 / 标签筛选，取值来自 `ListContentCategories`；空串表示不限制。 */
+  category?: string;
 }
 
 /** 远程内容浏览器里的一个项目。 */
@@ -1389,6 +1501,110 @@ export function normalizeContentSearchResult(raw: unknown): ContentSearchResult 
     total: Number.isFinite(total) && total > 0 ? Math.round(total) : items.length,
     has_more: value.has_more === true,
   };
+}
+
+/** 一个筛选分类（`ListContentCategories` 的条目；CurseForge 有两级 `children`）。 */
+export interface ContentCategory {
+  id: string;
+  name: string;
+  kind: string;
+  children: ContentCategory[];
+}
+
+/** `ListContentCategories` 的请求。 */
+export interface ContentCategoriesRequest {
+  source: ContentSource;
+  kind: ContentKindRemote;
+}
+
+function normalizeContentCategory(raw: unknown): ContentCategory {
+  const value = (raw ?? {}) as Partial<ContentCategory>;
+  return {
+    id: String(value.id ?? ""),
+    name: String(value.name ?? ""),
+    kind: String(value.kind ?? ""),
+    children: Array.isArray(value.children)
+      ? value.children.map(normalizeContentCategory).filter((item) => item.id !== "")
+      : [],
+  };
+}
+
+/** 分类列表归一化：丢空 id 的条目。 */
+export function normalizeContentCategories(raw: unknown): ContentCategory[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.map(normalizeContentCategory).filter((item) => item.id !== "");
+}
+
+/** 项目详情（`GetContentProject` 的结果：项目信息 + 正文与支持的版本 / 加载器）。 */
+export interface ContentProjectDetail extends ContentProject {
+  /** 项目正文（Modrinth 的 markdown 说明）。 */
+  body: string;
+  game_versions: string[];
+  loaders: string[];
+}
+
+/** 项目详情归一化。 */
+export function normalizeContentProjectDetail(raw: unknown): ContentProjectDetail {
+  const value = (raw ?? {}) as Partial<ContentProjectDetail>;
+  const base = normalizeContentProject(value);
+  return {
+    ...base,
+    updated: String(value.updated ?? base.updated),
+    body: String(value.body ?? ""),
+    game_versions: Array.isArray(value.game_versions)
+      ? value.game_versions.map((item) => String(item ?? "")).filter(Boolean)
+      : [],
+    loaders: Array.isArray(value.loaders)
+      ? value.loaders.map((item) => String(item ?? "")).filter(Boolean)
+      : [],
+  };
+}
+
+/** 一个本地内容文件的可用更新（`CheckInstanceContentUpdates` 的条目）。 */
+export interface LocalFileUpdate {
+  file_name: string;
+  base_name: string;
+  /** 查到的来源：modrinth / curseforge；缺省按 modrinth 处理。 */
+  source?: string;
+  /** 本地文件对应的远程项目 id（CurseForge 更新安装时回填）。 */
+  current_project_id?: string;
+  current_version_id?: string;
+  current_version_name?: string;
+  /** 可更新的版本 id；没有更新时为空串。 */
+  new_version_id: string;
+  new_version_name: string;
+  /** 可更新版本的类型：`release` / `beta` / `alpha`。 */
+  new_version_type: string;
+  new_date_published: string;
+}
+
+/** 更新检查结果归一化：丢空 `file_name` 的条目。 */
+export function normalizeLocalFileUpdates(raw: unknown): LocalFileUpdate[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((item) => {
+      const value = (item ?? {}) as Partial<LocalFileUpdate>;
+      const fileName = String(value.file_name ?? "");
+      return {
+        file_name: fileName,
+        base_name: String(value.base_name ?? fileName),
+        source: value.source ? String(value.source) : undefined,
+        current_project_id: value.current_project_id
+          ? String(value.current_project_id)
+          : undefined,
+        current_version_id: value.current_version_id
+          ? String(value.current_version_id)
+          : undefined,
+        current_version_name: value.current_version_name
+          ? String(value.current_version_name)
+          : undefined,
+        new_version_id: String(value.new_version_id ?? ""),
+        new_version_name: String(value.new_version_name ?? ""),
+        new_version_type: String(value.new_version_type ?? "release"),
+        new_date_published: String(value.new_date_published ?? ""),
+      };
+    })
+    .filter((item) => item.file_name !== "");
 }
 
 /** `ListContentVersions` 的请求。 */
@@ -1507,6 +1723,27 @@ export interface LauncherApi {
    * 离线账号或读取失败时后端返回错误，调用方保留首字母兜底；非字符串结果归一化为空串。
    */
   getAccountAvatar(accountId: string): Promise<string>;
+  /**
+   * 读取账号头像，取不到时由后端返回按 UUID 选的默认头像（对齐 HMCL 的 `uuidFallback`）。
+   *
+   * 仍然失败时 reject，调用方保留首字母兜底。
+   */
+  getAccountAvatarOrFallback(accountId: string): Promise<string>;
+
+  /** 读取账号皮肤原图（皮肤面板的预览）。 */
+  getAccountSkin(accountId: string): Promise<AccountSkin>;
+  /** 设置离线账号的皮肤，返回更新后的账号。 */
+  setOfflineSkin(accountId: string, skin: OfflineSkin): Promise<Account>;
+  /** 清除离线账号的自定义皮肤，返回更新后的账号。 */
+  clearOfflineSkin(accountId: string): Promise<Account>;
+  /** 把皮肤 PNG 上传到账号所在服务器（微软 / 外置账号）。 */
+  uploadAccountSkin(accountId: string, skinPath: string, model: string): Promise<void>;
+  /** 该账号能否上传皮肤（离线账号不能）。 */
+  canUploadAccountSkin(accountId: string): Promise<boolean>;
+  /** 打开文件选择框选择皮肤图片；用户取消返回空串。 */
+  pickSkinFile(): Promise<string>;
+  /** 刷新账号的访问令牌并保存（离线账号报错）。 */
+  refreshAccount(accountId: string): Promise<Account>;
 
   /**
    * 开始微软登录：`browser` 返回授权页地址，`device` 返回用户码与二维码内容。
@@ -1555,10 +1792,27 @@ export interface LauncherApi {
 
   /** 搜索远程内容（模组 / 资源包 / 光影 / 世界 / 整合包）。 */
   searchContent(request: ContentSearchRequest): Promise<ContentSearchResult>;
+  /** 读取某个来源某个内容类型的筛选分类（两级的来源会带 `children`）。 */
+  listContentCategories(request: ContentCategoriesRequest): Promise<ContentCategory[]>;
+  /** 查询一个远程项目的详情（正文与支持的版本 / 加载器）。 */
+  getContentProject(source: string, kind: string, projectId: string): Promise<ContentProjectDetail>;
   /** 读取某个远程项目的可安装版本。 */
   listContentVersions(request: ContentVersionRequest): Promise<ContentVersion[]>;
   /** 把某个远程版本安装到指定实例。 */
   installContent(request: InstallContentRequest): Promise<void>;
+  /**
+   * 检查实例内容目录里的本地文件有没有可用更新。
+   *
+   * `kind` 与 `ListInstanceContent` 的字段同名（`mods` / `resourcepacks` / `shaderpacks`）；
+   * `releaseOnly` 只看正式版。返回的条目都带可更新的版本 id。
+   */
+  checkInstanceContentUpdates(
+    instanceId: string,
+    kind: string,
+    releaseOnly: boolean,
+  ): Promise<LocalFileUpdate[]>;
+  /** 打开或关闭远程内容的国内镜像。 */
+  setContentMirrors(enabled: boolean): Promise<void>;
 
   /** 可安装的原版游戏版本清单。 */
   listGameVersions(): Promise<GameManifest>;
@@ -1677,6 +1931,19 @@ export interface LauncherApi {
   redownloadDownload(id: string): Promise<void>;
   cancelDownload(id: string): Promise<void>;
   removeDownload(id: string): Promise<void>;
+
+  /** 下载缓存目录的路径、占用与文件数。 */
+  getDownloadCacheInfo(): Promise<DownloadCacheInfo>;
+  /** 清空下载缓存。 */
+  clearDownloadCache(): Promise<void>;
+  /** 在系统文件管理器里打开数据目录。 */
+  openDataDir(): Promise<void>;
+  /** 在系统文件管理器里打开日志目录。 */
+  openLogsDir(): Promise<void>;
+  /** 导出启动器日志（弹保存对话框），返回保存路径；用户取消返回空串。 */
+  exportLauncherLog(): Promise<string>;
+  /** 把一段文本导出到用户选择的文件，返回保存路径；用户取消返回空串。 */
+  exportTextFile(content: string, suggestedName: string): Promise<string>;
 
   /** 订阅更新日志；返回退订函数。 */
   onUpdateLog(handler: (message: string) => void): () => void;

@@ -71,9 +71,12 @@ type Options struct {
 	UseMirrors bool
 	// Loader 是加载器元数据客户端；nil 时使用直连官方源的默认客户端。
 	Loader *modloader.Client
-	// JavaPath 是用户指定的 java 可执行文件，运行 Forge / NeoForge 安装器时使用；
-	// 空表示按版本要求自动探测。
+	// JavaPath 是用户指定的 java 可执行文件，运行 Forge / NeoForge / OptiFine 安装器时
+	// 使用；空表示按版本要求自动探测。
 	JavaPath string
+	// JavaDirs 是自动探测 Java 时额外扫描的目录（启动器托管的 Java 目录与游戏目录下的
+	// runtime）；JavaPath 非空时不使用。
+	JavaDirs []string
 	// JavaFor 选择运行安装器所需的 Java；nil 时按版本要求自动探测。
 	JavaFor func(requiredMajor int) (string, error)
 	// RunInstaller 运行 Forge / NeoForge 安装器；nil 时执行

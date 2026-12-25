@@ -3,10 +3,12 @@ import { useState } from "react";
 import { MIYIN } from "../../api/art";
 import { useAccountAvatars } from "../../api/useAccountAvatars";
 import type { Account } from "../../api/types";
+import { copyText } from "../../app/clipboard";
 import { accountTypeTag } from "../../app/Sidebar";
 import { useI18n } from "../../i18n";
 import { useAppState } from "../../state/AppState";
 import { Button, Field, Sheet } from "../../ui";
+import { AccountSkinSheet } from "./AccountSkinSheet";
 import { AuthlibLoginSheet } from "./AuthlibLoginSheet";
 import { MicrosoftLoginSheet } from "./MicrosoftLoginSheet";
 import "./accounts.css";
@@ -27,9 +29,13 @@ export function AccountsView() {
   const [pendingDelete, setPendingDelete] = useState<Account | null>(null);
   const [busy, setBusy] = useState(false);
   const [login, setLogin] = useState<LoginSheet>(null);
+  /** 正在查看皮肤的账号。 */
+  const [skinAccount, setSkinAccount] = useState<Account | null>(null);
+  /** 换过皮肤后头像缓存作废：自增触发重新拉取。 */
+  const [avatarReset, setAvatarReset] = useState(0);
 
   /** 账号 id → 头像 data URL；缺失时渲染首字母。 */
-  const avatars = useAccountAvatars(app.accounts);
+  const avatars = useAccountAvatars(app.accounts, avatarReset);
 
   const trimmed = name.trim();
   const duplicated = app.accounts.some(
@@ -49,6 +55,12 @@ export function AccountsView() {
     await app.addOfflineAccount(trimmed);
     setBusy(false);
     setName("");
+  }
+
+  /** 复制账号 UUID（对齐 HMCL `account.copy_uuid`）。 */
+  async function copyUuid(account: Account): Promise<void> {
+    const ok = await copyText(account.uuid);
+    app.notify(ok ? "success" : "error", t(ok ? "accounts.uuidCopied" : "notify.copyFailed"));
   }
 
   return (
@@ -131,6 +143,17 @@ export function AccountsView() {
                   >
                     {selected ? t("accounts.selected") : t("accounts.switch")}
                   </Button>
+                  <Button variant="text" onClick={() => setSkinAccount(account)}>
+                    {t("accounts.skin")}
+                  </Button>
+                  {account.type !== "offline" && (
+                    <Button variant="text" onClick={() => void app.refreshAccount(account.id)}>
+                      {t("accounts.refresh")}
+                    </Button>
+                  )}
+                  <Button variant="text" onClick={() => void copyUuid(account)}>
+                    {t("accounts.copyUuid")}
+                  </Button>
                   <Button variant="danger" onClick={() => setPendingDelete(account)}>
                     {t("common.delete")}
                   </Button>
@@ -139,6 +162,14 @@ export function AccountsView() {
             );
           })}
         </ul>
+      )}
+
+      {skinAccount && (
+        <AccountSkinSheet
+          account={skinAccount}
+          onClose={() => setSkinAccount(null)}
+          onChanged={() => setAvatarReset((value) => value + 1)}
+        />
       )}
 
       {login === "microsoft" && <MicrosoftLoginSheet onClose={() => setLogin(null)} />}

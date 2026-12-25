@@ -1968,3 +1968,185 @@ describe("游戏目录输入与系统内存归一化", () => {
     });
   });
 });
+
+describe("演示后端：账号皮肤与刷新", () => {
+  it("离线账号默认没有皮肤图片，设置后能读回并清除", async () => {
+    const api = createDemoApi();
+    const before = await api.getAccountSkin("offline:miyin");
+    expect(before).toMatchObject({ source: "default", data_uri: "", offline: true });
+
+    await api.setOfflineSkin("offline:miyin", { source: "alex", model: "slim" });
+    const after = await api.getAccountSkin("offline:miyin");
+    expect(after.source).toBe("alex");
+    expect(after.model).toBe("slim");
+    expect(after.data_uri.startsWith("data:image/")).toBe(true);
+
+    await api.clearOfflineSkin("offline:miyin");
+    expect((await api.getAccountSkin("offline:miyin")).source).toBe("default");
+  });
+
+  it("离线皮肤参数校验：本地图片与 CustomSkinAPI 的必填项", async () => {
+    const api = createDemoApi();
+    await expect(api.setOfflineSkin("offline:miyin", { source: "local" })).rejects.toThrow();
+    await expect(
+      api.setOfflineSkin("offline:miyin", { source: "custom_skin_loader_api" }),
+    ).rejects.toThrow();
+    await expect(
+      api.setOfflineSkin("offline:miyin", {
+        source: "custom_skin_loader_api",
+        csl_api: "https://example.com/api",
+      }),
+    ).resolves.toMatchObject({ id: "offline:miyin" });
+  });
+
+  it("皮肤上传只对非离线账号可用", async () => {
+    const api = createDemoApi();
+    expect(await api.canUploadAccountSkin("offline:miyin")).toBe(false);
+    await expect(api.uploadAccountSkin("offline:miyin", "C:/skin.png", "")).rejects.toThrow();
+  });
+
+  it("演示文件选择框返回固定皮肤路径", async () => {
+    const api = createDemoApi();
+    expect((await api.pickSkinFile()).endsWith("skin.png")).toBe(true);
+  });
+
+  it("离线账号刷新会报错，未知账号读取头像会报错", async () => {
+    const api = createDemoApi();
+    await expect(api.refreshAccount("offline:miyin")).rejects.toThrow();
+    await expect(api.getAccountAvatarOrFallback("offline:missing")).rejects.toThrow();
+    expect((await api.getAccountAvatarOrFallback("offline:miyin")).startsWith("data:image/")).toBe(true);
+  });
+});
+
+describe("演示后端：内容分类、项目详情与更新检查", () => {
+  it("分类来自该来源该类型的演示项目", async () => {
+    const api = createDemoApi();
+    const categories = await api.listContentCategories({ source: "modrinth", kind: "mod" });
+    expect(categories.length).toBeGreaterThan(0);
+    expect(categories.every((item) => item.id !== "" && item.children.length === 0)).toBe(true);
+    expect(await api.listContentCategories({ source: "modrinth", kind: "world" })).toEqual([]);
+  });
+
+  it("按分类过滤搜索结果", async () => {
+    const api = createDemoApi();
+    const all = await api.searchContent({
+      source: "modrinth",
+      kind: "mod",
+      query: "",
+      game_version: "",
+      loader: "",
+      offset: 0,
+      limit: 20,
+      sort: "relevance",
+    });
+    const target = all.items[0];
+    const filtered = await api.searchContent({
+      source: "modrinth",
+      kind: "mod",
+      query: "",
+      game_version: "",
+      loader: "",
+      offset: 0,
+      limit: 20,
+      sort: "relevance",
+      category: target.categories[0],
+    });
+    expect(filtered.items.length).toBeGreaterThan(0);
+    expect(filtered.items.every((item) => item.categories.includes(target.categories[0]))).toBe(
+      true,
+    );
+  });
+
+  it("项目详情带正文与支持的版本", async () => {
+    const api = createDemoApi();
+    const detail = await api.getContentProject("modrinth", "mod", "sodium");
+    expect(detail.title).toBe("Sodium");
+    expect(detail.body).toContain(detail.description);
+    expect(detail.game_versions.length).toBeGreaterThan(0);
+    await expect(api.getContentProject("modrinth", "mod", "missing")).rejects.toThrow();
+  });
+
+  it("检查更新返回一条可更新版本，安装后替换本地内容", async () => {
+    const api = createDemoApi();
+    const updates = await api.checkInstanceContentUpdates("1.20.1-fabric", "mods", false);
+    expect(updates.length).toBe(1);
+    const update = updates[0];
+    expect(update.new_version_id).not.toBe("");
+
+    await api.installContent({
+      source: "modrinth",
+      kind: "mod",
+      project_id: "",
+      version_id: update.new_version_id,
+      instance_id: "1.20.1-fabric",
+    });
+
+    const content = await api.listInstanceContent("1.20.1-fabric");
+    expect(content.mods.some((item) => item.base_name === update.base_name)).toBe(true);
+  });
+
+  it("内容镜像切换与实例内容类型校验", async () => {
+    const api = createDemoApi();
+    await expect(api.setContentMirrors(true)).resolves.toBeUndefined();
+    await expect(
+      api.checkInstanceContentUpdates("1.20.1-fabric", "servers", false),
+    ).rejects.toThrow();
+  });
+});
+
+describe("演示后端：下载缓存与日志导出", () => {
+  it("读取缓存信息，清空后归零", async () => {
+    const api = createDemoApi();
+    const before = await api.getDownloadCacheInfo();
+    expect(before.files).toBeGreaterThan(0);
+    expect(before.size_bytes).toBeGreaterThan(0);
+    expect(before.dir.endsWith("cache")).toBe(true);
+
+    await api.clearDownloadCache();
+    const after = await api.getDownloadCacheInfo();
+    expect(after).toMatchObject({ files: 0, size_bytes: 0 });
+  });
+
+  it("导出启动器日志与任意文本文件都返回演示路径", async () => {
+    const api = createDemoApi();
+    expect((await api.exportLauncherLog()).endsWith("launcher.log")).toBe(true);
+    expect((await api.exportTextFile("hello", "crash-report.txt")).endsWith("crash-report.txt")).toBe(
+      true,
+    );
+  });
+
+  it("打开日志目录与数据目录不报错", async () => {
+    const api = createDemoApi();
+    await expect(api.openLogsDir()).resolves.toBeUndefined();
+    await expect(api.openDataDir()).resolves.toBeUndefined();
+  });
+});
+
+describe("演示后端：实例加载器版本与整合包标记", () => {
+  it("实例带加载器版本号，副标题写成 Forge: 47.3.0", async () => {
+    const api = createDemoApi();
+    const instances = await api.listInstances();
+    const forge = instances.find((item) => item.id === "1.19.2-forge");
+    expect(forge === undefined ? undefined : forge.loader_version).toBe("47.3.0");
+    expect(instanceSubtitle(forge!)).toBe("1.19.2, Forge: 47.3.0");
+  });
+
+  it("只有整合包导入的实例带 modpack 标记", async () => {
+    vi.useFakeTimers();
+    try {
+      const api = createDemoApi();
+      const before = await api.listInstances();
+      expect(before.every((item) => item.modpack !== true)).toBe(true);
+
+      await api.importModpack(DEMO_MODPACK_PATH, "pack-one");
+      await vi.advanceTimersByTimeAsync(5000);
+
+      const after = await api.listInstances();
+      expect(after.find((item) => item.id === "pack-one")?.modpack).toBe(true);
+      const detail = await api.getInstanceDetail("pack-one");
+      expect(detail.instance.modpack).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

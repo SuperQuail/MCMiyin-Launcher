@@ -170,6 +170,7 @@ func (m *Manager) Rename(id, newName string) error {
 
 // Duplicate 把实例复制为新实例 newName：整个实例目录递归复制（natives 与启动标记
 // 除外），复制后更新版本 JSON 的 id 与客户端 jar 名，实例独立设置一并复制。
+// 整合包标记不复制：副本没有对应的整合包导入记录，不按整合包实例处理。
 func (m *Manager) Duplicate(id, newName string) error {
 	id, err := m.checkID(id)
 	if err != nil {
@@ -462,7 +463,7 @@ func copyDir(src, dst string) error {
 	}
 	for _, entry := range entries {
 		name := entry.Name()
-		if name == nativesDirName || name == launchMarker {
+		if name == nativesDirName || name == launchMarker || name == game.ModpackMarkerFile {
 			continue
 		}
 		srcPath := filepath.Join(src, name)

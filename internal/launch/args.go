@@ -322,7 +322,27 @@ func buildArguments(c *argsContext) []string {
 		}
 	}
 
-	return args
+	// 11. 去掉当前 Java 不接受的参数（对齐 HMCL DefaultLauncher.getForbiddens）。
+	return removeForbiddenArgs(args, c.javaMajor)
+}
+
+// removeForbiddenArgs 去掉选中 Java 不接受的参数。
+//
+// Java 9 起移除了 `-Xincgc`，JVM 遇到它会以「Unrecognized VM option 'Xincgc'」直接
+// 退出；版本 JSON（老整合包）与用户参数里都可能写着它，这里统一删掉（对齐 HMCL
+// DefaultLauncher 的 forbiddens 表）。
+func removeForbiddenArgs(args []string, javaMajor int) []string {
+	if javaMajor < 9 {
+		return args
+	}
+	out := make([]string, 0, len(args))
+	for _, a := range args {
+		if a == "-Xincgc" {
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
 }
 
 // displayName 返回实例的展示名：优先版本 JSON 目录名之外的实例名，没有时用实例 id。
@@ -353,23 +373,89 @@ func appendLegacyPlatformArgs(args, jvmArgs []string, c *argsContext) []string {
 // appendQuickPlayArgs 在版本 JSON 没有生成快速进入参数时把它们补在游戏参数末尾。
 //
 // 现代版本（1.20 起）的版本 JSON 自带带特性的 --quickPlaySingleplayer /
-// --quickPlayMultiplayer，设置特性后已经出现在 gameArgs 里；老版本没有这段参数，
-// 这里直接追加。版本不支持快速进入时不追加（Prepare 会给出提示）。
+// --quickPlayMultiplayer，设置特性后已经出现在 gameArgs 里；版本 JSON 没有这段参数时
+// 在这里补。1.20 之前的版本没有快速进入参数，多人游戏退回 `--server` / `--port`
+// （对齐 HMCL DefaultLauncher：快速进入服务器在旧版本上用直接进服参数实现），
+// 快速进入存档在旧版本上不支持（Prepare 会给出提示）。
 func appendQuickPlayArgs(gameArgs []string, c *argsContext) []string {
-	if !c.quickPlaySupported || strings.TrimSpace(c.quickPlayType) == "" || strings.TrimSpace(c.quickPlayTarget) == "" {
+	kind := strings.TrimSpace(c.quickPlayType)
+	target := strings.TrimSpace(c.quickPlayTarget)
+	if kind == "" || target == "" {
 		return gameArgs
 	}
-	switch c.quickPlayType {
+	if !c.quickPlaySupported {
+		if kind != quickPlayMultiplayer {
+			return gameArgs
+		}
+		host, port, ok := splitServerAddress(target)
+		if !ok {
+			return gameArgs
+		}
+		if !containsArg(gameArgs, "--server") {
+			gameArgs = append(gameArgs, "--server", host)
+		}
+		if !containsArg(gameArgs, "--port") {
+			gameArgs = append(gameArgs, "--port", port)
+		}
+		return gameArgs
+	}
+	switch kind {
 	case quickPlaySingleplayer:
 		if !containsArg(gameArgs, "--quickPlaySingleplayer") {
-			gameArgs = append(gameArgs, "--quickPlaySingleplayer", strings.TrimSpace(c.quickPlayTarget))
+			gameArgs = append(gameArgs, "--quickPlaySingleplayer", target)
 		}
 	case quickPlayMultiplayer:
 		if !containsArg(gameArgs, "--quickPlayMultiplayer") {
-			gameArgs = append(gameArgs, "--quickPlayMultiplayer", strings.TrimSpace(c.quickPlayTarget))
+			gameArgs = append(gameArgs, "--quickPlayMultiplayer", target)
 		}
 	}
 	return gameArgs
+}
+
+// defaultServerPort 是服务器地址里没有写端口时的默认端口。
+const defaultServerPort = "25565"
+
+// splitServerAddress 把服务器地址拆成主机与端口（对齐 HMCL ServerAddress.parse 的用法）。
+//
+// 支持 `host`、`host:port`、`[::1]:port`；地址后面的查询参数与片段被忽略（老版本
+// 的 `--server` / `--port` 不接受它们）。主机为空或端口不是 1–65535 的数字时返回 false。
+func splitServerAddress(raw string) (host, port string, ok bool) {
+	addr := strings.TrimSpace(raw)
+	if idx := strings.IndexAny(addr, "?#"); idx >= 0 {
+		addr = strings.TrimSpace(addr[:idx])
+	}
+	if addr == "" {
+		return "", "", false
+	}
+	host, port = addr, defaultServerPort
+	if strings.HasPrefix(addr, "[") {
+		end := strings.Index(addr, "]")
+		if end < 0 {
+			return "", "", false
+		}
+		host = addr[1:end]
+		rest := addr[end+1:]
+		if rest != "" {
+			if !strings.HasPrefix(rest, ":") {
+				return "", "", false
+			}
+			port = rest[1:]
+		}
+	} else if idx := strings.LastIndex(addr, ":"); idx >= 0 {
+		host, port = addr[:idx], addr[idx+1:]
+	}
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return "", "", false
+	}
+	if port == "" {
+		port = defaultServerPort
+	}
+	n, err := strconv.Atoi(port)
+	if err != nil || n < 1 || n > 65535 {
+		return "", "", false
+	}
+	return host, strconv.Itoa(n), true
 }
 
 // appendTuningArgs 追加 HMCL 的 JVM 调优参数（对齐 DefaultLauncher 的优化组）。

@@ -21,15 +21,20 @@ import {
   javaPhaseLabel,
   normalizeGameManifest,
   type Account,
+  type AccountSkin,
   type AuthProfile,
   type AuthServer,
   type ContentItem,
   type ContentKind,
+  type ContentCategoriesRequest,
+  type ContentCategory,
   type ContentProject,
+  type ContentProjectDetail,
   type ContentSearchRequest,
   type ContentSearchResult,
   type ContentVersion,
   type ContentVersionRequest,
+  type DownloadCacheInfo,
   type DownloadTask,
   type GameManifest,
   type GameVersion,
@@ -54,6 +59,7 @@ import {
   type LaunchLogEvent,
   type LaunchProgress,
   type LoaderOption,
+  type LocalFileUpdate,
   type MicrosoftLogin,
   type MicrosoftLoginEvent,
   type MicrosoftLoginFlow,
@@ -61,6 +67,7 @@ import {
   type ModpackPreview,
   type NBTFileEntry,
   type NBTNode,
+  type OfflineSkin,
   type ReleaseInfo,
   type Settings,
   type Staged,
@@ -72,6 +79,17 @@ import {
 
 /** 演示用的当前版本号，低于演示中的发行版本，便于展示更新流程。 */
 export const DEMO_VERSION = "0.1.0";
+
+/** 「检查更新」给出的可更新版本 id 前缀（后面接本地文件的 `base_name`）。 */
+const DEMO_UPDATE_VERSION_PREFIX = "upd-";
+
+/** 演示项目详情里列出的支持游戏版本。 */
+const DEMO_CONTENT_GAME_VERSIONS = ["1.21.4", "1.20.1", "1.19.2"];
+
+/** 演示导出文件名：去掉路径分隔符与空白。 */
+function sanitizeDemoName(name: string): string {
+  return name.replace(/[\/:*?"<>|]/g, "").trim();
+}
 
 /**
  * 演示模式没有系统文件选择框，也没有 data URL 可用：
@@ -145,6 +163,7 @@ const DEMO_INSTANCES: Instance[] = [
     name: "1.20.1 · Miyin Survival",
     version: "1.20.1",
     loader: "fabric",
+    loader_version: "0.16.10",
     path: "C:\\Users\\demo\\AppData\\Roaming\\.minecraft\\versions\\1.20.1-fabric",
     last_played: "2026-12-20T20:11:00Z",
     java_major: 17,
@@ -154,6 +173,7 @@ const DEMO_INSTANCES: Instance[] = [
     name: "1.19.2 · Twilight Forest",
     version: "1.19.2",
     loader: "forge",
+    loader_version: "47.3.0",
     path: "C:\\Users\\demo\\AppData\\Roaming\\.minecraft\\versions\\1.19.2-forge",
     last_played: "2026-12-11T21:30:00Z",
     java_major: 17,
@@ -163,6 +183,7 @@ const DEMO_INSTANCES: Instance[] = [
     name: "1.21 · Create",
     version: "1.21",
     loader: "neoforge",
+    loader_version: "21.1.80",
     path: "C:\\Users\\demo\\AppData\\Roaming\\.minecraft\\versions\\1.21-neoforge",
     java_major: 21,
   },
@@ -974,11 +995,32 @@ export function createDemoApi(): LauncherApi {
   const modpackInstances = new Set<string>();
   /** NBT 文件内容（按 `实例 id|相对路径` 记）；写回后覆盖这里。 */
   const nbtStore = new Map<string, NBTNode>();
+  /** 离线账号的皮肤设置（按账号 id 记）。 */
+  const offlineSkins = new Map<string, OfflineSkin>();
+  /** 下载缓存的大小与文件数（清空后归零）。 */
+  let downloadCacheBytes = 12 * 1024 * 1024;
+  let downloadCacheFiles = 42;
 
   function demoInstance(id: string): Instance {
     const found = instances.find((item) => item.id === id);
     if (!found) throw new Error(t("demo.error.instanceMissing", { id }));
     return found;
+  }
+
+  function demoAccount(id: string): Account {
+    const found = accounts.find((item) => item.id === id);
+    if (!found) throw new Error(t("demo.error.accountMissing"));
+    return found;
+  }
+
+  /** 给由整合包导入的实例带上 `modpack` 标记。 */
+  function withModpack(instance: Instance): Instance {
+    return modpackInstances.has(instance.id) ? { ...instance, modpack: true } : instance;
+  }
+
+  /** 演示里没有真实皮肤文件：按种子生成一张预览图（data URI）。 */
+  function demoSkinDataUri(seed: string): string {
+    return demoAvatar(seed);
   }
 
   /** 演示里实例已安装的加载器：非原版实例按加载器默认版本生成一条，装了 OptiFine 时再补一条。 */
@@ -1014,6 +1056,28 @@ export function createDemoApi(): LauncherApi {
     const field = CONTENT_FIELD[kind];
     if (!field) throw new Error(t("demo.error.contentKind", { kind }));
     return contentOf(id)[field];
+  }
+
+  /** 「检查更新」的安装：把同名的旧文件换成新版本（演示里只改名称与修改时间）。 */
+  async function updateDemoContent(instance: Instance, request: InstallContentRequest): Promise<void> {
+    await delay(DEMO_INSTALL_CONTENT_MS);
+    const base = request.version_id.slice(DEMO_UPDATE_VERSION_PREFIX.length);
+    const content = contentOf(instance.id);
+    const lists: ContentItem[][] = [content.mods, content.resource_packs, content.shader_packs];
+    const list = lists.find((items) => items.some((item) => item.base_name === base));
+    const existing = list?.find((item) => item.base_name === base);
+    if (!existing) throw new Error(t("demo.error.contentMissing", { name: base }));
+    const updated: ContentItem = {
+      ...existing,
+      name: t("demo.content.updatedName", { name: existing.name, version: "2.2.0" }),
+      modified: new Date().toISOString(),
+    };
+    const replace = (items: ContentItem[]): ContentItem[] =>
+      items.map((item) => (item === existing ? updated : item));
+    content.mods = replace(content.mods);
+    content.resource_packs = replace(content.resource_packs);
+    content.shader_packs = replace(content.shader_packs);
+    emitLog(t("demo.log.contentUpdated", { name: updated.name }));
   }
 
   // ---------- Java 运行时：下载模拟与手动添加 ----------
@@ -1753,7 +1817,7 @@ export function createDemoApi(): LauncherApi {
       const valid = instances.some((item) => item.id === selected);
       const nextSelected = valid ? selected : (instances[0]?.id ?? "");
       if (nextSelected !== selected) settings = { ...settings, selected_instance: nextSelected };
-      return instances.map((item) => localizeInstance(item));
+      return instances.map((item) => withModpack(localizeInstance(item)));
     },
 
     async listAccounts() {
@@ -1796,6 +1860,88 @@ export function createDemoApi(): LauncherApi {
       const account = accounts.find((item) => item.id === id);
       if (!account) throw new Error(t("demo.error.accountMissing"));
       return demoAvatar(account.id);
+    },
+
+    async getAccountAvatarOrFallback(id) {
+      const account = demoAccount(id);
+      return demoAvatar(account.id);
+    },
+
+    async getAccountSkin(id): Promise<AccountSkin> {
+      const account = demoAccount(id);
+      if (account.type !== "offline") {
+        return {
+          model: "wide",
+          source: "sessionserver",
+          data_uri: demoSkinDataUri(account.id),
+          offline: false,
+        };
+      }
+      const skin = offlineSkins.get(account.id);
+      if (!skin || skin.source === "default") {
+        return { model: "wide", source: "default", data_uri: "", offline: true };
+      }
+      return {
+        model: skin.model === "slim" ? "slim" : "wide",
+        source: skin.source,
+        data_uri: demoSkinDataUri(account.id + ":" + skin.source),
+        offline: true,
+      };
+    },
+
+    async setOfflineSkin(id, skin): Promise<Account> {
+      const account = demoAccount(id);
+      if (account.type !== "offline") throw new Error(t("demo.error.offlineOnly"));
+      const source = skin.source;
+      if (source === "local" && !String(skin.skin_path ?? "").trim()) {
+        throw new Error(t("demo.error.skinPathMissing"));
+      }
+      if (source === "custom_skin_loader_api" && !String(skin.csl_api ?? "").trim()) {
+        throw new Error(t("demo.error.cslApiMissing"));
+      }
+      const normalized: OfflineSkin = {
+        source,
+        model: skin.model === "slim" ? "slim" : skin.model === "wide" ? "wide" : "",
+        ...(source === "custom_skin_loader_api"
+          ? { csl_api: String(skin.csl_api ?? "").trim() }
+          : {}),
+        ...(source === "local" ? { skin_path: String(skin.skin_path ?? "").trim() } : {}),
+      };
+      offlineSkins.set(account.id, normalized);
+      emitLog(t("demo.log.skinUpdated", { name: account.name }));
+      return { ...account, selected: isSelected(account) };
+    },
+
+    async clearOfflineSkin(id): Promise<Account> {
+      const account = demoAccount(id);
+      if (account.type !== "offline") throw new Error(t("demo.error.offlineOnly"));
+      offlineSkins.delete(account.id);
+      emitLog(t("demo.log.skinCleared", { name: account.name }));
+      return { ...account, selected: isSelected(account) };
+    },
+
+    async uploadAccountSkin(id, skinPath, model) {
+      const account = demoAccount(id);
+      if (account.type === "offline") throw new Error(t("demo.error.skinUploadOffline"));
+      if (!String(skinPath ?? "").trim()) throw new Error(t("demo.error.skinFileMissing"));
+      emitLog(t("demo.log.skinUploaded", { path: skinPath }));
+      void model;
+    },
+
+    async canUploadAccountSkin(id): Promise<boolean> {
+      const account = demoAccount(id);
+      return account.type !== "offline";
+    },
+
+    async pickSkinFile(): Promise<string> {
+      return "C:\\Users\\demo\\Pictures\\skin.png";
+    },
+
+    async refreshAccount(id): Promise<Account> {
+      const account = demoAccount(id);
+      if (account.type === "offline") throw new Error(t("demo.error.refreshOffline"));
+      emitLog(t("demo.log.accountRefreshed", { name: account.name }));
+      return { ...account, selected: isSelected(account) };
     },
 
     async startMicrosoftLogin(flow: MicrosoftLoginFlow): Promise<MicrosoftLogin> {
@@ -1947,6 +2093,8 @@ export function createDemoApi(): LauncherApi {
       const needle = request.query.trim().toLowerCase();
       const matched = demoContentProjects().filter((item) => {
         if (item.source !== request.source || item.kind !== request.kind) return false;
+        const category = String(request.category ?? "").trim();
+        if (category && !item.categories.includes(category)) return false;
         if (!needle) return true;
         return [item.title, item.slug, item.description, item.author].some((field) =>
           field.toLowerCase().includes(needle),
@@ -1974,9 +2122,14 @@ export function createDemoApi(): LauncherApi {
 
     async installContent(request: InstallContentRequest): Promise<void> {
       const instance = demoInstance(request.instance_id);
+      if (!request.version_id) throw new Error(t("demo.error.versionMissing"));
+      // 「检查更新」给出的版本 id 形如 upd-<文件名>：按替换本地文件处理
+      if (request.version_id.startsWith(DEMO_UPDATE_VERSION_PREFIX)) {
+        await updateDemoContent(instance, request);
+        return;
+      }
       const project = demoContentProjects().find((item) => item.id === request.project_id);
       if (!project) throw new Error(t("demo.error.contentMissing", { name: request.project_id }));
-      if (!request.version_id) throw new Error(t("demo.error.versionMissing"));
       await delay(DEMO_INSTALL_CONTENT_MS);
       const extension = request.kind === "mod" ? ".jar" : ".zip";
       const fileName = project.slug + "-" + request.version_id.split("-").pop() + extension;
@@ -1999,6 +2152,69 @@ export function createDemoApi(): LauncherApi {
           instance: localizeInstance(instance).name,
         }),
       );
+    },
+
+    async listContentCategories(request: ContentCategoriesRequest): Promise<ContentCategory[]> {
+      const seen = new Set<string>();
+      const out: ContentCategory[] = [];
+      for (const project of demoContentProjects()) {
+        if (project.source !== request.source || project.kind !== request.kind) continue;
+        for (const name of project.categories) {
+          if (seen.has(name)) continue;
+          seen.add(name);
+          out.push({ id: name, name, kind: request.kind, children: [] });
+        }
+      }
+      return out;
+    },
+
+    async getContentProject(
+      source: string,
+      kind: string,
+      projectId: string,
+    ): Promise<ContentProjectDetail> {
+      const project = demoContentProjects().find(
+        (item) => item.id === projectId && item.source === source && item.kind === kind,
+      );
+      if (!project) throw new Error(t("demo.error.contentMissing", { name: projectId }));
+      return {
+        ...project,
+        categories: [...project.categories],
+        body: project.description + "\n\n" + t("demo.content.body"),
+        game_versions: [...DEMO_CONTENT_GAME_VERSIONS],
+        loaders:
+          kind === "mod" ? ["fabric", "quilt", "forge", "neoforge"] : kind === "shader" ? ["iris", "optifine"] : [],
+      };
+    },
+
+    async checkInstanceContentUpdates(
+      instanceId: string,
+      kind: string,
+      releaseOnly: boolean,
+    ): Promise<LocalFileUpdate[]> {
+      demoInstance(instanceId);
+      const field = CONTENT_FIELD[kind];
+      if (!field) throw new Error(t("demo.error.contentKind", { kind }));
+      const items = contentOf(instanceId)[field];
+      const first = items.find((item) => item.enabled) ?? items[0];
+      if (!first) return [];
+      const current = "2.0";
+      const next = releaseOnly ? "2.1.0" : "2.2.0";
+      return [
+        {
+          file_name: first.file_name,
+          base_name: first.base_name,
+          current_version_name: current,
+          new_version_id: DEMO_UPDATE_VERSION_PREFIX + first.base_name,
+          new_version_name: next,
+          new_version_type: "release",
+          new_date_published: "2026-12-01T00:00:00Z",
+        },
+      ];
+    },
+
+    async setContentMirrors(_enabled: boolean) {
+      emitLog(t("demo.log.contentMirrors"));
     },
 
     async listGameVersions(): Promise<GameManifest> {
@@ -2154,7 +2370,7 @@ export function createDemoApi(): LauncherApi {
       const instance = demoInstance(id);
       const content = contentOf(id);
       return {
-        instance: localizeInstance(instance),
+        instance: withModpack(localizeInstance(instance)),
         java_major: instance.java_major ?? 17,
         java_requirement_major: 17,
         settings: { ...(instanceSettingsStore.get(id) ?? demoInstanceSettings()) },
@@ -2486,6 +2702,41 @@ export function createDemoApi(): LauncherApi {
       const entry = findDownload(id);
       stopDownloadTimer(entry);
       downloads = downloads.filter((item) => item.task.id !== id);
+    },
+
+    async getDownloadCacheInfo(): Promise<DownloadCacheInfo> {
+      return {
+        dir: demoGameDir() + "\\cache",
+        size_bytes: downloadCacheBytes,
+        files: downloadCacheFiles,
+      };
+    },
+
+    async clearDownloadCache() {
+      downloadCacheBytes = 0;
+      downloadCacheFiles = 0;
+      emitLog(t("demo.log.cacheCleared"));
+    },
+
+    async openDataDir() {
+      emitLog(t("demo.log.openFolder", { path: demoGameDir() }));
+    },
+
+    async openLogsDir() {
+      emitLog(t("demo.log.openFolder", { path: demoGameDir() + "\\logs" }));
+    },
+
+    async exportLauncherLog(): Promise<string> {
+      const path = demoGameDir() + "\\logs\\launcher.log";
+      emitLog(t("demo.log.scriptExported", { path }));
+      return path;
+    },
+
+    async exportTextFile(_content: string, suggestedName: string): Promise<string> {
+      const name = sanitizeDemoName(suggestedName) || "export.log";
+      const path = demoGameDir() + "\\logs\\" + name;
+      emitLog(t("demo.log.scriptExported", { path }));
+      return path;
     },
 
     onUpdateLog(handler) {

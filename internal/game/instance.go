@@ -34,6 +34,10 @@ const (
 // iconFileName 是实例图标文件名（放在实例目录里）。
 const iconFileName = "icon.png"
 
+// ModpackMarkerFile 是整合包导入标记文件名（放在实例目录里）。
+// 整合包导入或更新时写入，实例扫描据此判断实例来自整合包。
+const ModpackMarkerFile = ".miyin-modpack.json"
+
 // jarExt 是客户端 jar / 模组的扩展名。
 const jarExt = ".jar"
 
@@ -53,6 +57,14 @@ type Instance struct {
 	// Loader 加载器："vanilla" | "forge" | "neoforge" | "fabric" | "quilt" |
 	// "optifine" | "cleanroom" | "legacyfabric"。
 	Loader string `json:"loader"`
+	// LoaderVersion 主加载器的版本号（如 Forge 的 "47.2.0"、Fabric 的 "0.15.11"）；
+	// 从版本链的库坐标解析，解析不出时退回版本 id，原版为空。
+	LoaderVersion string `json:"loader_version,omitempty"`
+	// OptiFine 与主加载器同时安装的 OptiFine 版本（如 "HD_U_G5"）；只装 OptiFine 的
+	// 实例 Loader 就是 optifine（版本号看 LoaderVersion），这里为空。
+	OptiFine string `json:"optifine,omitempty"`
+	// Modpack 是否由整合包导入：实例目录里存在 .miyin-modpack.json 标记文件。
+	Modpack bool `json:"modpack,omitempty"`
 	// Icon 实例目录里存在 icon.png 时为 "icon.png"，否则为空。
 	Icon string `json:"icon"`
 	// LastPlayed 最后游玩时间（RFC3339，UTC）：优先取实例目录里启动时写入的
@@ -165,14 +177,24 @@ func scanInstance(versionsDir, dirName string) (Instance, bool) {
 	// 沿 inheritsFrom 把整条继承链读出来：Version、Loader、JavaMajor 都要看它。
 	chain := collectChain(versionsDir, self)
 
+	loader := detectLoader(chainIDs(chain), chainLibraries(chain))
+	optiFine := detectOptiFineVersion(chain)
+	if loader == loaderOptiFine {
+		// 只装 OptiFine 时 Loader 本身就是 optifine（版本号在 LoaderVersion），
+		// OptiFine 字段只描述「与主加载器同时安装」的 OptiFine，避免重复展示。
+		optiFine = ""
+	}
 	inst := Instance{
-		ID:       dirName,
-		Name:     firstNonEmpty(strings.TrimSpace(self.ID), dirName),
-		Path:     dirPath,
-		Version:  firstNonEmpty(rootVersionID(chain), dirName),
-		Loader:   detectLoader(chainIDs(chain), chainLibraries(chain)),
-		ModCount: countJars(filepath.Join(dirPath, "mods")),
-		HasJar:   isRegularFile(filepath.Join(dirPath, dirName+jarExt)),
+		ID:            dirName,
+		Name:          firstNonEmpty(strings.TrimSpace(self.ID), dirName),
+		Path:          dirPath,
+		Version:       firstNonEmpty(rootVersionID(chain), dirName),
+		Loader:        loader,
+		LoaderVersion: detectLoaderVersion(loader, chain),
+		OptiFine:      optiFine,
+		Modpack:       isRegularFile(filepath.Join(dirPath, ModpackMarkerFile)),
+		ModCount:      countJars(filepath.Join(dirPath, "mods")),
+		HasJar:        isRegularFile(filepath.Join(dirPath, dirName+jarExt)),
 	}
 
 	if isRegularFile(filepath.Join(dirPath, iconFileName)) {
@@ -222,6 +244,10 @@ func findVersionJSON(dir, name string) (string, bool) {
 	found := ""
 	for _, entry := range entries {
 		if entry.IsDir() {
+			continue
+		}
+		// 以点开头的文件（.lastplayed、.miyin-modpack.json 等标记）不是版本 JSON。
+		if strings.HasPrefix(entry.Name(), ".") {
 			continue
 		}
 		if !strings.EqualFold(filepath.Ext(entry.Name()), ".json") {
@@ -396,6 +422,173 @@ func detectLoader(ids []string, libs []library) string {
 	default:
 		return loaderVanilla
 	}
+}
+
+// detectLoaderVersion 解析主加载器的版本号。
+//
+// 优先从版本链的库坐标里取（如 net.minecraftforge:forge:1.20.1-47.2.0 → 47.2.0、
+// net.fabricmc:fabric-loader:0.15.11 → 0.15.11），解析不出时退回版本 id 里
+// 常见的命名（如 1.20.4-neoforge-20.4.237）。原版或无法确定时返回空串。
+func detectLoaderVersion(loader string, chain []versionFile) string {
+	if loader == "" || loader == loaderVanilla {
+		return ""
+	}
+	mcVersion := strings.TrimSpace(rootVersionID(chain))
+	libs := chainLibraries(chain)
+	ids := chainIDs(chain)
+
+	switch loader {
+	case loaderNeoForge:
+		if v := libraryVersion(libs, "net.neoforged:neoforge:"); v != "" {
+			return stripGameVersionPrefix(v, mcVersion)
+		}
+		if v := libraryVersion(libs, "net.neoforged:forge:"); v != "" {
+			return stripGameVersionPrefix(v, mcVersion)
+		}
+		return idVersion(ids, "neoforge-", false)
+	case loaderForge:
+		if v := libraryVersion(libs, "net.minecraftforge:forge:"); v != "" {
+			return stripGameVersionPrefix(v, mcVersion)
+		}
+		if v := libraryVersion(libs, "net.minecraftforge:fmlloader:"); v != "" {
+			return stripGameVersionPrefix(v, mcVersion)
+		}
+		return idVersion(ids, "forge-", false)
+	case loaderFabric, loaderLegacyFabric:
+		if v := libraryVersion(libs, "net.fabricmc:fabric-loader:"); v != "" {
+			return v
+		}
+		return idVersion(ids, "fabric-loader-", true)
+	case loaderQuilt:
+		if v := libraryVersion(libs, "org.quiltmc:quilt-loader:"); v != "" {
+			return v
+		}
+		return idVersion(ids, "quilt-loader-", true)
+	case loaderOptiFine:
+		if v := optiFineLibraryVersion(libs, mcVersion); v != "" {
+			return v
+		}
+		return optiFineIDVersion(ids)
+	case loaderCleanroom:
+		if v := libraryVersion(libs, "com.cleanroommc:cleanroom-loader:"); v != "" {
+			return v
+		}
+		if v := libraryVersion(libs, "com.cleanroommc:cleanroom:"); v != "" {
+			return v
+		}
+		return idVersion(ids, "cleanroom-", false)
+	}
+	return ""
+}
+
+// detectOptiFineVersion 解析实例安装的 OptiFine 版本（如 HD_U_G5）。
+//
+// OptiFine 可以和原版或主加载器（Forge / NeoForge）同时安装，因此这里独立于主
+// 加载器判定：优先取库坐标 optifine:OptiFine:<游戏版本>_<版本>，其次取版本 id。
+func detectOptiFineVersion(chain []versionFile) string {
+	mcVersion := strings.TrimSpace(rootVersionID(chain))
+	libs := chainLibraries(chain)
+	if v := optiFineLibraryVersion(libs, mcVersion); v != "" {
+		return v
+	}
+	return optiFineIDVersion(chainIDs(chain))
+}
+
+// optiFineLibraryVersion 从库坐标里取 OptiFine 版本（去掉前面的游戏版本前缀）。
+func optiFineLibraryVersion(libs []library, mcVersion string) string {
+	v := libraryVersion(libs, "optifine:optifine:")
+	if v == "" {
+		return ""
+	}
+	return stripGameVersionPrefix(v, mcVersion)
+}
+
+// optiFineIDVersion 从版本 id 里取 OptiFine 版本（1.12.2-OptiFine_HD_U_G5 →
+// HD_U_G5）。两个标记都找不到时返回空串。
+func optiFineIDVersion(ids []string) string {
+	for _, marker := range []string{"optifine_", "optifine-"} {
+		if v := idVersion(ids, marker, false); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// libraryVersion 取库坐标里 group:artifact 与 prefix 匹配的那条库的版本段
+// （冒号分隔的第 3 段）；没有匹配的库时返回空串。
+func libraryVersion(libs []library, prefix string) string {
+	for _, lib := range libs {
+		name := strings.TrimSpace(lib.Name)
+		if !strings.HasPrefix(strings.ToLower(name), prefix) {
+			continue
+		}
+		parts := strings.Split(name, ":")
+		if len(parts) < 3 {
+			continue
+		}
+		if v := strings.TrimSpace(parts[2]); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// stripGameVersionPrefix 去掉加载器版本号前面的游戏版本前缀与后缀
+// （1.20.1-47.2.0 → 47.2.0、1.7.10-10.13.4.1614-1.7.10 → 10.13.4.1614、
+// 1.12.2_HD_U_G5 → HD_U_G5）。
+func stripGameVersionPrefix(version, mcVersion string) string {
+	v := strings.TrimSpace(version)
+	if v == "" || mcVersion == "" {
+		return v
+	}
+	for _, sep := range []string{"-", "_"} {
+		if prefix := mcVersion + sep; strings.HasPrefix(v, prefix) && len(v) > len(prefix) {
+			v = strings.TrimPrefix(v, prefix)
+			break
+		}
+	}
+	for _, sep := range []string{"-", "_"} {
+		if suffix := sep + mcVersion; strings.HasSuffix(v, suffix) && len(v) > len(suffix) {
+			v = strings.TrimSuffix(v, suffix)
+			break
+		}
+	}
+	return strings.TrimSpace(v)
+}
+
+// idVersion 取版本 id 里某个标记之后的部分；cutAtDash 为 true 时取到下一个
+// '-' 之前（Fabric 的 fabric-loader-<版本>-<游戏版本> 形态）。标记不区分大小写，
+// "forge-" 不会命中 "neoforge-" 里的同名片段。
+func idVersion(ids []string, marker string, cutAtDash bool) string {
+	lowerMarker := strings.ToLower(marker)
+	for _, id := range ids {
+		text := strings.TrimSpace(id)
+		lower := strings.ToLower(text)
+		search := 0
+		for {
+			idx := strings.Index(lower[search:], lowerMarker)
+			if idx < 0 {
+				break
+			}
+			idx += search
+			if lowerMarker == "forge-" && idx >= len("neo") && lower[idx-len("neo"):idx] == "neo" {
+				search = idx + 1
+				continue
+			}
+			rest := strings.TrimSpace(text[idx+len(marker):])
+			if cutAtDash {
+				if cut := strings.Index(rest, "-"); cut >= 0 {
+					rest = rest[:cut]
+				}
+			}
+			rest = strings.TrimSpace(rest)
+			if rest != "" {
+				return rest
+			}
+			break
+		}
+	}
+	return ""
 }
 
 // sortInstances 对实例列表排序：有 LastPlayed 的按时间倒序在前，

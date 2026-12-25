@@ -47,6 +47,13 @@
   gap: 2px;
 }
 
+.inst-head__actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .inst-head__name {
   font-size: 16px;
   font-weight: 600;
@@ -174,6 +181,17 @@
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+/* 内容页签的搜索框：夹在标题与操作按钮之间，宽度收窄 */
+.inst-content__search {
+  flex: 1;
+  min-width: 0;
+  max-width: 240px;
+}
+
+.inst-content__search .field {
+  margin-bottom: 0;
 }
 
 .inst-settings__row {
@@ -729,4 +747,56 @@
   height: 26px;
   font-family: ui-monospace, Consolas, monospace;
   font-size: 12px;
+}
+
+/* 内容更新弹窗：一行一个可更新文件（对齐 HMCL 的更新检查列表） */
+.sheet__card.inst-updates {
+  width: min(520px, 92vw);
+}
+
+.inst-updates__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.inst-updates__row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--glass-input);
+}
+
+.inst-updates__text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.inst-updates__name {
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.inst-updates__sub {
+  font-size: 11.5px;
+  color: var(--on-surface-variant);
+  font-variant-numeric: tabular-nums;
+}
+
+.inst-updates__row .btn {
+  flex: none;
+  height: 30px;
+  padding: 0 12px;
+  font-size: 12.5px;
 }

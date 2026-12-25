@@ -75,7 +75,7 @@ describe("AccountsView 头像", () => {
   });
 
   it("头像读取失败时回退首字母", async () => {
-    const spy = vi.spyOn(api, "getAccountAvatar").mockRejectedValue(new Error("no avatar"));
+    const spy = vi.spyOn(api, "getAccountAvatarOrFallback").mockRejectedValue(new Error("no avatar"));
     await mount();
 
     expect(spy).toHaveBeenCalled();
@@ -85,7 +85,7 @@ describe("AccountsView 头像", () => {
   });
 
   it("账号列表新增条目后补拉头像", async () => {
-    const spy = vi.spyOn(api, "getAccountAvatar");
+    const spy = vi.spyOn(api, "getAccountAvatarOrFallback");
     await mount();
     expect(spy).toHaveBeenCalledWith("offline:miyin");
     expect(spy).not.toHaveBeenCalledWith("offline:steve");
@@ -103,7 +103,7 @@ describe("AccountsView 头像", () => {
 
   it("卸载后忽略迟到的头像结果", async () => {
     let resolveAvatar: (value: string) => void = () => {};
-    const spy = vi.spyOn(api, "getAccountAvatar").mockImplementation(
+    const spy = vi.spyOn(api, "getAccountAvatarOrFallback").mockImplementation(
       () =>
         new Promise<string>((resolve) => {
           resolveAvatar = resolve;

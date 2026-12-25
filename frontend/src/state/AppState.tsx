@@ -14,7 +14,7 @@ import { api, isDesktop } from "../api/bridge";
 import { setCustomCursorEnabled } from "../api/customCursor";
 import { nextSpeedState, type SpeedState } from "../api/downloadSpeed";
 import { installErrorText } from "../api/installError";
-import type { InstallState } from "../api/installProgress";
+import type { InstallOrigin, InstallState } from "../api/installProgress";
 import { defaultInstallName } from "../api/installers";
 import { findInstalledInstance } from "../api/instances";
 import {
@@ -150,6 +150,10 @@ export interface AppStateValue {
   selectAccount: (id: string) => Promise<void>;
   addOfflineAccount: (name: string) => Promise<void>;
   removeAccount: (id: string) => Promise<void>;
+  /** 刷新账号的访问令牌并保存（离线账号报错）。 */
+  refreshAccount: (id: string) => Promise<void>;
+  /** 切换「使用镜像」并同步给远程内容客户端。 */
+  setMirrors: (enabled: boolean) => Promise<void>
 
   /** 开始微软登录（`browser` 或 `device` 流程）；会话启动失败会抛出。 */
   startMicrosoftLogin: (flow: MicrosoftLoginFlow) => Promise<MicrosoftLogin>;
@@ -283,6 +287,8 @@ export interface AppStateValue {
   testGame: (instanceId: string) => Promise<void>;
   /** 结束正在运行的实例进程。 */
   stopLaunch: (instanceId: string) => Promise<void>;
+  /** 打开某个实例的日志窗口（会话已有日志时用，例如从崩溃弹窗回看）。 */
+  openLogDialog: (instanceId: string) => void;
   /** 关掉日志窗口（不会结束进程）。 */
   closeLogDialog: () => void;
   /** 清空该实例的日志缓冲（对齐 HMCL `LogWindow` 的「清除」）。 */
@@ -329,10 +335,11 @@ function sameInstall(prev: InstallTask | null, version: string): InstallTask | n
 }
 
 /** 一次新安装任务的初始记录（还没有收到任何阶段进度）。 */
-function freshInstall(version: string, versionId: string): InstallTask {
+function freshInstall(version: string, versionId: string, origin: InstallOrigin): InstallTask {
   return {
     version,
     versionId,
+    origin,
     stage: "",
     message: "",
     done: 0,
@@ -826,6 +833,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     [notify],
   );
 
+  const openLogDialog = useCallback((instanceId: string) => setLogDialog(instanceId), []);
   const closeLogDialog = useCallback(() => setLogDialog(null), []);
   const dismissLaunchError = useCallback(() => setLaunchError(null), []);
   const dismissCrash = useCallback(() => setCrashDialog(null), []);
@@ -1039,6 +1047,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       applyInstall({
         version: progress.version,
         versionId: base?.versionId ?? progress.version,
+        origin: base?.origin,
         stage: progress.stage,
         message: progress.message,
         done: progress.done,
@@ -1055,6 +1064,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       applyInstall({
         version: event.version,
         versionId: base?.versionId ?? event.version,
+        origin: base?.origin,
         stage: "done",
         message: t("install.completed"),
         done: 0,
@@ -1087,6 +1097,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       applyInstall({
         version: event.version,
         versionId: base?.versionId ?? event.version,
+        origin: base?.origin,
         stage: base?.stage ?? "",
         message: base?.message ?? "",
         done: base?.done ?? 0,
@@ -1120,13 +1131,13 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         options?.select || options?.launch
           ? { version: versionId, launch: options?.launch === true }
           : null;
-      applyInstall(freshInstall(versionId, versionId));
+      applyInstall(freshInstall(versionId, versionId, "game"));
       try {
         await api.installVersion(versionId);
       } catch (error) {
         const message = errorText(error);
         autoSelectRef.current = null;
-        applyInstall({ ...freshInstall(versionId, versionId), status: "failed", error: message });
+        applyInstall({ ...freshInstall(versionId, versionId, "game"), status: "failed", error: message });
         notify("error", installErrorText(message));
       }
     },
@@ -1142,13 +1153,13 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         defaultInstallName(request.version, request.loader, request.optifine_version ?? "");
       autoSelectRef.current = { version: instanceName, launch: false };
       installToastRef.current = "";
-      applyInstall(freshInstall(instanceName, request.version));
+      applyInstall(freshInstall(instanceName, request.version, "game"));
       try {
         await api.installGame(request);
       } catch (error) {
         const message = errorText(error);
         autoSelectRef.current = null;
-        applyInstall({ ...freshInstall(instanceName, request.version), status: "failed", error: message });
+        applyInstall({ ...freshInstall(instanceName, request.version, "game"), status: "failed", error: message });
         notify("error", installErrorText(message));
       }
     },
@@ -1171,7 +1182,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       if (installRef.current?.status === "running") return;
       // 更新沿用实例本身：事件里的 `version` 就是实例 id，装完不切换选中项
       autoSelectRef.current = null;
-      applyInstall(freshInstall(instanceId, instanceId));
+      applyInstall(freshInstall(instanceId, instanceId, "update"));
       installToastRef.current = t("notify.modpackUpdated");
       setInstallDialog({
         versionId: instanceId,
@@ -1183,7 +1194,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       } catch (error) {
         const message = errorText(error);
         installToastRef.current = "";
-        applyInstall({ ...freshInstall(instanceId, instanceId), status: "failed", error: message });
+        applyInstall({ ...freshInstall(instanceId, instanceId, "update"), status: "failed", error: message });
         notify("error", installErrorText(message));
       }
     },
@@ -1195,8 +1206,17 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const openInstallDialog = useCallback(
     (versionId: string, kind?: GameVersionKind) => {
       const current = installRef.current;
+      if (current?.status === "running") {
+        // 已有安装任务在跑：弹窗始终对着它，不覆盖正在显示的进度
+        setInstallDialog((dialog) =>
+          dialog && dialog.versionId === current.versionId
+            ? dialog
+            : { versionId: current.versionId },
+        );
+        return;
+      }
       // 清除上一次已结束的记录，避免打开时显示旧状态
-      if (current && current.status !== "running") applyInstall(null);
+      if (current) applyInstall(null);
       setInstallDialog({ versionId, kind });
     },
     [applyInstall],
@@ -1407,6 +1427,32 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
     [notify, patchSettings],
   );
 
+  /** 「使用镜像」开关：先落设置，再同步给远程内容客户端（失败只提示，不撤销设置）。 */
+  const setMirrors = useCallback(
+    async (enabled: boolean) => {
+      await patchSettings({ network: { ...settingsRef.current.network, use_mirrors: enabled } });
+      try {
+        await api.setContentMirrors(enabled);
+      } catch (error) {
+        notify("error", t("notify.mirrorsFailed", { error: errorText(error) }));
+      }
+    },
+    [notify, patchSettings],
+  );
+
+  const refreshAccount = useCallback(
+    async (id: string) => {
+      try {
+        await api.refreshAccount(id);
+        setAccounts(await api.listAccounts());
+        notify("success", t("accounts.refreshed"));
+      } catch (error) {
+        notify("error", t("accounts.refreshFailed", { error: errorText(error) }));
+      }
+    },
+    [notify],
+  );
+
   const startMicrosoftLogin = useCallback((flow: MicrosoftLoginFlow) => api.startMicrosoftLogin(flow), []);
 
   const cancelMicrosoftLogin = useCallback(async () => {
@@ -1504,14 +1550,14 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       const versionId = gameVersion.trim() || instanceName;
       autoSelectRef.current = { version: instanceName, launch: false };
       installToastRef.current = "";
-      applyInstall(freshInstall(instanceName, versionId));
+      applyInstall(freshInstall(instanceName, versionId, "modpack"));
       setInstallDialog({ versionId, label: instanceName });
       try {
         await api.importModpack(path, instanceName);
       } catch (error) {
         const message = errorText(error);
         autoSelectRef.current = null;
-        applyInstall({ ...freshInstall(instanceName, versionId), status: "failed", error: message });
+        applyInstall({ ...freshInstall(instanceName, versionId, "modpack"), status: "failed", error: message });
         notify("error", installErrorText(message));
       }
     },
@@ -1613,6 +1659,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       selectAccount,
       addOfflineAccount,
       removeAccount,
+      refreshAccount,
+      setMirrors,
       startMicrosoftLogin,
       cancelMicrosoftLogin,
       openUrl,
@@ -1670,6 +1718,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       launchInstance,
       testGame,
       stopLaunch,
+      openLogDialog,
       closeLogDialog,
       clearLaunchLog,
       dismissLaunchError,
@@ -1705,6 +1754,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       selectAccount,
       addOfflineAccount,
       removeAccount,
+      refreshAccount,
+      setMirrors,
       startMicrosoftLogin,
       cancelMicrosoftLogin,
       openUrl,
@@ -1762,6 +1813,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       launchInstance,
       testGame,
       stopLaunch,
+      openLogDialog,
       closeLogDialog,
       clearLaunchLog,
       dismissLaunchError,

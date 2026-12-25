@@ -6,6 +6,7 @@ import {
   contentItemsOf,
   contentItemSubtitle,
   contentTabConfig,
+  filterContentItems,
 } from "./instanceContent";
 import type { ContentItem, InstanceContent } from "./types";
 
@@ -97,5 +98,20 @@ describe("启用 / 删除后的本地列表更新", () => {
   it("找不到条目时列表保持不变", () => {
     expect(applyContentEnabled(CONTENT, "mods", "missing.jar", false).mods).toEqual(CONTENT.mods);
     expect(applyContentRemoved(CONTENT, "worlds", "不存在").worlds).toEqual(CONTENT.worlds);
+  });
+});
+
+describe("内容清单搜索", () => {
+  it("按显示名与文件名匹配，不区分大小写", () => {
+    const mods = CONTENT.mods;
+    expect(filterContentItems(mods, "sodium")).toHaveLength(1);
+    expect(filterContentItems(mods, "SOD")).toHaveLength(1);
+    expect(filterContentItems(mods, ".jar")).toHaveLength(1);
+    expect(filterContentItems(CONTENT.resource_packs, "材质")).toHaveLength(1);
+  });
+
+  it("空查询返回原列表，无匹配返回空列表", () => {
+    expect(filterContentItems(CONTENT.mods, "   ")).toEqual(CONTENT.mods);
+    expect(filterContentItems(CONTENT.mods, "zzz")).toEqual([]);
   });
 });

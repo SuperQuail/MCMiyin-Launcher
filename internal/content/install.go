@@ -33,7 +33,7 @@ func (c *Client) installWorld(ctx context.Context, file VersionFile, fileName, s
 	defer os.RemoveAll(tmpDir)
 
 	zipPath := filepath.Join(tmpDir, fileName)
-	if err := c.Fetcher.Fetch(ctx, file.URL, zipPath, file.SHA1, nil); err != nil {
+	if err := c.fetchWithFallback(ctx, file, zipPath); err != nil {
 		return fmt.Errorf("下载 %s 失败：%w", fileName, err)
 	}
 

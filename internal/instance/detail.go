@@ -250,19 +250,29 @@ func detectLoadersOfEntry(id string, libs []versionLibrary, mcVersion string) []
 	return out
 }
 
-// stripMCVersion 去掉加载器版本号前面的游戏版本前缀
-// （1.20.1-47.2.0 → 47.2.0、1.12.2_HD_U_G5 → HD_U_G5）。
+// stripMCVersion 去掉加载器版本号前面的游戏版本前缀与后缀
+// （1.20.1-47.2.0 → 47.2.0、1.12.2_HD_U_G5 → HD_U_G5、
+// 1.7.10-10.13.4.1614-1.7.10 → 10.13.4.1614）。
 func stripMCVersion(version, mcVersion string) string {
+	v := strings.TrimSpace(version)
 	if mcVersion == "" {
-		return version
+		return v
 	}
 	for _, sep := range []string{"-", "_"} {
 		prefix := mcVersion + sep
-		if strings.HasPrefix(version, prefix) {
-			return strings.TrimPrefix(version, prefix)
+		if strings.HasPrefix(v, prefix) && len(v) > len(prefix) {
+			v = strings.TrimPrefix(v, prefix)
+			break
 		}
 	}
-	return version
+	for _, sep := range []string{"-", "_"} {
+		suffix := sep + mcVersion
+		if strings.HasSuffix(v, suffix) && len(v) > len(suffix) {
+			v = strings.TrimSuffix(v, suffix)
+			break
+		}
+	}
+	return v
 }
 
 // idSuffix 取版本 id 里某个标记之后的部分（标记本身不区分大小写），

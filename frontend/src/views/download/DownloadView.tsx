@@ -137,8 +137,10 @@ function GamePanel({ art }: { art: string }) {
   }, [filter, query]);
 
   // 同一时间只允许一个安装任务运行：其他版本的按钮禁用。
-  // 事件里的 version 是实例 id，这里按发起安装的游戏版本号匹配列表行。
-  const installingId = install?.status === "running" ? install.versionId : null;
+  // 事件里的 version 是实例 id，这里按发起安装的游戏版本号匹配列表行；
+  // 整合包导入与更新的任务也会带版本号，只有游戏安装才标在版本行上。
+  const installingId =
+    install?.status === "running" && (install.origin ?? "game") === "game" ? install.versionId : null;
   const searching = query.trim().length > 0;
 
   function changeFilter(next: string): void {

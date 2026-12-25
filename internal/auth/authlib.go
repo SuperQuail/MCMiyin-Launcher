@@ -572,6 +572,153 @@ func (s AuthlibSession) AccountFor(profile AuthProfile, loginName string) Accoun
 	return acc
 }
 
+// UploadSkin 把皮肤 PNG 上传到外置账号所在认证服务器。
+//
+// 对齐 HMCL AuthlibInjectorProvider.getSkinUploadURL 与 YggdrasilService.uploadSkin：
+// PUT <认证服务器根地址>api/user/profile/<角色紧凑 UUID>/skin，Bearer 访问令牌，
+// multipart 里带 model（slim / 空）与 file 两部分。文件按 HMCL 上传前的规则校验尺寸。
+func (c *AuthlibClient) UploadSkin(ctx context.Context, serverURL, accessToken, profileID, skinPath, model string) error {
+	server := normalizeServerURL(serverURL)
+	if server == "" {
+		return errors.New("认证服务器地址无效")
+	}
+	if strings.TrimSpace(accessToken) == "" {
+		return errors.New("外置账号登录已过期，请重新登录")
+	}
+	id := compactUUID(profileID)
+	if id == "" {
+		return errors.New("外置账号缺少角色 UUID，请重新选择角色")
+	}
+	data, name, err := readSkinFile(skinPath)
+	if err != nil {
+		return err
+	}
+	if _, err := SkinInfoFromPNG(data); err != nil {
+		return err
+	}
+
+	// 与 HMCL 不同的一份约定：纤细模型传 "slim"，宽型传空串（Yggdrasil 的 model 参数）。
+	modelValue := ""
+	if SkinModel(model) == SkinModelSlim {
+		modelValue = "slim"
+	}
+
+	var body bytes.Buffer
+	if err := writeMultipart(&body, map[string]string{"model": modelValue}, "file", name, "image/png", data); err != nil {
+		return fmt.Errorf("构造皮肤上传请求失败：%w", err)
+	}
+
+	endpoint := server + "api/user/profile/" + id + "/skin"
+	reqCtx, cancel := context.WithTimeout(ctx, c.requestTimeout())
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPut, endpoint, bytes.NewReader(body.Bytes()))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("User-Agent", userAgent)
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Content-Type", "multipart/form-data; boundary="+multipartBoundary)
+	req.Header.Set("Authorization", "Bearer "+accessToken)
+
+	resp, err := c.httpClient().Do(req)
+	if err != nil {
+		if cerr := ctx.Err(); cerr != nil {
+			return cerr
+		}
+		return fmt.Errorf("上传皮肤失败：%w", err)
+	}
+	defer resp.Body.Close()
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, maxAuthlibResponseBytes))
+	if resp.StatusCode/100 == 2 {
+		return nil
+	}
+	var remote yggdrasilError
+	if err := json.Unmarshal(respBody, &remote); err == nil && remote.Error != "" {
+		return fmt.Errorf("上传皮肤失败：%s（HTTP %d）", remote.describe(), resp.StatusCode)
+	}
+	return fmt.Errorf("上传皮肤失败：HTTP %d", resp.StatusCode)
+}
+
+// requestTimeout 返回单次请求的超时。
+func (c *AuthlibClient) requestTimeout() time.Duration {
+	if c.Timeout > 0 {
+		return c.Timeout
+	}
+	return authlibTimeout
+}
+
+// ProfileProperties 查询外置账号角色的档案属性（CompleteGameProfile 的 properties）。
+//
+// 对齐 HMCL AuthlibInjectorProvider.getProfilePropertiesURL：
+// GET <认证服务器根地址>sessionserver/session/minecraft/profile/<角色紧凑 UUID>，
+// 响应的 properties 数组转成 name → value 的 map。服务器上说这个角色不存在时返回
+// 空 map 与「该角色在认证服务器上不存在」错误。
+func (c *AuthlibClient) ProfileProperties(ctx context.Context, serverURL, profileID string) (map[string]string, error) {
+	server := normalizeServerURL(serverURL)
+	if server == "" {
+		return nil, errors.New("认证服务器地址无效")
+	}
+	id := compactUUID(profileID)
+	if id == "" {
+		return nil, errors.New("角色 UUID 无效")
+	}
+
+	endpoint := server + "sessionserver/session/minecraft/profile/" + id
+	status, body, _, err := c.get(ctx, endpoint)
+	if err != nil {
+		return nil, fmt.Errorf("查询角色档案属性失败：%w", err)
+	}
+	if status == http.StatusNotFound || status == http.StatusNoContent {
+		return map[string]string{}, errors.New("该角色在认证服务器上不存在")
+	}
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("查询角色档案属性失败：HTTP %d", status)
+	}
+
+	var resp struct {
+		Properties []struct {
+			Name  string `json:"name"`
+			Value string `json:"value"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return nil, fmt.Errorf("解析角色档案属性失败：%w", err)
+	}
+	out := make(map[string]string, len(resp.Properties))
+	for _, property := range resp.Properties {
+		name := strings.TrimSpace(property.Name)
+		if name == "" {
+			continue
+		}
+		out[name] = property.Value
+	}
+	return out, nil
+}
+
+// CanUploadSkin 判断外置账号的角色是否允许上传皮肤。
+//
+// 对齐 HMCL AuthlibInjectorAccount.getUploadableTextures：档案属性里的
+// uploadableTextures 是逗号分隔的清单（如 "skin,cape"），含 SKIN 表示可以上传皮肤。
+// 属性缺失或查询出错时按「不能上传」处理（不让用户在会被服务器拒绝的地方走一遍流程）。
+func (c *AuthlibClient) CanUploadSkin(ctx context.Context, serverURL, profileID string) bool {
+	properties, err := c.ProfileProperties(ctx, serverURL, profileID)
+	if err != nil {
+		return false
+	}
+	return uploadableTexturesHas(properties["uploadableTextures"], "SKIN")
+}
+
+// uploadableTexturesHas 判断 uploadableTextures 属性值是否包含指定类型。
+func uploadableTexturesHas(value, textureType string) bool {
+	for _, item := range strings.Split(value, ",") {
+		if strings.EqualFold(strings.TrimSpace(item), textureType) {
+			return true
+		}
+	}
+	return false
+}
+
 // Validate 校验外置账号的访问令牌是否仍然有效。
 //
 // 服务器返回 ForbiddenOperationException 时有效标志为 false 且不报错；网络错误、
@@ -684,20 +831,50 @@ type yggdrasilError struct {
 }
 
 // describe 返回中文错误说明。
+//
+// 对齐 HMCL Accounts.localizeErrorMessage：Yggdrasil 的 ForbiddenOperationException
+// 要按 errorMessage 细分（凭证错误 / 令牌无效 / 用户名或密码错误），ResourceException
+// 带「The requested resource is no longer available」表示账号已迁移到微软账号。
+// 其它情况保留服务器返回的说明。
 func (e yggdrasilError) describe() string {
+	message := strings.TrimSpace(e.ErrorMessage)
 	switch e.Error {
 	case "ForbiddenOperationException":
-		return "用户名或密码错误"
+		switch {
+		case message == "":
+			return "用户名或密码错误，或登录次数过多被暂时禁止登录"
+		case containsFold(message, "Invalid credentials"):
+			return "用户名或密码错误，或登录次数过多被暂时禁止登录"
+		case containsFold(message, "Invalid token"):
+			return "登录令牌已失效，请重新登录"
+		case containsFold(message, "Invalid username or password"):
+			return "用户名或密码错误"
+		default:
+			return message
+		}
+	case "ResourceException":
+		if containsFold(message, "The requested resource is no longer available") {
+			return "该账号需要迁移到微软账号，请使用迁移后的微软账号登录"
+		}
+		if message != "" {
+			return message
+		}
+		return "账号不可用"
 	case "IllegalArgumentException":
 		return "请求参数不合法"
 	}
-	if msg := strings.TrimSpace(e.ErrorMessage); msg != "" {
-		return msg
+	if message != "" {
+		return message
 	}
 	if e.Error != "" {
 		return e.Error
 	}
 	return "认证失败"
+}
+
+// containsFold 判断 s 是否包含 substr（忽略大小写）。
+func containsFold(s, substr string) bool {
+	return strings.Contains(strings.ToLower(s), strings.ToLower(substr))
 }
 
 // authenticateRequest 发一次 Yggdrasil 认证（登录或刷新）请求并解析响应。

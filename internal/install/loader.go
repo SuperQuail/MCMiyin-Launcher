@@ -470,7 +470,9 @@ func (i *Installer) installInstallerLoader(ctx context.Context, p *progressEmitt
 
 // chooseInstallerJava 选择运行安装器所需的 Java。
 //
-// 顺序：注入的 JavaFor → 设置里指定的 JavaPath（校验主版本）→ 按版本要求自动探测。
+// 顺序：注入的 JavaFor → 设置里指定的 JavaPath（校验主版本不低于要求）→ 自动探测。
+// 自动探测按「不低于要求的 Java」挑选（同 HMCL 用启动器自身的 JVM 运行安装器），
+// 机器上没有要求的那个主版本时用更高的版本，而不是直接失败。
 func (i *Installer) chooseInstallerJava(required int) (string, error) {
 	if i.Options.JavaFor != nil {
 		javaPath, err := i.Options.JavaFor(required)
@@ -479,18 +481,19 @@ func (i *Installer) chooseInstallerJava(required int) (string, error) {
 		}
 		return javaPath, nil
 	}
+	want := java.Constraints{Minimum: required}
 	if custom := strings.TrimSpace(i.Options.JavaPath); custom != "" {
 		j, err := java.Verify(custom)
 		if err != nil {
 			return "", fmt.Errorf("install: %v，请在设置中重新选择 Java 路径", err)
 		}
-		if required > 0 && j.Major != required {
-			return "", fmt.Errorf("install: 设置中指定的 Java 与游戏不兼容：需要 Java %d，当前为 %s，请在设置中修改 Java 路径",
-				required, j.Label())
+		if !want.Allows(j) {
+			return "", fmt.Errorf("install: 设置中指定的 Java 与游戏不兼容：需要 %s，当前为 %s，请在设置中修改 Java 路径",
+				want.Label(), j.Label())
 		}
 		return j.Path, nil
 	}
-	j, _, err := java.FindFor(required, "")
+	j, _, err := java.FindSuitableIn(want, "", i.Options.JavaDirs...)
 	if err != nil {
 		return "", fmt.Errorf("install: %v", err)
 	}

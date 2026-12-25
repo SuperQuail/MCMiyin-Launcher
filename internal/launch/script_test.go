@@ -127,3 +127,71 @@ func TestBatchQuote(t *testing.T) {
 		}
 	}
 }
+
+// TestGenerateScriptEnvAndCommands 断言脚本带上与真实启动一致的环境变量与前后置命令。
+func TestGenerateScriptEnvAndCommands(t *testing.T) {
+	plan := &Plan{
+		InstanceID:  "1.20.1",
+		GameDir:     `D:\mc`,
+		Java:        java.Java{Path: `C:\java\bin\javaw.exe`},
+		OS:          "windows",
+		Arguments:   []string{"-Xmx2048m", "Main"},
+		Env:         map[string]string{"INST_NAME": "1.20.1", "INST_MC_DIR": `D:\mc\versions\1.20.1`, "INST_OPTIFINE": "1"},
+		PreCommand:  "echo before",
+		PostCommand: "echo after",
+	}
+	script, err := GenerateScript(plan)
+	if err != nil {
+		t.Fatalf("GenerateScript 失败: %v", err)
+	}
+	wantOrder := []string{
+		"@echo off",
+		`set "INST_MC_DIR=D:\mc\versions\1.20.1"`,
+		`set "INST_NAME=1.20.1"`,
+		`set "INST_OPTIFINE=1"`,
+		`cd /d D:\mc`,
+		"echo before",
+		`C:\java\bin\javaw.exe -Xmx2048m Main`,
+		"echo after",
+		"pause",
+	}
+	last := -1
+	for _, want := range wantOrder {
+		idx := strings.Index(script, want)
+		if idx < 0 {
+			t.Fatalf("脚本里缺少 %q:\n%s", want, script)
+		}
+		if idx < last {
+			t.Errorf("脚本顺序不对，%q 出现在上一项之前:\n%s", want, script)
+		}
+		last = idx
+	}
+
+	// 非 Windows：export 环境变量，前后置命令同样写进脚本。
+	plan.OS = "linux"
+	plan.GameDir = "/home/steve/.minecraft"
+	script, err = GenerateScript(plan)
+	if err != nil {
+		t.Fatalf("GenerateScript 失败: %v", err)
+	}
+	for _, want := range []string{
+		"export INST_NAME=1.20.1\n",
+		"cd /home/steve/.minecraft || exit 1\n",
+		"echo before\n",
+		"echo after\n",
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("sh 脚本里缺少 %q:\n%s", want, script)
+		}
+	}
+}
+
+// TestBatchEnvValueEscapesPercent 断言批处理里的 % 写成 %%。
+func TestBatchEnvValueEscapesPercent(t *testing.T) {
+	if got := batchEnvValue(`C:\100%\mc`); got != `C:\100%%\mc` {
+		t.Errorf("batchEnvValue = %q", got)
+	}
+	if got := batchEnvValue("plain"); got != "plain" {
+		t.Errorf("batchEnvValue(plain) = %q", got)
+	}
+}

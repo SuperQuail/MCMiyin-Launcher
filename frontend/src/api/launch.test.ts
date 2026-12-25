@@ -10,6 +10,8 @@ import {
   launchScriptToast,
   launchStatusLabel,
   mergeLaunchLog,
+  downloadableJavaMajor,
+  requiredJavaMajor,
   shouldOpenCrash,
   showLaunchPrepare,
   type LaunchState,
@@ -290,5 +292,31 @@ describe("启动事件的字段兜底", () => {
       bytes_total: 0,
       speed: 0,
     });
+  });
+});
+
+describe("启动失败文案里的 Java 主版本", () => {
+  it("从多行缺 Java 文案里取出主版本", () => {
+    const text = [
+      "未找到合适的 Java：需要 Java 25",
+      "已找到：",
+      "- Java 21（21.0.6）：C:/Program Files/Java/bin/java.exe",
+      "请在设置中指定 Java 路径",
+    ].join(String.fromCharCode(10));
+    expect(requiredJavaMajor(text)).toBe(25);
+  });
+
+  it("识别英文文案，没有提到 Java 时返回 0", () => {
+    expect(requiredJavaMajor("This instance requires Java 17 to run")).toBe(17);
+    expect(requiredJavaMajor("实例不存在")).toBe(0);
+    expect(requiredJavaMajor("")).toBe(0);
+  });
+
+  it("只有落在可下载范围内才给下载入口", () => {
+    expect(downloadableJavaMajor("需要 Java 21")).toBe(21);
+    expect(downloadableJavaMajor("需要 Java 8")).toBe(8);
+    expect(downloadableJavaMajor("需要 Java 7")).toBe(0);
+    expect(downloadableJavaMajor("需要 Java 31")).toBe(0);
+    expect(downloadableJavaMajor("实例不存在")).toBe(0);
   });
 });

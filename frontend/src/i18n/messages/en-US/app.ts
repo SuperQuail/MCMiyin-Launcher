@@ -137,4 +137,7 @@ export const app = {
   "notify.modpackExported": "Modpack exported: {path}",
   "notify.exportModpackFailed": "Failed to export the modpack: {error}",
   "notify.installedContent": "Installed {title}",
+  "notify.mirrorsFailed": "Failed to toggle content mirrors: {error}",
+  "notify.launcherLogExported": "Launcher log exported to {path}",
+  "notify.exportLauncherLogFailed": "Failed to export the launcher log: {error}",
 } as const;

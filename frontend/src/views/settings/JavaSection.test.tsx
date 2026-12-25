@@ -58,14 +58,42 @@ describe("JavaSection", () => {
     const host = await mountJavaSection();
     const rows = [...host.querySelectorAll(".java-row")];
     const byPath = (path: string) => rows.find((row) => (row.textContent ?? "").includes(path))!;
+    const removeButton = (row: Element) =>
+      [...row.querySelectorAll("button")].find((button) =>
+        (button.textContent ?? "").includes("移除"),
+      )!;
 
     const detected = demoJavaRuntimes().find((item) => item.source === "detected")!;
-    const detectedButton = byPath(detected.path).querySelector("button")!;
+    const detectedButton = removeButton(byPath(detected.path));
     expect(detectedButton.disabled).toBe(true);
     expect(detectedButton.title).toBe("系统探测到的 Java 无法移除");
 
     const custom = demoJavaRuntimes().find((item) => item.source === "custom")!;
-    expect(byPath(custom.path).querySelector("button")!.disabled).toBe(false);
+    expect(removeButton(byPath(custom.path)).disabled).toBe(false);
+  });
+
+  it("每个运行时可以把全局 Java 设为它", async () => {
+    const host = await mountJavaSection();
+    const rows = [...host.querySelectorAll(".java-row")];
+    const useButton = (row: Element) =>
+      [...row.querySelectorAll("button")].find((button) =>
+        (button.textContent ?? "").includes("使用"),
+      )!;
+
+    const custom = demoJavaRuntimes().find((item) => item.source === "custom")!;
+    const row = rows.find((item) => (item.textContent ?? "").includes(custom.path))!;
+    await act(async () => {
+      useButton(row).click();
+    });
+    for (let round = 0; round < 4; round += 1) {
+      await act(async () => {
+        await Promise.resolve();
+      });
+    }
+
+    // 选中后按钮变成「当前使用」并禁用
+    expect(useButton(row).textContent).toContain("当前使用");
+    expect(useButton(row).disabled).toBe(true);
   });
 
   it("下载区包含主版本、包类型与下载按钮", async () => {

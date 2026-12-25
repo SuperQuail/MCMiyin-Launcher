@@ -529,3 +529,285 @@ func TestUnknownSourceAndKind(t *testing.T) {
 		t.Errorf("缺版本应报错，实际: %v", err)
 	}
 }
+
+// TestModrinthSearchCategoryFacet 断言分类筛选进入 facets。
+func TestModrinthSearchCategoryFacet(t *testing.T) {
+	var gotFacets [][]string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/search", func(w http.ResponseWriter, r *http.Request) {
+		if err := json.Unmarshal([]byte(r.URL.Query().Get("facets")), &gotFacets); err != nil {
+			t.Errorf("facets 不是合法 JSON: %v", err)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"hits": []any{}, "total_hits": 0})
+	})
+	_, client := newModrinthServer(t, mux)
+
+	if _, err := client.Search(context.Background(), SearchRequest{
+		Source:      SourceModrinth,
+		Kind:        KindMod,
+		GameVersion: "1.20.1",
+		Loader:      "fabric",
+		Category:    "optimization",
+	}); err != nil {
+		t.Fatalf("搜索失败: %v", err)
+	}
+	want := map[string]bool{"project_type:mod": false, "versions:1.20.1": false, "categories:fabric": false, "categories:optimization": false}
+	for _, facet := range gotFacets {
+		for _, value := range facet {
+			if _, ok := want[value]; ok {
+				want[value] = true
+			}
+		}
+	}
+	for key, seen := range want {
+		if !seen {
+			t.Errorf("facets 里缺少 %q，实际 %v", key, gotFacets)
+		}
+	}
+}
+
+// TestCurseForgeSearchCategoryID 断言分类 id 作为 categoryId 传给 CurseForge。
+func TestCurseForgeSearchCategoryID(t *testing.T) {
+	var gotQuery url.Values
+	mux := http.NewServeMux()
+	mux.HandleFunc("/mods/search", func(w http.ResponseWriter, r *http.Request) {
+		gotQuery = r.URL.Query()
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{}, "pagination": map[string]any{"totalCount": 0}})
+	})
+	_, client := newModrinthServer(t, mux)
+
+	if _, err := client.Search(context.Background(), SearchRequest{
+		Source:   SourceCurseForge,
+		Kind:     KindMod,
+		Category: "412",
+	}); err != nil {
+		t.Fatalf("搜索失败: %v", err)
+	}
+	if got := gotQuery.Get("categoryId"); got != "412" {
+		t.Errorf("categoryId = %q，期望 412", got)
+	}
+
+	// 非数字的取值（例如 Modrinth 的标签名）不会传给 CurseForge。
+	if _, err := client.Search(context.Background(), SearchRequest{
+		Source:   SourceCurseForge,
+		Kind:     KindMod,
+		Category: "optimization",
+	}); err != nil {
+		t.Fatalf("搜索失败: %v", err)
+	}
+	if got := gotQuery.Get("categoryId"); got != "" {
+		t.Errorf("非数字分类不该传 categoryId，实际 %q", got)
+	}
+}
+
+// TestModrinthCategories 断言分类标签按 project_type 过滤并排序。
+func TestModrinthCategories(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/tag/category", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode([]map[string]any{
+			{"name": "optimization", "project_type": "mod"},
+			{"name": "adventure", "project_type": "mod"},
+			{"name": "simplistic", "project_type": "resourcepack"},
+		})
+	})
+	_, client := newModrinthServer(t, mux)
+
+	categories, err := client.Categories(context.Background(), CategoriesRequest{Source: SourceModrinth, Kind: KindMod})
+	if err != nil {
+		t.Fatalf("查询分类失败: %v", err)
+	}
+	if len(categories) != 2 {
+		t.Fatalf("分类数 = %d，期望 2（只保留 mod 类型）: %+v", len(categories), categories)
+	}
+	if categories[0].Name != "adventure" || categories[1].Name != "optimization" {
+		t.Errorf("分类应当按名字排序，实际 %+v", categories)
+	}
+	if categories[0].ID != "adventure" || categories[0].Kind != KindMod {
+		t.Errorf("分类字段不对: %+v", categories[0])
+	}
+
+	// Modrinth 没有世界分类。
+	if got, err := client.Categories(context.Background(), CategoriesRequest{Source: SourceModrinth, Kind: KindWorld}); err != nil || len(got) != 0 {
+		t.Errorf("世界不该有 Modrinth 分类，实际 %+v / %v", got, err)
+	}
+}
+
+// TestCurseForgeCategoriesHierarchy 断言 CurseForge 分类组成父子两级。
+func TestCurseForgeCategoriesHierarchy(t *testing.T) {
+	var gotQuery url.Values
+	mux := http.NewServeMux()
+	mux.HandleFunc("/categories", func(w http.ResponseWriter, r *http.Request) {
+		gotQuery = r.URL.Query()
+		if r.Header.Get("x-api-key") == "" {
+			t.Error("CurseForge 接口应当带 x-api-key")
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{
+			{"id": 100, "name": "Technology", "parentCategoryId": 6, "classId": 6},
+			{"id": 101, "name": "Map and Information", "parentCategoryId": 6, "classId": 6},
+			{"id": 200, "name": "Thaumcraft", "parentCategoryId": 100, "classId": 6},
+			{"id": 201, "name": "Orphan", "parentCategoryId": 999, "classId": 6},
+		}})
+	})
+	_, client := newModrinthServer(t, mux)
+
+	categories, err := client.Categories(context.Background(), CategoriesRequest{Source: SourceCurseForge, Kind: KindMod})
+	if err != nil {
+		t.Fatalf("查询分类失败: %v", err)
+	}
+	if gotQuery.Get("classId") != "6" || gotQuery.Get("gameId") != "432" {
+		t.Errorf("查询参数 = %v，期望 classId=6 与 gameId=432", gotQuery)
+	}
+	if len(categories) != 2 {
+		t.Fatalf("顶层分类数 = %d，期望 2（孤儿条目被忽略）: %+v", len(categories), categories)
+	}
+	if categories[0].Name != "Map and Information" || categories[1].Name != "Technology" {
+		t.Errorf("顶层分类应当按名字排序，实际 %+v", categories)
+	}
+	tech := categories[1]
+	if tech.ID != "100" || len(tech.Children) != 1 || tech.Children[0].Name != "Thaumcraft" {
+		t.Errorf("Technology 下应当挂着 Thaumcraft，实际 %+v", tech)
+	}
+	if tech.Children[0].ID != "200" {
+		t.Errorf("子分类 id = %q，期望 200（十进制串）", tech.Children[0].ID)
+	}
+}
+
+// TestModrinthProjectDetail 断言 Modrinth 项目详情带正文与版本列表。
+func TestModrinthProjectDetail(t *testing.T) {
+	var gotPath string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/project/sodium", func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id":            "AANobbMI",
+			"slug":          "sodium",
+			"title":         "Sodium",
+			"description":   "Faster rendering",
+			"body":          "# Sodium\n",
+			"project_type":  "mod",
+			"icon_url":      "https://example.com/icon.png",
+			"downloads":     1000,
+			"date_modified": "2024-01-01T00:00:00Z",
+			"categories":    []string{"optimization"},
+			"game_versions": []string{"1.20.1"},
+			"loaders":       []string{"fabric"},
+		})
+	})
+	_, client := newModrinthServer(t, mux)
+
+	detail, err := client.Project(context.Background(), SourceModrinth, KindMod, "sodium")
+	if err != nil {
+		t.Fatalf("查询项目详情失败: %v", err)
+	}
+	if gotPath != "/project/sodium" {
+		t.Errorf("请求路径 = %q", gotPath)
+	}
+	if detail.Title != "Sodium" || detail.Body == "" {
+		t.Errorf("项目详情 = %+v", detail)
+	}
+	if len(detail.GameVersions) != 1 || detail.GameVersions[0] != "1.20.1" {
+		t.Errorf("GameVersions = %v", detail.GameVersions)
+	}
+	if len(detail.Loaders) != 1 || detail.Loaders[0] != "fabric" {
+		t.Errorf("Loaders = %v", detail.Loaders)
+	}
+	if detail.Source != SourceModrinth || detail.Kind != KindMod {
+		t.Errorf("来源/类型 = %q/%q", detail.Source, detail.Kind)
+	}
+}
+
+// TestCurseForgeProjectDetail 断言 CurseForge 项目详情从 latestFiles 合并出版本与加载器。
+func TestCurseForgeProjectDetail(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/mods/1234", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{
+			"id":            1234,
+			"name":          "JEI",
+			"slug":          "jei",
+			"summary":       "Recipe viewer",
+			"downloadCount": 100,
+			"dateModified":  "2024-01-01T00:00:00Z",
+			"authors":       []map[string]any{{"name": "Mezz"}},
+			"latestFiles": []map[string]any{
+				{"id": 1, "gameVersions": []string{"1.20.1", "Forge"}},
+				{"id": 2, "gameVersions": []string{"1.20.1", "Fabric"}},
+			},
+		}})
+	})
+	_, client := newModrinthServer(t, mux)
+
+	detail, err := client.Project(context.Background(), SourceCurseForge, KindMod, "1234")
+	if err != nil {
+		t.Fatalf("查询项目详情失败: %v", err)
+	}
+	if detail.Title != "JEI" || detail.Author != "Mezz" {
+		t.Errorf("项目详情 = %+v", detail)
+	}
+	if len(detail.GameVersions) != 1 || detail.GameVersions[0] != "1.20.1" {
+		t.Errorf("GameVersions = %v，期望去重后的 1.20.1", detail.GameVersions)
+	}
+	if len(detail.Loaders) != 2 {
+		t.Errorf("Loaders = %v，期望 forge 与 fabric", detail.Loaders)
+	}
+}
+
+// TestProjectNotFound 断言缺项目 id 与空响应都报错。
+func TestProjectNotFound(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/project/ghost", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_ = json.NewEncoder(w).Encode(map[string]any{"error": "not_found"})
+	})
+	_, client := newModrinthServer(t, mux)
+
+	if _, err := client.Project(context.Background(), SourceModrinth, KindMod, ""); err == nil ||
+		!strings.Contains(err.Error(), "未指定项目 id") {
+		t.Errorf("缺项目 id 应当报错，实际: %v", err)
+	}
+	if _, err := client.Project(context.Background(), SourceModrinth, KindMod, "ghost"); err == nil {
+		t.Error("404 应当报错")
+	}
+	if _, err := client.Categories(context.Background(), CategoriesRequest{Source: "unknown"}); err == nil {
+		t.Error("未知来源应当报错")
+	}
+}
+
+// TestModrinthSortMapping 断言 Modrinth 的排序映射含新增的 follows 与 newest。
+func TestModrinthSortMapping(t *testing.T) {
+	cases := []struct{ sort, want string }{
+		{SortRelevance, "relevance"},
+		{SortDownloads, "downloads"},
+		{SortUpdated, "updated"},
+		{SortFollows, "follows"},
+		{SortNewest, "newest"},
+		{"", "relevance"},
+		{"unknown", "relevance"},
+	}
+	for _, tc := range cases {
+		if got := modrinthIndex(tc.sort); got != tc.want {
+			t.Errorf("modrinthIndex(%q) = %q，期望 %q", tc.sort, got, tc.want)
+		}
+	}
+}
+
+// TestCurseForgeSortMapping 断言 CurseForge 的排序映射含新增的 follows 与 newest。
+func TestCurseForgeSortMapping(t *testing.T) {
+	cases := []struct {
+		sort      string
+		wantField int
+	}{
+		{SortRelevance, curseForgeSortPopularity},
+		{SortDownloads, curseForgeSortTotalDownloads},
+		{SortUpdated, curseForgeSortLastUpdated},
+		{SortFollows, curseForgeSortPopularity},
+		{SortNewest, curseForgeSortDateCreated},
+		{"", curseForgeSortPopularity},
+	}
+	for _, tc := range cases {
+		field, order := curseForgeSortField(tc.sort)
+		if field != tc.wantField || order != "desc" {
+			t.Errorf("curseForgeSortField(%q) = (%d, %q)，期望 (%d, desc)",
+				tc.sort, field, order, tc.wantField)
+		}
+	}
+}

@@ -29,10 +29,11 @@ const (
 	curseForgeLoaderFabric   = 4
 	curseForgeLoaderQuilt    = 5
 	curseForgeLoaderNeoForge = 6
-	// CurseForge 的 sortField：2 热度、3 最后更新、6 总下载量。
+	// CurseForge 的 sortField：2 热度、3 最后更新、6 总下载量、11 发布时间。
 	curseForgeSortPopularity     = 2
 	curseForgeSortLastUpdated    = 3
 	curseForgeSortTotalDownloads = 6
+	curseForgeSortDateCreated    = 11
 	// curseForgeHashAlgoSHA1 是文件哈希列表里 SHA1 的 algo 取值（2 是 MD5）。
 	curseForgeHashAlgoSHA1 = 1
 )
@@ -71,6 +72,7 @@ type curseForgeSearchResponse struct {
 // curseForgeFile 是 /v1/mods/{id}/files 的响应项。
 type curseForgeFile struct {
 	ID           int64    `json:"id"`
+	ModID        int64    `json:"modId"`
 	DisplayName  string   `json:"displayName"`
 	FileName     string   `json:"fileName"`
 	FileDate     string   `json:"fileDate"`
@@ -78,10 +80,22 @@ type curseForgeFile struct {
 	DownloadURL  string   `json:"downloadUrl"`
 	ReleaseType  int      `json:"releaseType"`
 	GameVersions []string `json:"gameVersions"`
+	// Fingerprint 是 CurseForge 计算的文件指纹（接口有时会带上）。
+	Fingerprint int64 `json:"fileFingerprint"`
+	// Dependencies 是该文件声明的依赖（relationType 3 是必需依赖）。
+	Dependencies []curseForgeDependency `json:"dependencies"`
 	Hashes       []struct {
 		Value string `json:"value"`
 		Algo  int    `json:"algo"`
 	} `json:"hashes"`
+}
+
+// curseForgeDependency 是 CurseForge 文件声明的一条依赖。
+//
+// relationType 取值：1 内嵌、2 可选、3 必需、4 工具（当可选处理）、5 不兼容、6 内嵌。
+type curseForgeDependency struct {
+	ModID        int64 `json:"modId"`
+	RelationType int   `json:"relationType"`
 }
 
 // curseForgeFilesResponse 是 /v1/mods/{id}/files 的响应。
@@ -136,13 +150,19 @@ func curseForgeLoaderType(loader string) int {
 
 // curseForgeSortField 把排序方式映射成 CurseForge 的 sortField 与 sortOrder。
 //
-// relevance 用「热度」（Popularity），downloads 用「总下载量」，updated 用「最后更新」。
+// relevance 用「热度」（Popularity），downloads 用「总下载量」，updated 用「最后更新」；
+// follows（POPULARITY）也映射到热度，newest（DATE_CREATED）映射到 sortField 11
+// （对齐 HMCL CurseForgeRemoteAddonRepository.toModsSearchSortField）。
 func curseForgeSortField(sort string) (field int, order string) {
 	switch strings.ToLower(strings.TrimSpace(sort)) {
 	case SortDownloads:
 		return curseForgeSortTotalDownloads, "desc"
 	case SortUpdated:
 		return curseForgeSortLastUpdated, "desc"
+	case SortNewest:
+		return curseForgeSortDateCreated, "desc"
+	case SortFollows:
+		return curseForgeSortPopularity, "desc"
 	default:
 		return curseForgeSortPopularity, "desc"
 	}
@@ -182,10 +202,14 @@ func (c *Client) searchCurseForge(ctx context.Context, req SearchRequest, kind s
 	if loaderType := curseForgeLoaderType(req.Loader); loaderType > 0 {
 		params.Set("modLoaderType", strconv.Itoa(loaderType))
 	}
+	if categoryID, err := strconv.Atoi(strings.TrimSpace(req.Category)); err == nil && categoryID > 0 {
+		// 分类 id（对齐 HMCL CurseForgeRemoteAddonRepository.search 的 categoryId）。
+		params.Set("categoryId", strconv.Itoa(categoryID))
+	}
 
 	endpoint := queryURL(baseURL(c.CurseForgeBase, curseForgeBase), "mods/search", params)
 	var resp curseForgeSearchResponse
-	if err := c.doJSON(ctx, endpoint, headers, &resp); err != nil {
+	if err := c.doJSONCandidates(ctx, endpoint, headers, &resp); err != nil {
 		return SearchResult{}, fmt.Errorf("搜索 CurseForge 内容失败：%w", err)
 	}
 
@@ -216,31 +240,49 @@ func (c *Client) versionsCurseForge(ctx context.Context, req VersionsRequest, pr
 
 	endpoint := queryURL(baseURL(c.CurseForgeBase, curseForgeBase), "mods/"+url.PathEscape(projectID)+"/files", params)
 	var resp curseForgeFilesResponse
-	if err := c.doJSON(ctx, endpoint, headers, &resp); err != nil {
+	if err := c.doJSONCandidates(ctx, endpoint, headers, &resp); err != nil {
 		return nil, fmt.Errorf("查询 CurseForge 文件列表失败：%w", err)
 	}
 
 	out := make([]Version, 0, len(resp.Data))
 	for _, file := range resp.Data {
-		out = append(out, convertCurseForgeFile(file))
+		version := convertCurseForgeFile(file)
+		// 文件声明的依赖记进进程内的旁表：依赖解析递归展开时用它取回
+		// （Version 结构里不放依赖字段，保持 JSON 契约不变）。
+		rememberCurseForgeDependencies(Version{ProjectID: projectID, ID: version.ID}, file.Dependencies)
+		out = append(out, version)
 	}
 	return out, nil
 }
 
-// curseForgeVersionFile 取 CurseForge 某个文件的下载信息。
-func (c *Client) curseForgeVersionFile(ctx context.Context, projectID, fileID string) (VersionFile, error) {
+// curseForgeFileDetail 带回文件声明的依赖一起取 CurseForge 的文件信息。
+//
+// 安装时靠这份详情把依赖数组一起拿到（对齐 HMCL 的 CurseAddon.LatestFile.dependencies）。
+type curseForgeFileDetail struct {
+	// file 文件本身的下载信息。
+	file VersionFile
+	// dependencies 该文件声明的依赖（relationType 等原始字段）。
+	dependencies []curseForgeDependency
+}
+
+// curseForgeFileDetail 取 CurseForge 某个文件的下载信息与依赖声明。
+func (c *Client) curseForgeFileDetail(ctx context.Context, projectID, fileID string) (curseForgeFileDetail, error) {
 	headers := c.curseForgeHeaders()
 	if strings.TrimSpace(projectID) == "" {
-		return VersionFile{}, errors.New("未指定项目 id")
+		return curseForgeFileDetail{}, errors.New("未指定项目 id")
 	}
 
 	endpoint := queryURL(baseURL(c.CurseForgeBase, curseForgeBase),
 		"mods/"+url.PathEscape(projectID)+"/files/"+url.PathEscape(fileID), nil)
 	var resp curseForgeFileResponse
-	if err := c.doJSON(ctx, endpoint, headers, &resp); err != nil {
-		return VersionFile{}, fmt.Errorf("查询 CurseForge 文件信息失败：%w", err)
+	if err := c.doJSONCandidates(ctx, endpoint, headers, &resp); err != nil {
+		return curseForgeFileDetail{}, fmt.Errorf("查询 CurseForge 文件信息失败：%w", err)
 	}
-	return convertCurseForgeFile(resp.Data).Files[0], nil
+	version := convertCurseForgeFile(resp.Data)
+	return curseForgeFileDetail{
+		file:         version.Files[0],
+		dependencies: resp.Data.Dependencies,
+	}, nil
 }
 
 // convertCurseForgeMod 把 CurseForge 的项目转成本包的 Project。
@@ -303,8 +345,14 @@ func convertCurseForgeFile(file curseForgeFile) Version {
 	if name == "" {
 		name = file.FileName
 	}
+	projectID := ""
+	if file.ModID > 0 {
+		// 文件项自带 modId：把它当作版本的项目 id，依赖解析与去重要用到。
+		projectID = strconv.FormatInt(file.ModID, 10)
+	}
 	return Version{
 		ID:            strconv.FormatInt(file.ID, 10),
+		ProjectID:     projectID,
 		Name:          name,
 		VersionNumber: file.FileName,
 		GameVersions:  gameVersions,

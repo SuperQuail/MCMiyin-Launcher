@@ -14,7 +14,7 @@ import {
   type SystemMemory,
 } from "../../api/types";
 import { useI18n, type MessageKey } from "../../i18n";
-import { useAppState } from "../../state/AppState";
+import { errorText, useAppState } from "../../state/AppState";
 import { Button, Checkbox, Disclosure, Field, Progress, Select } from "../../ui";
 import { BackgroundPicker } from "./BackgroundPicker";
 import { DownloadSection } from "./DownloadSection";
@@ -69,6 +69,31 @@ export function SettingsView() {
   const [memory, setMemory] = useState(String(app.settings.max_memory_mb));
   const [jvmArgs, setJvmArgs] = useState(joinJvmArgs(app.settings.jvm_args));
   const [systemMemory, setSystemMemory] = useState<SystemMemory | null>(null);
+  /** 正在导出启动器日志（避免连点）。 */
+  const [exportingLog, setExportingLog] = useState(false);
+
+  /** 打开目录类绑定：失败只提示，不改变界面。 */
+  async function openFolder(action: () => Promise<void>): Promise<void> {
+    try {
+      await action();
+    } catch (failure) {
+      app.notify("error", t("notify.openFolderFailed", { error: errorText(failure) }));
+    }
+  }
+
+  /** 导出启动器日志：后端返回保存路径，空串表示用户取消。 */
+  async function exportLog(): Promise<void> {
+    if (exportingLog) return;
+    setExportingLog(true);
+    try {
+      const path = await api.exportLauncherLog();
+      if (path) app.notify("success", t("notify.launcherLogExported", { path }));
+    } catch (failure) {
+      app.notify("error", t("notify.exportLauncherLogFailed", { error: errorText(failure) }));
+    } finally {
+      setExportingLog(false);
+    }
+  }
 
   // 自动分配的内存说明里给出预计容量；读取失败不展示数值
   useEffect(() => {
@@ -254,9 +279,7 @@ export function SettingsView() {
           <SettingRow title={t("settings.update.mirror")} sub={t("settings.update.mirrorHint")}>
             <Checkbox
               checked={app.settings.network.use_mirrors}
-              onChange={(checked) =>
-                void app.patchSettings({ network: { ...app.settings.network, use_mirrors: checked } })
-              }
+              onChange={(checked) => void app.setMirrors(checked)}
             >
               {t("common.enable")}
             </Checkbox>
@@ -395,6 +418,28 @@ export function SettingsView() {
       <LaunchSection />
 
       <JavaSection />
+
+      <SettingGroup title={t("settings.group.logs")}>
+        <div className="set-list card">
+          <SettingRow title={t("settings.logs.openLogsDir")}>
+            <Button variant="tonal" onClick={() => void openFolder(api.openLogsDir)}>
+              {t("common.open")}
+            </Button>
+          </SettingRow>
+
+          <SettingRow title={t("settings.logs.openDataDir")}>
+            <Button variant="tonal" onClick={() => void openFolder(api.openDataDir)}>
+              {t("common.open")}
+            </Button>
+          </SettingRow>
+
+          <SettingRow title={t("settings.logs.export")}>
+            <Button variant="tonal" loading={exportingLog} onClick={() => void exportLog()}>
+              {t("settings.logs.export")}
+            </Button>
+          </SettingRow>
+        </div>
+      </SettingGroup>
 
       <SettingGroup title={t("settings.group.about")}>
         <section className="about card">

@@ -153,20 +153,25 @@ func NormalizeArch(raw string) string {
 	}
 }
 
-// RequiredMajorForGameVersion 按游戏版本号推断运行所需的 Java 主版本。
+// RequiredMajorForGameVersion 按游戏版本号推断运行所需的最低 Java 主版本。
 //
-// 规则对齐 Mojang 的版本要求：
+// 规则对齐 HMCL GameJavaVersion.getMinimumJavaVersion 与 Mojang 的版本要求：
 //
 //	1.20.5 及以上 → 21（Mojang 从 1.20.5 起要求 Java 21）
-//	1.17 – 1.20.4 → 17（1.17 官方要求 Java 16、1.18 起要求 Java 17；这里统一按 17，
-//	                  避免用户为 1.17 额外安装一份 Java 16）
-//	其余（1.16 及更早、快照、无法解析）→ 8
+//	1.18 – 1.20.4 → 17
+//	1.17.x       → 16（1.17 官方要求 Java 16，1.18 起要求 Java 17）
+//	1.13 – 1.16  → 8
+//	其余（1.12 及更早、快照、无法解析）→ 8
+//
+// 返回的是「最低要求」而不是精确版本：实际选 Java 时按范围挑（见 Constraints）。
 func RequiredMajorForGameVersion(gameVersion string) int {
 	switch {
 	case GameVersionAtLeast(gameVersion, "1.20.5"):
 		return 21
-	case GameVersionAtLeast(gameVersion, "1.17"):
+	case GameVersionAtLeast(gameVersion, "1.18"):
 		return 17
+	case GameVersionAtLeast(gameVersion, "1.17"):
+		return 16
 	default:
 		return 8
 	}

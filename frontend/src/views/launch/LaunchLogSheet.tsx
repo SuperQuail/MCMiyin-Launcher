@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
+import { api } from "../../api/bridge";
 import {
   isLaunching,
   launchEmptyHint,
@@ -7,10 +8,13 @@ import {
   launchStatusLabel,
   showLaunchPrepare,
 } from "../../api/launch";
-import { useAppState } from "../../state/AppState";
+import { errorText, useAppState } from "../../state/AppState";
 import { useI18n } from "../../i18n";
 import { Button, Checkbox, Progress, Sheet } from "../../ui";
 import "./launch.css";
+
+/** 导出日志时用的换行符。 */
+const NEXT_LINE = String.fromCharCode(10);
 
 /**
  * 日志窗口（对齐 HMCL `LogWindow`）：单窗口里的大号 `Sheet`，挂在窗口级。
@@ -29,6 +33,7 @@ export function LaunchLogSheet() {
   const instance = app.instances.find((item) => item.id === instanceId) ?? null;
   const [autoScroll, setAutoScroll] = useState(true);
   const [wrap, setWrap] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const view = useRef<HTMLDivElement | null>(null);
   const lines = launch?.lines ?? [];
   const running = isLaunching(launch);
@@ -42,6 +47,20 @@ export function LaunchLogSheet() {
   }, [autoScroll, lines.length]);
 
   if (!instanceId) return null;
+
+  /** 把当前日志导出到用户选择的文件（取消返回空串，不提示）。 */
+  async function exportLog(): Promise<void> {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const path = await api.exportTextFile(lines.join(NEXT_LINE), "latest.log");
+      if (path) app.notify("success", t("launch.log.exported", { path }));
+    } catch (failure) {
+      app.notify("error", t("launch.log.exportFailed", { error: errorText(failure) }));
+    } finally {
+      setExporting(false);
+    }
+  }
 
   return (
     <Sheet
@@ -65,6 +84,14 @@ export function LaunchLogSheet() {
           onClick={() => app.clearLaunchLog(instanceId)}
         >
           {t("launch.log.clear")}
+        </Button>
+        <Button
+          variant="tonal"
+          loading={exporting}
+          disabled={lines.length === 0}
+          onClick={() => void exportLog()}
+        >
+          {t("launch.log.export")}
         </Button>
         <Button
           variant="tonal"

@@ -1,17 +1,19 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { formatBytes, formatSpeed } from "../../api/art";
+import { api } from "../../api/bridge";
 import { fileNameFromUrl, isHttpUrl } from "../../api/download";
 import {
   DOWNLOAD_CHUNK_SIZES,
   DOWNLOAD_RETRIES_RANGE,
   DOWNLOAD_THREADS_RANGE,
+  type DownloadCacheInfo,
   type DownloadStatus,
   type DownloadTask,
 } from "../../api/types";
 import { useI18n, type MessageKey } from "../../i18n";
 import { errorText, useAppState } from "../../state/AppState";
-import { Button, Checkbox, Field, Progress, Select } from "../../ui";
+import { Button, Checkbox, Field, Progress, Select, Sheet } from "../../ui";
 import { SettingGroup, SettingRow } from "./rows";
 
 /** 任务状态的文案键。 */
@@ -110,6 +112,56 @@ export function DownloadSection() {
   const [url, setUrl] = useState("");
   const [touched, setTouched] = useState(false);
   const [adding, setAdding] = useState(false);
+
+  // 下载缓存信息与清除确认
+  const [cache, setCache] = useState<DownloadCacheInfo | null>(null);
+  const [cacheLoading, setCacheLoading] = useState(true);
+  const [cacheFailed, setCacheFailed] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [clearing, setClearing] = useState(false);
+
+  const loadCache = useCallback(async () => {
+    setCacheLoading(true);
+    setCacheFailed(false);
+    try {
+      setCache(await api.getDownloadCacheInfo());
+    } catch {
+      setCache(null);
+      setCacheFailed(true);
+    } finally {
+      setCacheLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadCache();
+  }, [loadCache]);
+
+  async function clearCache(): Promise<void> {
+    if (clearing) return;
+    setClearing(true);
+    try {
+      await api.clearDownloadCache();
+      app.notify("success", t("settings.download.cacheCleared"));
+      setConfirmClear(false);
+      await loadCache();
+    } catch (cause) {
+      app.notify("error", t("settings.download.cacheFailed") + ": " + errorText(cause));
+    } finally {
+      setClearing(false);
+    }
+  }
+
+  const cacheSub = cacheFailed
+    ? t("settings.download.cacheFailed")
+    : cacheLoading
+      ? t("common.loading")
+      : cache && cache.files > 0
+        ? t("settings.download.cacheInfo", {
+            size: formatBytes(cache.size_bytes),
+            files: cache.files,
+          })
+        : t("settings.download.cacheEmpty");
 
   // 后端设置变化（首次读取或在别处修改）时同步草稿
   useEffect(() => {
@@ -229,6 +281,12 @@ export function DownloadSection() {
           </Field>
         </SettingRow>
 
+        <SettingRow title={t("settings.download.cache")} sub={cacheSub}>
+          <Button variant="tonal" onClick={() => setConfirmClear(true)}>
+            {t("settings.download.clearCache")}
+          </Button>
+        </SettingRow>
+
         <div className="set-item set-item--stack">
           <div className="set-item__text">
             <span className="set-item__title">{t("settings.download.custom")}</span>
@@ -272,6 +330,23 @@ export function DownloadSection() {
           </div>
         )}
       </div>
+
+      {confirmClear && (
+        <Sheet
+          title={t("settings.download.clearCacheTitle")}
+          onClose={() => setConfirmClear(false)}
+          actions={
+            <>
+              <Button onClick={() => setConfirmClear(false)}>{t("common.cancel")}</Button>
+              <Button variant="danger" loading={clearing} onClick={() => void clearCache()}>
+                {t("settings.download.clearCache")}
+              </Button>
+            </>
+          }
+        >
+          <p className="sheet__note">{t("settings.download.clearCacheConfirm")}</p>
+        </Sheet>
+      )}
     </SettingGroup>
   );
 }

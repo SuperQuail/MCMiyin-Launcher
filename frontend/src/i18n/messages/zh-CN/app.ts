@@ -137,4 +137,7 @@ export const app = {
   "notify.modpackExported": "整合包已导出：{path}",
   "notify.exportModpackFailed": "导出整合包失败：{error}",
   "notify.installedContent": "已安装 {title}",
+  "notify.mirrorsFailed": "切换内容镜像失败：{error}",
+  "notify.launcherLogExported": "启动器日志已导出到 {path}",
+  "notify.exportLauncherLogFailed": "导出启动器日志失败：{error}",
 } as const;

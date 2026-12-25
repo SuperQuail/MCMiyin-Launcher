@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { formatBytes, formatDate } from "../../api/art";
+import { formatBytes, formatDate, loaderLabel } from "../../api/art";
+import { api } from "../../api/bridge";
 import {
+  contentCategoryOptions,
   contentLoaderOptions,
   CONTENT_PAGE_SIZE,
   contentSortOptions,
@@ -14,8 +16,10 @@ import {
   contentVersionMeta,
 } from "../../api/content";
 import type {
+  ContentCategory,
   ContentKindRemote,
   ContentProject,
+  ContentProjectDetail,
   ContentSource,
   ContentSort,
   ContentVersion,
@@ -46,6 +50,7 @@ function ContentDetailSheet({
   const { t } = useI18n();
   const { listContentVersions, installContent, selectedInstance } = app;
   const [versions, setVersions] = useState<ContentVersion[]>([]);
+  const [detail, setDetail] = useState<ContentProjectDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [busyId, setBusyId] = useState("");
@@ -73,6 +78,22 @@ function ContentDetailSheet({
   useEffect(() => {
     void load();
   }, [load]);
+
+  // 项目详情（正文与支持的版本 / 加载器）：取不到就不显示正文块
+  useEffect(() => {
+    let alive = true;
+    void api
+      .getContentProject(project.source, kind, project.id)
+      .then((value) => {
+        if (alive) setDetail(value);
+      })
+      .catch(() => {
+        if (alive) setDetail(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [kind, project.id, project.source]);
 
   async function install(version: ContentVersion): Promise<void> {
     if (!selectedInstance || busyId) return;
@@ -128,6 +149,19 @@ function ContentDetailSheet({
             )}
           </div>
         </div>
+
+        {detail && (detail.game_versions.length > 0 || detail.loaders.length > 0) && (
+          <p className="cb-detail__support">
+            {[
+              detail.game_versions.slice(0, 6).join(" / "),
+              detail.loaders.map((item) => loaderLabel(item)).join(" / "),
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
+        )}
+
+        {detail?.body && <div className="cb-detail__body">{detail.body}</div>}
 
         {!selectedInstance && <p className="cb-detail__hint">{t("common.noInstance")}</p>}
 
@@ -218,6 +252,8 @@ export function ContentBrowser({
   const [versionEdited, setVersionEdited] = useState(false);
   const [loaderEdited, setLoaderEdited] = useState(false);
 
+  const [categories, setCategories] = useState<ContentCategory[]>([]);
+  const [category, setCategory] = useState("");
   const [items, setItems] = useState<ContentProject[]>([]);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -246,6 +282,24 @@ export function ContentBrowser({
     return () => clearTimeout(timer);
   }, [query]);
 
+  // 分类列表跟随来源与内容类型；换来源后回到「全部分类」
+  useEffect(() => {
+    let alive = true;
+    setCategory("");
+    setCategories([]);
+    void api
+      .listContentCategories({ source, kind })
+      .then((list) => {
+        if (alive) setCategories(list);
+      })
+      .catch(() => {
+        if (alive) setCategories([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [kind, source]);
+
   const load = useCallback(
     async (offset: number, append: boolean) => {
       if (append) setLoadingMore(true);
@@ -262,6 +316,7 @@ export function ContentBrowser({
             offset,
             limit: CONTENT_PAGE_SIZE,
             sort,
+            category,
           }),
         );
         setItems((current) => (append ? [...current, ...result.items] : result.items));
@@ -278,7 +333,7 @@ export function ContentBrowser({
         setLoadingMore(false);
       }
     },
-    [debounced, gameVersion, kind, loader, notify, searchContent, sort, source, t],
+    [category, debounced, gameVersion, kind, loader, notify, searchContent, sort, source, t],
   );
 
   useEffect(() => {
@@ -288,7 +343,7 @@ export function ContentBrowser({
   // 条件变化后回到列表顶部
   useEffect(() => {
     if (list.current) list.current.scrollTop = 0;
-  }, [source, sort, debounced, gameVersion, loader]);
+  }, [category, source, sort, debounced, gameVersion, loader]);
 
   function commitVersion(): void {
     const next = versionDraft.trim();
@@ -352,6 +407,14 @@ export function ContentBrowser({
               />
             </>
           )}
+
+          <span className="cb-label">{t("content.category")}</span>
+          <Select
+            value={category}
+            options={contentCategoryOptions(categories)}
+            ariaLabel={t("content.category")}
+            onChange={setCategory}
+          />
 
           <span className="cb-label">{t("content.sort")}</span>
           <Select

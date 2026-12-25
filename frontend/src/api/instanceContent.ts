@@ -125,6 +125,20 @@ export function contentItemsOf(content: InstanceContent | null, tab: ContentTab)
 }
 
 /**
+ * 按名称过滤内容条目（对齐 HMCL `ModListPage` / `WorldListPage` 的搜索框）。
+ *
+ * 不区分大小写，同时匹配显示名与文件名；空查询返回原列表。
+ */
+export function filterContentItems(items: ContentItem[], query: string): ContentItem[] {
+  const text = query.trim().toLowerCase();
+  if (!text) return items;
+  return items.filter(
+    (item) =>
+      item.name.toLowerCase().includes(text) || item.file_name.toLowerCase().includes(text),
+  );
+}
+
+/**
  * 列表行的补充信息：`extra · 大小 · 修改时间`。
  *
  * 缺的项不显示（服务器没有大小、世界没有额外信息时只剩时间）。

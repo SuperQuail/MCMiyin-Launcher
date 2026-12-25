@@ -22,6 +22,10 @@ type microsoftStub struct {
 	xerr int64
 	// noProfile 为 true 时 Minecraft 档案接口返回 404。
 	noProfile bool
+	// licenseItems 是 /entitlements/license 返回的条目标识（空表示没有拥有权）。
+	licenseItems []string
+	// xstsUHS 非空时 XSTS 响应返回这个 uhs（默认与 Xbox Live 一致）。
+	xstsUHS string
 	// noLicense 为 true 时拥有权接口返回 404。
 	noLicense bool
 	// refreshExpired 为 true 时刷新令牌接口返回 invalid_grant。
@@ -147,9 +151,13 @@ func newMicrosoftStub(t *testing.T) (*microsoftStub, *MicrosoftClient) {
 			writeJSON(w, map[string]any{"Identity": "0", "XErr": stub.xerr, "Message": ""})
 			return
 		}
+		uhs := stub.xstsUHS
+		if uhs == "" {
+			uhs = "uhs-1"
+		}
 		writeJSON(w, map[string]any{
 			"Token":         "xsts-token",
-			"DisplayClaims": map[string]any{"xui": []map[string]string{{"uhs": "uhs-1"}}},
+			"DisplayClaims": map[string]any{"xui": []map[string]string{{"uhs": uhs}}},
 		})
 	})
 
@@ -168,6 +176,14 @@ func newMicrosoftStub(t *testing.T) (*microsoftStub, *MicrosoftClient) {
 			return
 		}
 		writeJSON(w, map[string]any{"items": []map[string]string{{"name": "game_minecraft"}}})
+	})
+
+	mux.HandleFunc("/entitlements/license", func(w http.ResponseWriter, r *http.Request) {
+		items := make([]map[string]string, 0, len(stub.licenseItems))
+		for _, name := range stub.licenseItems {
+			items = append(items, map[string]string{"name": name})
+		}
+		writeJSON(w, map[string]any{"items": items})
 	})
 
 	mux.HandleFunc("/minecraft/profile", func(w http.ResponseWriter, r *http.Request) {
@@ -194,6 +210,7 @@ func newMicrosoftStub(t *testing.T) (*microsoftStub, *MicrosoftClient) {
 		MinecraftLogin:        stub.server.URL + "/login_with_xbox",
 		MinecraftEntitlements: stub.server.URL + "/entitlements/mcstore",
 		MinecraftProfile:      stub.server.URL + "/minecraft/profile",
+		MinecraftLicense:      stub.server.URL + "/entitlements/license",
 	}
 	client.intervalUnit = time.Millisecond
 	return stub, client
@@ -305,11 +322,12 @@ func TestMicrosoftXErrMessage(t *testing.T) {
 	}
 }
 
-// TestMicrosoftNoProfile 断言没有 Minecraft Java 版档案时报出明确原因。
+// TestMicrosoftNoProfile 断言有 Java 版拥有权但没有 Minecraft 档案时报出明确原因。
 func TestMicrosoftNoProfile(t *testing.T) {
 	stub, client := newMicrosoftStub(t)
 	stub.pending.Store(0)
 	stub.noProfile = true
+	stub.licenseItems = []string{"game_minecraft"}
 
 	if _, err := client.Authenticate(context.Background(), "ms-access", "ms-refresh"); err == nil ||
 		!strings.Contains(err.Error(), "尚未创建游戏档案") {
@@ -475,5 +493,60 @@ func TestMicrosoftDefaultEndpoints(t *testing.T) {
 	}
 	if len(DefaultMicrosoftClientID) != 36 {
 		t.Errorf("内置客户端 ID 形态不符: %q", DefaultMicrosoftClientID)
+	}
+}
+
+// TestMicrosoftProfileNotFoundWithoutLicense 断言档案 404 且没有 Java 版拥有权时给出许可证提示。
+//
+// 对齐 HMCL MicrosoftService.getMinecraftProfile：档案 404 时再查 entitlements/license，
+// 区分「没有 Java 版拥有权」与「有拥有权但没创建档案」。
+func TestMicrosoftProfileNotFoundWithoutLicense(t *testing.T) {
+	stub, client := newMicrosoftStub(t)
+	stub.noProfile = true
+	stub.licenseItems = nil
+
+	if _, err := client.Authenticate(context.Background(), "ms-access", "ms-refresh"); err == nil ||
+		!strings.Contains(err.Error(), "拥有权") {
+		t.Fatalf("没有 Java 版拥有权时应报拥有权提示，实际: %v", err)
+	}
+}
+
+// TestMicrosoftProfileNotFoundWithLicense 断言档案 404 但拥有 game_minecraft 时仍报「未创建档案」。
+func TestMicrosoftProfileNotFoundWithLicense(t *testing.T) {
+	stub, client := newMicrosoftStub(t)
+	stub.noProfile = true
+	stub.licenseItems = []string{"game_minecraft"}
+
+	if _, err := client.Authenticate(context.Background(), "ms-access", "ms-refresh"); err == nil ||
+		!strings.Contains(err.Error(), "尚未创建游戏档案") {
+		t.Fatalf("有拥有权但没档案时应报未创建游戏档案，实际: %v", err)
+	}
+}
+
+// TestMicrosoftXstsUHSMismatch 断言 XSTS 返回的 uhs 与 Xbox Live 不一致时按响应异常处理。
+func TestMicrosoftXstsUHSMismatch(t *testing.T) {
+	stub, client := newMicrosoftStub(t)
+	stub.xstsUHS = "uhs-other"
+
+	if _, err := client.Authenticate(context.Background(), "ms-access", "ms-refresh"); err == nil ||
+		!strings.Contains(err.Error(), "不一致") {
+		t.Fatalf("uhs 不一致时应报响应异常，实际: %v", err)
+	}
+}
+
+// TestMicrosoftXstsXErrOnUnauthorized 断言 XSTS 的 401 按 XErr 翻译（不是笼统的 HTTP 401）。
+func TestMicrosoftXstsXErrOnUnauthorized(t *testing.T) {
+	stub, client := newMicrosoftStub(t)
+	stub.xerr = xerrAddFamily
+
+	_, err := client.Authenticate(context.Background(), "ms-access", "ms-refresh")
+	if err == nil {
+		t.Fatal("XSTS 拒绝授权时应当报错")
+	}
+	if !strings.Contains(err.Error(), "家庭组") {
+		t.Errorf("401 带 XErr 时应当翻译成家庭组提示，实际: %v", err)
+	}
+	if strings.Contains(err.Error(), "HTTP 401") {
+		t.Errorf("不该只给出 HTTP 401，实际: %v", err)
 	}
 }

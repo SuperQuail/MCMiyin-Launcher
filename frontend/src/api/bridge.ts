@@ -13,10 +13,14 @@
 import { t } from "../i18n";
 import { createDemoApi } from "./demo";
 import {
+  normalizeAccountSkin,
   normalizeAuthServers,
   normalizeAuthlibLoginResult,
+  normalizeContentCategories,
+  normalizeContentProjectDetail,
   normalizeContentSearchResult,
   normalizeContentVersions,
+  normalizeDownloadCacheInfo,
   normalizeGameManifest,
   normalizeInstallProgress,
   normalizeInstanceContent,
@@ -31,6 +35,7 @@ import {
   normalizeLaunchLog,
   normalizeLaunchProgress,
   normalizeLoaders,
+  normalizeLocalFileUpdates,
   normalizeMicrosoftLogin,
   normalizeMicrosoftLoginEvent,
   normalizeMicrosoftLoginProgress,
@@ -41,13 +46,18 @@ import {
   normalizeSystemMemory,
   normalizeWorldBackups,
   type Account,
+  type AccountSkin,
   type AuthlibLoginResult,
   type AuthServer,
+  type ContentCategoriesRequest,
+  type ContentCategory,
   type ContentKind,
+  type ContentProjectDetail,
   type ContentSearchRequest,
   type ContentSearchResult,
   type ContentVersion,
   type ContentVersionRequest,
+  type DownloadCacheInfo,
   type DownloadTask,
   type InstallContentRequest,
   type InstallGameRequest,
@@ -66,6 +76,7 @@ import {
   type LaunchLogEvent,
   type LaunchProgress,
   type LoaderOption,
+  type LocalFileUpdate,
   type MicrosoftLogin,
   type MicrosoftLoginEvent,
   type MicrosoftLoginFlow,
@@ -73,6 +84,7 @@ import {
   type ModpackPreview,
   type NBTFileEntry,
   type NBTNode,
+  type OfflineSkin,
   type Settings,
   type WorldBackup,
 } from "./types";
@@ -209,6 +221,36 @@ function createDesktopApi(): LauncherApi {
       return typeof value === "string" ? value : "";
     },
 
+    // 取不到皮肤时后端退回按 UUID 选的默认头像，仍失败才 reject
+    async getAccountAvatarOrFallback(accountId: string): Promise<string> {
+      const value = await call<string>("GetAccountAvatarOrFallback", accountId);
+      return typeof value === "string" ? value : "";
+    },
+
+    getAccountSkin: async (accountId: string): Promise<AccountSkin> =>
+      normalizeAccountSkin(await call("GetAccountSkin", accountId)),
+
+    setOfflineSkin: (accountId: string, skin: OfflineSkin) =>
+      call<Account>("SetOfflineSkin", accountId, skin),
+
+    clearOfflineSkin: (accountId: string) => call<Account>("ClearOfflineSkin", accountId),
+
+    uploadAccountSkin: (accountId: string, skinPath: string, model: string) =>
+      call<void>("UploadAccountSkin", accountId, skinPath, model),
+
+    async canUploadAccountSkin(accountId: string): Promise<boolean> {
+      const value = await call<boolean>("CanUploadAccountSkin", accountId);
+      return value === true;
+    },
+
+    // 文件选择框：用户取消时返回空串
+    async pickSkinFile(): Promise<string> {
+      const value = await call<string>("PickSkinFile");
+      return typeof value === "string" ? value : "";
+    },
+
+    refreshAccount: (accountId: string) => call<Account>("RefreshAccount", accountId),
+
     async startMicrosoftLogin(flow: MicrosoftLoginFlow): Promise<MicrosoftLogin> {
       return normalizeMicrosoftLogin(await call("StartMicrosoftLogin", flow));
     },
@@ -262,10 +304,33 @@ function createDesktopApi(): LauncherApi {
     searchContent: async (request: ContentSearchRequest): Promise<ContentSearchResult> =>
       normalizeContentSearchResult(await call("SearchContent", request)),
 
+    listContentCategories: async (
+      request: ContentCategoriesRequest,
+    ): Promise<ContentCategory[]> =>
+      normalizeContentCategories(await call("ListContentCategories", request)),
+
+    getContentProject: async (
+      source: string,
+      kind: string,
+      projectId: string,
+    ): Promise<ContentProjectDetail> =>
+      normalizeContentProjectDetail(await call("GetContentProject", source, kind, projectId)),
+
     listContentVersions: async (request: ContentVersionRequest): Promise<ContentVersion[]> =>
       normalizeContentVersions(await call("ListContentVersions", request)),
 
     installContent: (request: InstallContentRequest) => call<void>("InstallContent", request),
+
+    checkInstanceContentUpdates: async (
+      instanceId: string,
+      kind: string,
+      releaseOnly: boolean,
+    ): Promise<LocalFileUpdate[]> =>
+      normalizeLocalFileUpdates(
+        await call("CheckInstanceContentUpdates", instanceId, kind, releaseOnly),
+      ),
+
+    setContentMirrors: (enabled: boolean) => call<void>("SetContentMirrors", enabled),
 
     listGameVersions: async () => normalizeGameManifest(await call("ListGameVersions")),
 
@@ -386,6 +451,26 @@ function createDesktopApi(): LauncherApi {
     cancelDownload: (id) => call<void>("CancelDownload", id),
 
     removeDownload: (id) => call<void>("RemoveDownload", id),
+
+    getDownloadCacheInfo: async (): Promise<DownloadCacheInfo> =>
+      normalizeDownloadCacheInfo(await call("GetDownloadCacheInfo")),
+
+    clearDownloadCache: () => call<void>("ClearDownloadCache"),
+
+    openDataDir: () => call<void>("OpenDataDir"),
+
+    openLogsDir: () => call<void>("OpenLogsDir"),
+
+    // 保存对话框：用户取消时返回空串
+    async exportLauncherLog(): Promise<string> {
+      const value = await call<string>("ExportLauncherLog");
+      return typeof value === "string" ? value : "";
+    },
+
+    async exportTextFile(content: string, suggestedName: string): Promise<string> {
+      const value = await call<string>("ExportTextFile", content, suggestedName);
+      return typeof value === "string" ? value : "";
+    },
 
     onUpdateLog: eventChannel<string>(UPDATE_LOG_EVENT, (payload) => String(payload ?? "")),
 

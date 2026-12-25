@@ -1,5 +1,8 @@
+import { useState } from "react";
+
+import { downloadableJavaMajor } from "../../api/launch";
 import { useI18n } from "../../i18n";
-import { useAppState } from "../../state/AppState";
+import { errorText, useAppState } from "../../state/AppState";
 import { Icon } from "../../app/icons";
 import { Button, Sheet } from "../../ui";
 import "./launch.css";
@@ -7,15 +10,31 @@ import "./launch.css";
 /**
  * 启动失败弹窗：后端 `LaunchInstance` / `TestGame` reject 或推 `launch:error` 时弹。
  *
- * 只放一行错误原文（缺账号 / 缺 Java / 缺文件 / 已在运行），不做多余解释。
+ * 错误原文按后端给的多行文案展示；文案里写明缺哪个 Java 主版本时，给出「下载 Java N」
+ * 入口（复用 Java 管理里的下载流程，可在设置页查看进度）。
  */
 export function LaunchErrorSheet() {
   const app = useAppState();
   const { t } = useI18n();
+  const [busy, setBusy] = useState(false);
   const data = app.launchError;
   if (!data) return null;
 
   const instance = app.instances.find((item) => item.id === data.instanceId) ?? null;
+  const javaMajor = downloadableJavaMajor(data.error);
+
+  async function downloadJava(major: number): Promise<void> {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await app.installJava(major, "jre");
+      app.notify("info", t("launch.error.javaStart", { major }));
+    } catch (failure) {
+      app.notify("error", t("launch.error.javaFailed", { error: errorText(failure) }));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
     <Sheet
@@ -23,9 +42,16 @@ export function LaunchErrorSheet() {
       title={t("launch.status.failed")}
       onClose={app.dismissLaunchError}
       actions={
-        <Button variant="primary" onClick={app.dismissLaunchError}>
-          {t("common.close")}
-        </Button>
+        <>
+          {javaMajor > 0 && (
+            <Button variant="tonal" loading={busy} onClick={() => void downloadJava(javaMajor)}>
+              {t("launch.error.downloadJava", { major: javaMajor })}
+            </Button>
+          )}
+          <Button variant="primary" onClick={app.dismissLaunchError}>
+            {t("common.close")}
+          </Button>
+        </>
       }
     >
       <p className="launch-err__summary">

@@ -80,9 +80,7 @@ export function InstallersPanel({
             </>
           }
         >
-          <p className="sheet__note">
-            {t("instance.installers.removeConfirm", { name: loaderLabel(pending.kind) })}
-          </p>
+          <p className="sheet__note">{t("instance.installers.removeConfirm")}</p>
         </Sheet>
       )}
     </section>

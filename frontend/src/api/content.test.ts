@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   CONTENT_PAGE_SIZE,
   buildContentSearch,
+  contentCategoryOptions,
   contentKindLabel,
   contentLoaderOptions,
   contentProjectMeta,
@@ -149,5 +150,32 @@ describe("远程内容展示口径", () => {
     const [parsed] = normalizeContentVersions([{ id: "v1", files: [{ file_name: "a.jar", size: "1024" }] }]);
     expect(parsed.files[0]).toMatchObject({ file_name: "a.jar", size: 1024, primary: false });
     expect(parsed.version_type).toBe("release");
+  });
+});
+
+describe("内容分类筛选", () => {
+  it("分类下拉首项是「全部分类」，子分类拼成 父 / 子", () => {
+    const options = contentCategoryOptions([
+      { id: "412", name: "API and Library", kind: "mod", children: [] },
+      {
+        id: "423",
+        name: "Utility",
+        kind: "mod",
+        children: [{ id: "424", name: "Economy", kind: "mod", children: [] }],
+      },
+    ]);
+    expect(options[0].value).toBe("");
+    expect(options.map((item) => item.value)).toEqual(["", "412", "423", "424"]);
+    expect(options[3].label).toBe("Utility / Economy");
+  });
+
+  it("搜索请求带上分类（空串表示不限制）", () => {
+    const request = buildContentSearch({
+      source: "modrinth",
+      kind: "mod",
+      category: "  optimization  ",
+    });
+    expect(request.category).toBe("optimization");
+    expect(buildContentSearch({ source: "modrinth", kind: "mod" }).category).toBe("");
   });
 });

@@ -69,6 +69,11 @@ func Update(ctx context.Context, instanceID string, opts Options, prev Record, o
 		return Record{}, err
 	}
 
+	// 刷新实例目录里的整合包标记（内容与版本可能已变化）。
+	if err := writeMarker(opts.GameDir, id, parsed.preview, source); err != nil {
+		report(install.StageAssets, "整合包标记保存失败，界面可能无法识别这是整合包实例", 1, 1)
+	}
+
 	// 清理上一版受管、这一版已不再列出的文件（以及它们留下的空目录）。
 	stale := staleManagedFiles(prev.ManagedFiles, managed)
 	if len(stale) > 0 {

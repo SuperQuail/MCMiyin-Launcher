@@ -785,3 +785,25 @@
   font-size: 12.5px;
   letter-spacing: 0;
 }
+
+/* 项目详情：支持的版本 / 加载器一行，正文放在可滚动的块里 */
+.cb-detail__support {
+  margin: 0;
+  font-size: 12px;
+  color: var(--on-surface-variant);
+  overflow-wrap: anywhere;
+}
+
+.cb-detail__body {
+  max-height: 132px;
+  padding: 8px 10px;
+  border-radius: var(--radius-xs);
+  background: var(--glass-input);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--on-surface-variant);
+  white-space: pre-wrap;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  user-select: text;
+}

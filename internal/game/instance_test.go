@@ -672,16 +672,19 @@ func TestListDirMissing(t *testing.T) {
 // Instance 的 JSON 字段名是对前端的契约，改动需谨慎。
 func TestInstanceJSONTags(t *testing.T) {
 	want := map[string]string{
-		"ID":         "id",
-		"Name":       "name",
-		"Path":       "path",
-		"Version":    "version",
-		"Loader":     "loader",
-		"Icon":       "icon",
-		"LastPlayed": "last_played",
-		"JavaMajor":  "java_major",
-		"HasJar":     "has_jar",
-		"ModCount":   "mod_count",
+		"ID":            "id",
+		"Name":          "name",
+		"Path":          "path",
+		"Version":       "version",
+		"Loader":        "loader",
+		"LoaderVersion": "loader_version,omitempty",
+		"OptiFine":      "optifine,omitempty",
+		"Modpack":       "modpack,omitempty",
+		"Icon":          "icon",
+		"LastPlayed":    "last_played",
+		"JavaMajor":     "java_major",
+		"HasJar":        "has_jar",
+		"ModCount":      "mod_count",
 	}
 	assertJSONTags(t, reflect.TypeOf(Instance{}), want)
 }

@@ -240,6 +240,7 @@ func (a *App) installerInstance() *install.Installer {
 		UseMirrors: settings.Network.UseMirrors,
 		Loader:     a.loaderClient(),
 		JavaPath:   settings.JavaPath,
+		JavaDirs:   javaSearchDirs(a.dataDir, settings.GameDir),
 	})
 }
 
@@ -1320,6 +1321,7 @@ func (a *App) repairInstaller(settings config.Settings) (*install.Installer, err
 		UseMirrors: settings.Network.UseMirrors,
 		Loader:     a.loaderClient(),
 		JavaPath:   settings.JavaPath,
+		JavaDirs:   javaSearchDirs(a.dataDir, settings.GameDir),
 	}), nil
 }
 
@@ -2104,6 +2106,8 @@ func (a *App) contentClient() (*content.Client, error) {
 	}
 	client := content.NewClient(httpClientFor(settings.Network))
 	client.Fetcher = dl
+	// 对齐 HMCL「优先使用镜像源」：内容接口与文件下载跟随全局下载源设置。
+	client.SetMirrors(settings.Network.UseMirrors)
 	return client, nil
 }
 
@@ -2145,6 +2149,14 @@ func (a *App) InstallContent(req content.InstallRequest) error {
 	dir, err := a.instanceManager().ContentDir(id, req.Kind)
 	if err != nil {
 		return err
+	}
+	// 自动安装必需依赖时按目标实例的游戏版本与加载器筛选版本。
+	gameVersion, loader := a.instanceGameVersionAndLoader(id)
+	if strings.TrimSpace(req.GameVersion) == "" {
+		req.GameVersion = gameVersion
+	}
+	if strings.TrimSpace(req.Loader) == "" {
+		req.Loader = loader
 	}
 	return client.Install(a.baseCtx(), req, dir)
 }

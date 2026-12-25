@@ -581,6 +581,7 @@ func TestAccountJSONTags(t *testing.T) {
 		"ClientToken":    "client_token,omitempty",
 		"LoginName":      "login_name,omitempty",
 		"UserProperties": "user_properties,omitempty",
+		"Skin":           "skin,omitempty",
 	}
 
 	typ := reflect.TypeOf(Account{})

@@ -183,7 +183,12 @@ func Import(ctx context.Context, zipPath, instanceName string, opts Options, onP
 		return err
 	}
 
-	// 5. 记录本次导入，供「更新整合包」使用。
+	// 5. 在实例目录写整合包标记（实例扫描据此把实例识别为整合包实例）。
+	if err := writeMarker(opts.GameDir, instanceID, parsed.preview, zipPath); err != nil {
+		report(install.StageAssets, "整合包标记保存失败，界面可能无法识别这是整合包实例", 1, 1)
+	}
+
+	// 6. 记录本次导入，供「更新整合包」使用。
 	if strings.TrimSpace(opts.DataDir) != "" {
 		record := Record{
 			InstanceID:   instanceID,

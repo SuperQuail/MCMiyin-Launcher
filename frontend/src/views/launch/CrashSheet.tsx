@@ -1,10 +1,16 @@
 import { MIYIN } from "../../api/art";
+import { api } from "../../api/bridge";
 import { instanceSubtitle } from "../../api/instances";
 import { crashInfoRows } from "../../api/launch";
+import { useState } from "react";
+
 import { useI18n } from "../../i18n";
-import { useAppState } from "../../state/AppState";
+import { errorText, useAppState } from "../../state/AppState";
 import { Button, Sheet } from "../../ui";
 import "./launch.css";
+
+/** 导出崩溃信息时用的换行符。 */
+const NEXT_LINE = String.fromCharCode(10);
 
 /** 崩溃弹窗里最多带多少行日志（后面还有的话只留尾巴）。 */
 const LOG_TAIL_LINES = 200;
@@ -19,6 +25,7 @@ const LOG_TAIL_LINES = 200;
 export function CrashSheet() {
   const app = useAppState();
   const { t } = useI18n();
+  const [exporting, setExporting] = useState(false);
   const data = app.crashDialog;
   if (!data) return null;
 
@@ -33,15 +40,46 @@ export function CrashSheet() {
   const report = data.done.crash_report.trim();
   const logTail = data.lines.slice(-LOG_TAIL_LINES);
 
+  /** 把崩溃原因、游戏信息、崩溃报告与日志导出成一个文本文件。 */
+  async function exportCrash(): Promise<void> {
+    if (exporting || !data) return;
+    setExporting(true);
+    const parts: string[] = [t("launch.crash.reason") + ": " + (data.done.reason || t("launch.crash.reasonUnknown"))];
+    for (const row of info) parts.push(row.label + ": " + row.value);
+    if (report) parts.push("", t("launch.crash.report"), report);
+    if (logTail.length > 0) parts.push("", t("launch.crash.log"), logTail.join(NEXT_LINE));
+    try {
+      const path = await api.exportTextFile(parts.join(NEXT_LINE), "crash-report.txt");
+      if (path) app.notify("success", t("launch.crash.exported", { path }));
+    } catch (failure) {
+      app.notify("error", t("launch.crash.exportFailed", { error: errorText(failure) }));
+    } finally {
+      setExporting(false);
+    }
+  }
+
   return (
     <Sheet
       className="launch-crash-sheet"
       title={t("launch.crash.title")}
       onClose={app.dismissCrash}
       actions={
-        <Button variant="primary" onClick={app.dismissCrash}>
-          {t("common.close")}
-        </Button>
+        <>
+          <Button loading={exporting} onClick={() => void exportCrash()}>
+            {t("launch.crash.export")}
+          </Button>
+          <Button
+            onClick={() => {
+              app.dismissCrash();
+              app.openLogDialog(data.instanceId);
+            }}
+          >
+            {t("launch.crash.viewLog")}
+          </Button>
+          <Button variant="primary" onClick={app.dismissCrash}>
+            {t("common.close")}
+          </Button>
+        </>
       }
     >
       <div className="launch-crash__head">

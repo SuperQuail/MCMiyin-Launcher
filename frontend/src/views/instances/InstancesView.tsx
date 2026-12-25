@@ -127,11 +127,15 @@ export function InstancesView({ onNavigate }: { onNavigate: (view: ViewId) => vo
         label: t("instances.menu.export"),
         onSelect: () => void app.exportModpack(instance.id),
       },
-      {
-        id: "update-modpack",
-        label: t("instances.menu.updateModpack"),
-        onSelect: () => void app.updateModpack(instance.id),
-      },
+      ...(instance.modpack
+        ? [
+            {
+              id: "update-modpack",
+              label: t("instances.menu.updateModpack"),
+              onSelect: () => void app.updateModpack(instance.id),
+            },
+          ]
+        : []),
       { id: "sep-2", separator: true },
       {
         id: "folder",
@@ -245,16 +249,18 @@ export function InstancesView({ onNavigate }: { onNavigate: (view: ViewId) => vo
                     </span>
                   )}
                   <span className="instances-actions">
-                    <Button
-                      variant="text"
-                      title={t("instances.menu.updateModpack")}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        void app.updateModpack(instance.id);
-                      }}
-                    >
-                      <Icon name="download" />
-                    </Button>
+                    {instance.modpack && (
+                      <Button
+                        variant="text"
+                        title={t("instances.menu.updateModpack")}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          void app.updateModpack(instance.id);
+                        }}
+                      >
+                        <Icon name="download" />
+                      </Button>
+                    )}
                     <Button
                       variant="text"
                       title={t("instances.menu.manage")}

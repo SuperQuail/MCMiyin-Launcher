@@ -377,11 +377,11 @@ func TestPrepareJavaMismatchWithCustomPath(t *testing.T) {
 
 func TestPrepareJavaNotFound(t *testing.T) {
 	g := prepareLegacyGame(t)
-	old := javaFindForIn
-	javaFindForIn = func(requiredMajor int, customPath string, extraDirs ...string) (java.Java, []java.Java, error) {
+	old := javaFindSuitable
+	javaFindSuitable = func(want java.Constraints, customPath string, extraDirs ...string) (java.Java, []java.Java, error) {
 		return java.Java{}, nil, errors.New("未找到合适的 Java：需要 Java 8\n本机未找到任何 Java\n请在设置中指定 Java 路径")
 	}
-	t.Cleanup(func() { javaFindForIn = old })
+	t.Cleanup(func() { javaFindSuitable = old })
 
 	_, err := Prepare(&Options{
 		GameDir:    g.root,
@@ -403,7 +403,8 @@ func TestRequiredJavaMajorHeuristic(t *testing.T) {
 		{"1.7.10", 8},
 		{"1.12.2", 8},
 		{"1.16.5", 8},
-		{"1.17", 17},
+		{"1.17", 16},
+		{"1.17.1", 16},
 		{"1.18.2", 17},
 		{"1.20.4", 17},
 		{"1.20.5", 21},
@@ -414,14 +415,14 @@ func TestRequiredJavaMajorHeuristic(t *testing.T) {
 		{"1.20.4-forge", 17},
 	}
 	for _, c := range cases {
-		if got := requiredJavaMajor(versionJSON{ID: c.id}, c.id); got != c.want {
-			t.Errorf("requiredJavaMajor(%q) = %d，期望 %d", c.id, got, c.want)
+		if got := javaConstraints(versionJSON{ID: c.id}, c.id, "x86_64").Minimum; got != c.want {
+			t.Errorf("javaConstraints(%q).Minimum = %d，期望 %d", c.id, got, c.want)
 		}
 	}
 
 	// 版本 JSON 里写了 javaVersion 就以它为准。
 	v := versionJSON{ID: "1.20.1", JavaVersion: &javaVersion{MajorVersion: 21}}
-	if got := requiredJavaMajor(v, "1.20.1"); got != 21 {
+	if got := javaConstraints(v, "1.20.1", "x86_64").Minimum; got != 21 {
 		t.Errorf("有 javaVersion 时应以它为准，实际 %d", got)
 	}
 }

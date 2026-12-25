@@ -11,6 +11,7 @@
 package content
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -48,6 +49,12 @@ const (
 	SortRelevance = "relevance"
 	SortDownloads = "downloads"
 	SortUpdated   = "updated"
+	// SortFollows 按关注数排序（对齐 HMCL RemoteAddonRepository.SortType.POPULARITY）。
+	// Modrinth 用 index=follows；CurseForge 用「热度」（sortField=2）。
+	SortFollows = "follows"
+	// SortNewest 按发布时间排序（对齐 HMCL SortType.DATE_CREATED）。
+	// Modrinth 用 index=newest；CurseForge 用 sortField=11。
+	SortNewest = "newest"
 )
 
 // 分页与超时常量。
@@ -88,8 +95,11 @@ type SearchRequest struct {
 	Offset int `json:"offset"`
 	// Limit 每页条数，<= 0 时取 20，超过上限按上限截断。
 	Limit int `json:"limit"`
-	// Sort 排序："relevance" | "downloads" | "updated"，缺省 relevance。
+	// Sort 排序："relevance" | "downloads" | "updated" | "follows" | "newest"，缺省 relevance。
 	Sort string `json:"sort"`
+	// Category 分类/标签筛选（Modrinth 的 categories 标签或 CurseForge 的 categoryId），
+	// 为空不过滤。取值来自 ListContentCategories。
+	Category string `json:"category"`
 }
 
 // Project 是搜索结果里的一项。
@@ -160,6 +170,8 @@ type VersionFile struct {
 type Version struct {
 	// ID 版本 id。
 	ID string `json:"id"`
+	// ProjectID 该版本所属的项目 id（Modrinth 的 /v2/version 响应里带）。
+	ProjectID string `json:"project_id,omitempty"`
 	// Name 版本展示名。
 	Name string `json:"name"`
 	// VersionNumber 版本号。
@@ -190,6 +202,13 @@ type InstallRequest struct {
 	VersionID string `json:"version_id"`
 	// InstanceID 目标实例 id。
 	InstanceID string `json:"instance_id"`
+	// GameVersion 目标游戏版本（用来筛选必需依赖的版本），为空不过滤。
+	GameVersion string `json:"game_version,omitempty"`
+	// Loader 目标加载器（用来筛选必需依赖的版本），为空不过滤。
+	Loader string `json:"loader,omitempty"`
+	// SkipDependencies 为 true 时只装主内容，不自动解析必需依赖。
+	// 缺省（false）会按 HMCL 的做法自动安装必需依赖。
+	SkipDependencies bool `json:"skip_dependencies,omitempty"`
 }
 
 // Client 访问 Modrinth / CurseForge 接口并下载内容文件。
@@ -208,15 +227,31 @@ type Client struct {
 	// 为 nil 时使用 download 包的缺省缓存仓库；缺省也没有时不做磁盘缓存。
 	// 搜索与版本列表的查询串参与缓存键，参数不同的请求各自缓存。
 	Cache *download.CacheRepository
+
+	// useMirrors 为 true 时用国内的 mcimirror 镜像（对齐 HMCL 的「优先使用镜像源」）。
+	// 为 false 时一律走官方地址。由 SetMirrors 设置；NewClient 默认 true。
+	useMirrors bool
 }
 
-// NewClient 创建使用官方接口地址的客户端。
+// SetMirrors 设置「优先使用国内镜像源」：true 时 Modrinth / CurseForge 的接口与文件
+// 下载优先走 mcimirror 镜像（失败回退官方），false 时只走官方地址。
+func (c *Client) SetMirrors(enabled bool) {
+	c.useMirrors = enabled
+}
+
+// MirrorsEnabled 返回当前是否优先使用国内镜像源。
+func (c *Client) MirrorsEnabled() bool {
+	return c.useMirrors
+}
+
+// NewClient 创建使用官方接口地址的客户端（默认优先使用国内镜像源）。
 func NewClient(httpClient *http.Client) *Client {
 	return &Client{
 		HTTP:           httpClient,
 		ModrinthBase:   "https://api.modrinth.com/v2",
 		CurseForgeBase: "https://api.curseforge.com/v1",
 		Timeout:        defaultTimeout,
+		useMirrors:     true,
 	}
 }
 
@@ -268,57 +303,107 @@ func (c *Client) Versions(ctx context.Context, req VersionsRequest) ([]Version, 
 //
 // dir 是目标目录：模组 / 资源包 / 光影是各自的目录，世界是 saves 目录（压缩包会被
 // 解压到 dir/<存档名>）。文件已存在且 sha1 一致时下载器直接跳过。
+//
+// 模组的必需依赖会被自动解析并安装（对齐 HMCL 的依赖解析），找不到合适版本的依赖
+// 记一条警告但不影响主内容，具体见 InstallDetailed。返回值保持原来的签名（只报错
+// 时不变），需要依赖清单与警告的调用方用 InstallDetailed。
 func (c *Client) Install(ctx context.Context, req InstallRequest, dir string) error {
+	_, err := c.InstallDetailed(ctx, req, dir)
+	return err
+}
+
+// InstallDetailed 与 Install 相同，但返回安装结果（落盘文件名、自动安装的依赖与警告）。
+//
+// 依赖解析流程（对齐 HMCL）：装主内容后，取它声明的必需依赖（Modrinth 的
+// dependency_type=="required"、CurseForge 的 relationType==3），逐个解析出与目标
+// 游戏版本/加载器兼容的版本并下载，再递归展开依赖自己的必需依赖。已经装过的项目
+// （按目录里的安装记录与文件名判定）不重复下载；依赖环与超长依赖链会被截断
+// （单次安装最多 maxResolvedDependencies 个依赖、递归深度最多 maxDependencyDepth 层）。
+func (c *Client) InstallDetailed(ctx context.Context, req InstallRequest, dir string) (InstallResult, error) {
 	source, err := normalizeSource(req.Source)
 	if err != nil {
-		return err
+		return InstallResult{}, err
 	}
 	kind, err := normalizeKind(req.Kind)
 	if err != nil {
-		return err
+		return InstallResult{}, err
 	}
 	if strings.TrimSpace(dir) == "" {
-		return errors.New("未指定安装目录")
+		return InstallResult{}, errors.New("未指定安装目录")
 	}
 	if strings.TrimSpace(req.VersionID) == "" {
-		return errors.New("未指定要安装的版本")
+		return InstallResult{}, errors.New("未指定要安装的版本")
 	}
 	if c.Fetcher == nil {
-		return errors.New("下载器尚未就绪")
+		return InstallResult{}, errors.New("下载器尚未就绪")
 	}
 
 	var file VersionFile
+	var declared []Dependency
+	// projectID 优先用版本响应里带的项目 id（请求里可能没填）。
+	projectID := strings.TrimSpace(req.ProjectID)
 	switch source {
 	case SourceModrinth:
 		if kind == KindWorld {
-			return errors.New("该来源不支持世界安装")
+			return InstallResult{}, errors.New("该来源不支持世界安装")
 		}
-		file, err = c.modrinthVersionFile(ctx, req.VersionID)
+		item, derr := c.modrinthVersionDetail(ctx, req.VersionID)
+		if derr != nil {
+			return InstallResult{}, derr
+		}
+		file, derr = primaryFileFromModrinth(item)
+		if derr != nil {
+			return InstallResult{}, derr
+		}
+		declared = modrinthDependencies(item.Dependencies)
+		if strings.TrimSpace(item.ProjectID) != "" {
+			projectID = strings.TrimSpace(item.ProjectID)
+		}
 	default:
-		file, err = c.curseForgeVersionFile(ctx, req.ProjectID, req.VersionID)
-	}
-	if err != nil {
-		return err
+		detail, derr := c.curseForgeFileDetail(ctx, req.ProjectID, req.VersionID)
+		if derr != nil {
+			return InstallResult{}, derr
+		}
+		file = detail.file
+		declared = curseForgeDependencies(detail.dependencies)
 	}
 	if strings.TrimSpace(file.URL) == "" {
-		return errors.New("该文件未提供下载地址")
+		return InstallResult{}, errors.New("该文件未提供下载地址")
 	}
 	name := safeFileName(file.FileName, file.URL)
 	if name == "" {
-		return errors.New("该版本的文件名不合法，无法安装")
+		return InstallResult{}, errors.New("该版本的文件名不合法，无法安装")
 	}
 
 	if kind == KindWorld {
-		return c.installWorld(ctx, file, name, dir)
+		if err := c.installWorld(ctx, file, name, dir); err != nil {
+			return InstallResult{}, err
+		}
+		return InstallResult{FileName: name, Source: source, Kind: kind}, nil
 	}
 	dest := joinUnder(dir, name)
 	if dest == "" {
-		return errors.New("该版本的文件名不合法，无法安装")
+		return InstallResult{}, errors.New("该版本的文件名不合法，无法安装")
 	}
-	if err := c.Fetcher.Fetch(ctx, file.URL, dest, file.SHA1, nil); err != nil {
-		return fmt.Errorf("下载 %s 失败：%w", name, err)
+	if err := c.fetchWithFallback(ctx, file, dest); err != nil {
+		return InstallResult{}, fmt.Errorf("下载 %s 失败：%w", name, err)
 	}
-	return nil
+
+	result := InstallResult{FileName: name, Source: source, Kind: kind}
+	// 安装记录：主内容本身也记上，后续依赖解析就不会重复装同一项目。
+	ic := newInstallContext(source, kind, dir, req.GameVersion, req.Loader)
+	ic.markInstalled(source, projectID, req.VersionID, name, file.SHA1)
+
+	if !req.SkipDependencies && kind == KindMod && len(declared) > 0 {
+		c.resolveDependencies(ctx, ic, declared, 0)
+		result.Dependencies = ic.results
+		result.Warnings = ic.warnings
+	}
+	if err := ic.persist(); err != nil {
+		// 记录写不下去不影响已完成的安装，但给一条警告方便排查。
+		result.Warnings = append(result.Warnings, fmt.Sprintf("写入安装记录失败：%v", err))
+	}
+	return result, nil
 }
 
 // normalizeSource 规整并校验来源。
@@ -366,6 +451,29 @@ func clampLimit(limit, upper int) int {
 //
 // 非 2xx 响应返回带状态码的中文错误（响应体里的错误说明尽量带上）。
 func (c *Client) doJSON(ctx context.Context, rawURL string, headers map[string]string, out any) error {
+	return c.doRequest(ctx, http.MethodGet, rawURL, headers, nil, out)
+}
+
+// doJSONBody 发一次带请求体的接口请求（POST），并把响应体解析到 out。
+//
+// 指纹查询这类接口是 POST + JSON 请求体，不能走磁盘缓存（缓存只对 GET 生效）。
+func (c *Client) doJSONBody(ctx context.Context, rawURL string, headers map[string]string, body any, out any) error {
+	var payload []byte
+	if body != nil {
+		data, err := json.Marshal(body)
+		if err != nil {
+			return fmt.Errorf("编码请求体失败：%w", err)
+		}
+		payload = data
+	}
+	return c.doRequest(ctx, http.MethodPost, rawURL, headers, payload, out)
+}
+
+// doRequest 发一次接口请求并把响应体解析到 out。
+//
+// 非 2xx 响应返回带状态码的中文错误（响应体里的错误说明尽量带上）。GET 请求会走
+// 磁盘缓存的 ETag / Last-Modified 复用，带请求体的 POST 不缓存。
+func (c *Client) doRequest(ctx context.Context, method, rawURL string, headers map[string]string, body []byte, out any) error {
 	if strings.TrimSpace(rawURL) == "" {
 		return errors.New("接口地址为空")
 	}
@@ -376,12 +484,19 @@ func (c *Client) doJSON(ctx context.Context, rawURL string, headers map[string]s
 	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, rawURL, nil)
+	var bodyReader io.Reader
+	if body != nil {
+		bodyReader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(reqCtx, method, rawURL, bodyReader)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Accept", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}

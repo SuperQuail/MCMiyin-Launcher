@@ -56,7 +56,7 @@ describe("Sidebar 账号头像", () => {
   });
 
   it("头像读取失败时回退首字母", async () => {
-    vi.spyOn(api, "getAccountAvatar").mockRejectedValue(new Error("no avatar"));
+    vi.spyOn(api, "getAccountAvatarOrFallback").mockRejectedValue(new Error("no avatar"));
     await mount();
     expect(document.body.querySelector("img.nav__avatar-img")).toBeNull();
     expect(document.body.querySelector(".nav__avatar")?.textContent).toBe("M");

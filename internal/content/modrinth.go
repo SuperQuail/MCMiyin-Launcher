@@ -38,6 +38,7 @@ type modrinthHit struct {
 // modrinthVersion 是 /v2/project/{id}/version 与 /v2/version/{id} 的响应项。
 type modrinthVersion struct {
 	ID            string         `json:"id"`
+	ProjectID     string         `json:"project_id"`
 	Name          string         `json:"name"`
 	VersionNumber string         `json:"version_number"`
 	GameVersions  []string       `json:"game_versions"`
@@ -46,6 +47,18 @@ type modrinthVersion struct {
 	DatePublished string         `json:"date_published"`
 	Downloads     int64          `json:"downloads"`
 	VersionType   string         `json:"version_type"`
+	// Dependencies 是该版本声明的依赖（dependency_type == "required" 的是必需依赖）。
+	Dependencies []modrinthDependency `json:"dependencies"`
+}
+
+// modrinthDependency 是 Modrinth 版本声明的一条依赖。
+//
+// dependency_type 取值：required / optional / incompatible / embedded。
+// version_id 与 project_id 至少有一个非空（version_id 更精确）。
+type modrinthDependency struct {
+	VersionID      string `json:"version_id"`
+	ProjectID      string `json:"project_id"`
+	DependencyType string `json:"dependency_type"`
 }
 
 // modrinthFile 是版本里的一个文件。
@@ -78,12 +91,20 @@ func modrinthProjectType(kind string) (string, error) {
 }
 
 // modrinthIndex 把排序方式映射成 /v2/search 的 index 取值。
+//
+// 对齐 HMCL ModrinthRemoteAddonRepository 的 SortType：POPULARITY 对应 follows、
+// DATE_CREATED 对应 newest、LAST_UPDATED 对应 updated、TOTAL_DOWNLOADS 对应
+// downloads，其余走 relevance。
 func modrinthIndex(sort string) string {
 	switch strings.ToLower(strings.TrimSpace(sort)) {
 	case SortDownloads:
 		return "downloads"
 	case SortUpdated:
 		return "updated"
+	case SortFollows:
+		return "follows"
+	case SortNewest:
+		return "newest"
 	default:
 		return "relevance"
 	}
@@ -104,6 +125,10 @@ func (c *Client) searchModrinth(ctx context.Context, req SearchRequest, kind str
 		// 加载器只对模组有意义：资源包与光影在 Modrinth 上不按加载器分类。
 		facets = append(facets, []string{"categories:" + loader})
 	}
+	if category := strings.TrimSpace(req.Category); category != "" {
+		// 分类标签（对齐 HMCL ModrinthRemoteAddonRepository.search 的 categories facet）。
+		facets = append(facets, []string{"categories:" + category})
+	}
 	facetsJSON, err := json.Marshal(facets)
 	if err != nil {
 		return SearchResult{}, err
@@ -118,7 +143,7 @@ func (c *Client) searchModrinth(ctx context.Context, req SearchRequest, kind str
 
 	endpoint := queryURL(baseURL(c.ModrinthBase, modrinthBase), "search", params)
 	var resp modrinthSearchResponse
-	if err := c.doJSON(ctx, endpoint, nil, &resp); err != nil {
+	if err := c.doJSONCandidates(ctx, endpoint, nil, &resp); err != nil {
 		return SearchResult{}, fmt.Errorf("搜索 Modrinth 内容失败：%w", err)
 	}
 
@@ -160,7 +185,7 @@ func (c *Client) versionsModrinth(ctx context.Context, req VersionsRequest, kind
 
 	endpoint := queryURL(baseURL(c.ModrinthBase, modrinthBase), "project/"+url.PathEscape(projectID)+"/version", params)
 	var raw []modrinthVersion
-	if err := c.doJSON(ctx, endpoint, nil, &raw); err != nil {
+	if err := c.doJSONCandidates(ctx, endpoint, nil, &raw); err != nil {
 		return nil, fmt.Errorf("查询 Modrinth 版本列表失败：%w", err)
 	}
 
@@ -171,13 +196,8 @@ func (c *Client) versionsModrinth(ctx context.Context, req VersionsRequest, kind
 	return out, nil
 }
 
-// modrinthVersionFile 取一个 Modrinth 版本的安装文件（优先主文件）。
-func (c *Client) modrinthVersionFile(ctx context.Context, versionID string) (VersionFile, error) {
-	endpoint := queryURL(baseURL(c.ModrinthBase, modrinthBase), "version/"+url.PathEscape(versionID), nil)
-	var item modrinthVersion
-	if err := c.doJSON(ctx, endpoint, nil, &item); err != nil {
-		return VersionFile{}, fmt.Errorf("查询 Modrinth 版本信息失败：%w", err)
-	}
+// primaryFileFromModrinth 从 Modrinth 的版本响应里取主文件（没有主文件时取第一个）。
+func primaryFileFromModrinth(item modrinthVersion) (VersionFile, error) {
 	if len(item.Files) == 0 {
 		return VersionFile{}, errors.New("该版本没有可下载的文件")
 	}
@@ -191,6 +211,19 @@ func (c *Client) modrinthVersionFile(ctx context.Context, versionID string) (Ver
 	return convertModrinthFile(chosen), nil
 }
 
+// modrinthVersionDetail 取一个 Modrinth 版本的完整响应（含依赖声明）。
+func (c *Client) modrinthVersionDetail(ctx context.Context, versionID string) (modrinthVersion, error) {
+	endpoint := queryURL(baseURL(c.ModrinthBase, modrinthBase), "version/"+url.PathEscape(versionID), nil)
+	var item modrinthVersion
+	if err := c.doJSONCandidates(ctx, endpoint, nil, &item); err != nil {
+		return modrinthVersion{}, fmt.Errorf("查询 Modrinth 版本信息失败：%w", err)
+	}
+	if strings.TrimSpace(item.ID) == "" {
+		return modrinthVersion{}, errors.New("该版本不存在")
+	}
+	return item, nil
+}
+
 // convertModrinthVersion 把 Modrinth 的版本响应转成本包的 Version。
 func convertModrinthVersion(item modrinthVersion) Version {
 	files := make([]VersionFile, 0, len(item.Files))
@@ -199,6 +232,7 @@ func convertModrinthVersion(item modrinthVersion) Version {
 	}
 	return Version{
 		ID:            item.ID,
+		ProjectID:     item.ProjectID,
 		Name:          item.Name,
 		VersionNumber: item.VersionNumber,
 		GameVersions:  nonNilStrings(item.GameVersions),

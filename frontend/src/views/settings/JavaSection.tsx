@@ -17,7 +17,8 @@ import { SettingGroup } from "./rows";
  * 设置页的「Java 管理」分区：可用运行时列表、手动添加、打开管理目录与自动下载。
  *
  * 运行时列表与下载状态来自 AppState（`ListJavaRuntimes` 与 `java:*` 事件），
- * 进入分区时读取一次；系统探测到的 Java 不能移除（与 Go 侧 `RemoveJava` 一致）。
+ * 进入分区时读取一次；每个运行时可以把全局 Java 设为它（写 `settings.java_path`），
+ * 系统探测到的 Java 不能移除（与 Go 侧 `RemoveJava` 一致）。
  */
 export function JavaSection() {
   const app = useAppState();
@@ -68,7 +69,9 @@ export function JavaSection() {
             </p>
           ) : (
             <ul className="java-list">
-              {app.javaRuntimes.map((item) => (
+              {app.javaRuntimes.map((item) => {
+                const inUse = app.settings.java_path.trim() === item.path;
+                return (
                 <li key={item.path} className="java-row">
                   <span className="java-row__text">
                     <span className="java-row__name">
@@ -84,6 +87,13 @@ export function JavaSection() {
                   </span>
                   <Button
                     variant="text"
+                    disabled={inUse}
+                    onClick={() => void app.patchSettings({ java_path: item.path })}
+                  >
+                    {inUse ? t("settings.java.inUse") : t("settings.java.use")}
+                  </Button>
+                  <Button
+                    variant="text"
                     disabled={item.source === "detected"}
                     title={item.source === "detected" ? t("settings.java.removeBlocked") : undefined}
                     onClick={() => void app.removeJava(item.path)}
@@ -91,7 +101,8 @@ export function JavaSection() {
                     {t("common.remove")}
                   </Button>
                 </li>
-              ))}
+                );
+              })}
             </ul>
           )}
           <div className="row-actions">

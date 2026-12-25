@@ -78,6 +78,10 @@ type MicrosoftEndpoints struct {
 	MinecraftEntitlements string
 	// MinecraftProfile 是查询 Minecraft 档案（UUID 与玩家名）的接口。
 	MinecraftProfile string
+	// MinecraftLicense 是查询许可证（拥有权明细）的接口；空时用官方地址。
+	MinecraftLicense string
+	// MinecraftSkinUpload 是上传皮肤（multipart）的接口；空时用官方地址。
+	MinecraftSkinUpload string
 }
 
 // DefaultMicrosoftEndpoints 返回微软登录链路的官方接口地址。
@@ -92,6 +96,8 @@ func DefaultMicrosoftEndpoints() MicrosoftEndpoints {
 		MinecraftLogin:        "https://api.minecraftservices.com/authentication/login_with_xbox",
 		MinecraftEntitlements: "https://api.minecraftservices.com/entitlements/mcstore",
 		MinecraftProfile:      "https://api.minecraftservices.com/minecraft/profile",
+		MinecraftLicense:      defaultMinecraftLicenseURL,
+		MinecraftSkinUpload:   minecraftSkinUploadURL,
 	}
 }
 
@@ -304,7 +310,7 @@ func (c *MicrosoftClient) Authenticate(ctx context.Context, msAccessToken, refre
 	if err != nil {
 		return MicrosoftSession{}, err
 	}
-	xstsToken, err := c.authorizeXSTS(ctx, xboxToken)
+	xstsToken, err := c.authorizeXSTS(ctx, xboxToken, uhs)
 	if err != nil {
 		return MicrosoftSession{}, err
 	}
@@ -426,9 +432,12 @@ func (c *MicrosoftClient) authenticateXboxLive(ctx context.Context, msAccessToke
 
 	var resp xboxResponse
 	_ = json.Unmarshal(body, &resp)
+	if resp.XErr != 0 && (status != http.StatusOK || strings.TrimSpace(resp.Token) == "") {
+		return "", "", xboxError(resp.XErr)
+	}
 	if status != http.StatusOK || strings.TrimSpace(resp.Token) == "" {
-		if resp.XErr != 0 {
-			return "", "", xboxError(resp.XErr)
+		if status == http.StatusBadRequest {
+			return "", "", errors.New("Xbox Live 验证方式不受支持，请改用其他方式登录（错误码 400）")
 		}
 		return "", "", fmt.Errorf("Xbox Live 认证失败：%s", describeXboxError(status, body))
 	}
@@ -438,8 +447,12 @@ func (c *MicrosoftClient) authenticateXboxLive(ctx context.Context, msAccessToke
 	return resp.Token, resp.DisplayClaims.XUI[0].UHS, nil
 }
 
-// authorizeXSTS 用 Xbox Live 令牌换 XSTS 令牌。
-func (c *MicrosoftClient) authorizeXSTS(ctx context.Context, xboxToken string) (string, error) {
+// authorizeXSTS 用 Xbox Live 令牌换 XSTS 令牌，并校验它与 Xbox Live 步骤给出的用户哈希一致。
+//
+// 对齐 HMCL MicrosoftService：XSTS 未授权时返回 401 且响应体里带 XErr，因此 401 也要
+// 先按 XErr 翻译（否则用户只看到一句 HTTP 401）；XSTS 响应里的 uhs 必须与 Xbox Live
+// 步骤一致，否则视为响应异常。
+func (c *MicrosoftClient) authorizeXSTS(ctx context.Context, xboxToken, uhs string) (string, error) {
 	payload := map[string]any{
 		"Properties": map[string]any{
 			"SandboxId":  "RETAIL",
@@ -460,11 +473,20 @@ func (c *MicrosoftClient) authorizeXSTS(ctx context.Context, xboxToken string) (
 
 	var resp xboxResponse
 	_ = json.Unmarshal(body, &resp)
+	if resp.XErr != 0 && (status != http.StatusOK || strings.TrimSpace(resp.Token) == "") {
+		// 401 与 200 都可能带 XErr（401 是 XSTS 拒绝授权）。
+		return "", xboxError(resp.XErr)
+	}
 	if status != http.StatusOK || strings.TrimSpace(resp.Token) == "" {
-		if resp.XErr != 0 {
-			return "", xboxError(resp.XErr)
+		if status == http.StatusBadRequest {
+			return "", errors.New("Xbox Live 验证方式不受支持，请改用其他方式登录（错误码 400）")
 		}
 		return "", fmt.Errorf("XSTS 授权失败：%s", describeXboxError(status, body))
+	}
+	if len(resp.DisplayClaims.XUI) > 0 {
+		if got := strings.TrimSpace(resp.DisplayClaims.XUI[0].UHS); got != "" && uhs != "" && got != uhs {
+			return "", errors.New("XSTS 授权响应的用户信息与 Xbox Live 不一致，请稍后重试")
+		}
 	}
 	return resp.Token, nil
 }
@@ -531,6 +553,15 @@ func (c *MicrosoftClient) minecraftProfile(ctx context.Context, accessToken stri
 		return "", "", fmt.Errorf("查询 Minecraft 档案失败：%w", err)
 	}
 	if status == http.StatusNotFound {
+		// 对齐 HMCL MicrosoftService.getMinecraftProfile：档案 404 时再查一次许可证
+		// 列表，区分「没有 Java 版拥有权」与「有拥有权但还没创建游戏档案」。
+		hasLicense, licErr := c.hasMinecraftLicense(ctx, accessToken)
+		if licErr != nil {
+			return "", "", fmt.Errorf("该微软账号尚未创建游戏档案，请先到 minecraft.net 创建档案（查询拥有权失败：%v）", licErr)
+		}
+		if !hasLicense {
+			return "", "", errors.New("该微软账号没有 Minecraft Java 版的拥有权，请先购买游戏")
+		}
 		return "", "", errors.New("该微软账号尚未创建游戏档案，请先到 minecraft.net 创建档案")
 	}
 	if status != http.StatusOK {
@@ -550,8 +581,44 @@ func (c *MicrosoftClient) minecraftProfile(ctx context.Context, accessToken stri
 	return strings.TrimSpace(resp.ID), strings.TrimSpace(resp.Name), nil
 }
 
-// xboxError 把 Xbox Live 错误码翻译成中文提示。
+// hasMinecraftLicense 查询 entitlements/license，判断账号是否拥有 Minecraft Java 版。
 //
+// 对齐 HMCL MicrosoftService 的许可证检查：items 里出现 name 为 game_minecraft（或
+// game_minecraft_java / product_minecraft 等同义项）即表示拥有游戏。
+func (c *MicrosoftClient) hasMinecraftLicense(ctx context.Context, accessToken string) (bool, error) {
+	endpoint := strings.TrimSpace(c.Endpoints.MinecraftLicense)
+	if endpoint == "" {
+		endpoint = defaultMinecraftLicenseURL
+	}
+	status, body, err := c.do(ctx, http.MethodGet, endpoint, "", nil,
+		map[string]string{
+			"Accept":        "application/json",
+			"Authorization": "Bearer " + accessToken,
+		})
+	if err != nil {
+		return false, err
+	}
+	if status != http.StatusOK {
+		return false, fmt.Errorf("HTTP %d", status)
+	}
+	var resp struct {
+		Items []struct {
+			Name string `json:"name"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return false, fmt.Errorf("解析拥有权响应失败：%w", err)
+	}
+	for _, item := range resp.Items {
+		switch strings.ToLower(strings.TrimSpace(item.Name)) {
+		case "game_minecraft", "game_minecraft_java", "product_minecraft":
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// xboxError 把 Xbox Live 错误码翻译成中文提示。
 // 文案按 HMCL 的 account.methods.microsoft.error.* 书面化重写。
 func xboxError(code int64) error {
 	switch code {

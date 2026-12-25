@@ -10,7 +10,7 @@
 import { t } from "../i18n";
 import { formatSpeed } from "./art";
 import { installBytesText, installStageTitle, stageDetail } from "./installProgress";
-import type { LaunchDone, LaunchProgress } from "./types";
+import { JAVA_MAJOR_RANGE, type LaunchDone, type LaunchProgress } from "./types";
 
 /** 每个实例的日志缓冲上限：超过就丢最前面的行（对齐 HMCL `Log.getLogLines()` 的裁剪）。 */
 export const LAUNCH_LOG_LIMIT = 2000;
@@ -152,4 +152,31 @@ export function crashInfoRows(
   if (exitCode !== null) rows.push({ label: t("launch.info.exitCode"), value: String(exitCode) });
   if (path) rows.push({ label: t("launch.info.path"), value: path });
   return rows;
+}
+
+/**
+ * 从启动失败文案里解析出需要的 Java 主版本（没有提到就返回 0）。
+ *
+ * 后端的缺 Java 文案形如「未找到合适的 Java：需要 Java 25」，这里取其中的主版本号，
+ * 供启动失败弹窗给出「下载 Java N」的入口。
+ */
+export function requiredJavaMajor(error: string): number {
+  const text = String(error ?? "");
+  const patterns = [/需要\s*Java\s*(\d+)/i, /requires?\s+Java\s*(\d+)/i];
+  for (const pattern of patterns) {
+    const match = pattern.exec(text);
+    if (!match) continue;
+    const major = Number.parseInt(match[1], 10);
+    if (Number.isFinite(major) && major > 0) return major;
+  }
+  return 0;
+}
+
+/**
+ * 启动失败弹窗里可下载的 Java 主版本：只有落在启动器可自动下载的范围内才返回，
+ * 否则返回 0（不给下载入口）。
+ */
+export function downloadableJavaMajor(error: string): number {
+  const major = requiredJavaMajor(error);
+  return major >= JAVA_MAJOR_RANGE.min && major <= JAVA_MAJOR_RANGE.max ? major : 0;
 }

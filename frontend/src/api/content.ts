@@ -7,6 +7,7 @@
 import { getLanguage, t } from "../i18n";
 import { formatDate, loaderLabel } from "./art";
 import type {
+  ContentCategory,
   ContentKindRemote,
   ContentProject,
   ContentSearchRequest,
@@ -144,5 +145,27 @@ export function buildContentSearch(
     offset: Math.max(0, Math.floor(request.offset ?? 0)),
     limit: Math.max(1, Math.floor(request.limit ?? CONTENT_PAGE_SIZE)),
     sort: request.sort ?? "relevance",
+    category: request.category?.trim() ?? "",
   };
+}
+
+/**
+ * 分类下拉的可选项：首项「全部」（空串），其余按分类树展开，
+ * 有子分类的条目用 `父 / 子` 拼成一项（对齐 HMCL 的分类筛选）。
+ */
+export function contentCategoryOptions(categories: ContentCategory[]): { value: string; label: string }[] {
+  const options: { value: string; label: string }[] = [
+    { value: "", label: t("content.category.all") },
+  ];
+  const push = (category: ContentCategory, prefix: string): void => {
+    const label = prefix ? prefix + " / " + category.name : category.name;
+    if (category.children.length === 0) {
+      options.push({ value: category.id, label });
+      return;
+    }
+    options.push({ value: category.id, label });
+    for (const child of category.children) push(child, label);
+  };
+  for (const category of categories) push(category, "");
+  return options;
 }

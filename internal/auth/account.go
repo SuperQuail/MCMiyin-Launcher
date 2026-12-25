@@ -89,6 +89,8 @@ type Account struct {
 	// UserProperties 外置账号的用户属性（Yggdrasil 响应 user.properties 的 name → value）；
 	// 其它类型为空。
 	UserProperties map[string]string `json:"user_properties,omitempty"`
+	// Skin 离线账号的皮肤设置（本地图片 / 皮肤站 / 内置角色）；其它类型为空。
+	Skin *OfflineSkin `json:"skin,omitempty"`
 }
 
 // validPlayerName 判断玩家名是否只由字母、数字与下划线组成（对齐 HMCL 的

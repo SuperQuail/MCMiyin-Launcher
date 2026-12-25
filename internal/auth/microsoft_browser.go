@@ -69,6 +69,9 @@ type callbackResult struct {
 //
 // 回调端口按 CallbackPorts 顺序尝试（为空时用 DefaultCallbackPorts，端口 0 表示由系统
 // 分配）。ctx 取消时回调服务器随之关闭，Wait 立即返回。
+//
+// 授权页按 HMCL OAuth.authenticateAuthorizationCode 的形态拼装，不带 prompt 参数：
+// 浏览器里已经登录过微软账号时直接复用，需要换账号时用户可在授权页里切换。
 func (c *MicrosoftClient) StartBrowserLogin(ctx context.Context) (*BrowserLogin, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -215,7 +218,6 @@ func (c *MicrosoftClient) authorizeURL(redirectURI, challenge, state string) str
 	params.Set("response_type", "code")
 	params.Set("redirect_uri", redirectURI)
 	params.Set("scope", microsoftScope)
-	params.Set("prompt", "select_account")
 	params.Set("code_challenge", challenge)
 	params.Set("state", state)
 	params.Set("code_challenge_method", "S256")

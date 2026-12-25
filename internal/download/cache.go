@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -416,6 +417,46 @@ func (r *CacheRepository) Invalidate(rawURL string) {
 	}
 	delete(r.entries, key)
 	r.saveLocked()
+}
+
+// Clean 清空缓存：删掉缓存目录下的索引与对象文件，目录本身保留。
+//
+// 对齐 HMCL 下载设置页的「清除缓存目录」（FileUtils.cleanDirectoryQuietly 作用于
+// <gameDir>/cache）。清空后需要重新建立索引（entries 清成空 map），不影响正在
+// 进行的下载：它们只持有自己的暂存文件与 HTTP 连接，不再读这个索引。
+func (r *CacheRepository) Clean() error {
+	if r == nil {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	dir := r.Dir()
+	if dir == "" {
+		return nil
+	}
+	r.entries = map[string]CacheEntry{}
+	r.indexMod = 0
+	r.loaded = true
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("读取缓存目录 %q 失败: %w", dir, err)
+	}
+	var firstErr error
+	for _, entry := range entries {
+		target := filepath.Join(dir, entry.Name())
+		if err := os.RemoveAll(target); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	if firstErr != nil {
+		return fmt.Errorf("清空缓存目录 %q 失败: %w", dir, firstErr)
+	}
+	return nil
 }
 
 // ConditionalHeaders 返回某个 URL 的条件请求头：有 ETag 时用 If-None-Match，

@@ -12,10 +12,13 @@
 //  6. 官方启动器的运行时（MS Store 包、Minecraft Launcher\runtime、.minecraft\runtime，
 //     类 Unix 平台是 ~/.minecraft/runtime 与 macOS 的
 //     ~/Library/Application Support/minecraft/runtime）；
-//  7. 调用方给出的额外目录（DetectAllIn / FindForIn：启动器托管的 Java 目录与游戏目录下的
-//     runtime）。
+//  7. 调用方给出的额外目录（DetectAllIn / FindForIn / FindSuitableIn：启动器托管的 Java
+//     目录与游戏目录下的 runtime）。
 //
 // 扫描时跟随符号链接与 Windows 目录联接，同一真实目录只进入一次。
+//
+// 选择 Java 有两个入口：FindFor 要求主版本精确相等（安装器这类「必须是某个版本」的场景），
+// FindSuitableIn 按版本给出的主版本范围挑（启动游戏用，见 select.go）。
 //
 // 版本解析优先读 JDK/JRE 根目录下的 release 文件（JAVA_VERSION="..."、OS_ARCH="..."），
 // 读取失败时才执行 `<java> -version`。整个包只使用标准库；探测不到 Java 时返回空列表而不报错，
@@ -184,12 +187,18 @@ func selectJava(all []Java, requiredMajor int) (Java, error) {
 // 本机一个 Java 都没有时第二段是「本机未找到任何 Java」；找到的 Java 最多列 5 个，
 // 超出时追加一行说明总数。
 func javaSelectError(requiredMajor int, all []Java) error {
-	lines := make([]string, 0, 8)
+	headline := "未找到合适的 Java"
 	if requiredMajor > 0 {
-		lines = append(lines, fmt.Sprintf("未找到合适的 Java：需要 Java %d", requiredMajor))
-	} else {
-		lines = append(lines, "未找到合适的 Java")
+		headline = fmt.Sprintf("未找到合适的 Java：需要 Java %d", requiredMajor)
 	}
+	return errors.New(joinJavaErrorLines(headline, all))
+}
+
+// joinJavaErrorLines 拼出「找不到合适 Java」的多行文案：首行是 headline（说明需要的
+// 版本），随后列出本机找到的 Java（最多 5 个，超出时注明总数），末行给出可操作提示。
+func joinJavaErrorLines(headline string, all []Java) string {
+	lines := make([]string, 0, 8)
+	lines = append(lines, headline)
 	if len(all) == 0 {
 		lines = append(lines, "本机未找到任何 Java")
 	} else {
@@ -204,7 +213,7 @@ func javaSelectError(requiredMajor int, all []Java) error {
 		}
 	}
 	lines = append(lines, "请在设置中指定 Java 路径")
-	return errors.New(strings.Join(lines, "\n"))
+	return strings.Join(lines, "\n")
 }
 
 // pickHighest 取版本号最高的一个（版本号相同时保留靠前的那个，保证结果稳定）。
