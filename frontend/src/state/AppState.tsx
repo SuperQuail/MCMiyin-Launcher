@@ -43,6 +43,7 @@ import {
   type InstallContentRequest,
   type InstallGameRequest,
   type Instance,
+  type InstanceServer,
   type JavaImageType,
   type JavaRuntime,
   type LaunchDone,
@@ -212,6 +213,23 @@ export interface AppStateValue {
   openGameDir: () => Promise<void>;
   /** 移除实例上已安装的加载器。 */
   removeLoader: (instanceId: string) => Promise<void>;
+
+  /** 复制存档，返回新存档名；失败返回空串（已提示错误）。 */
+  copyWorld: (instanceId: string, world: string, newName: string) => Promise<string>;
+  /** 重命名存档，返回新存档名；失败返回空串。 */
+  renameWorld: (instanceId: string, world: string, newName: string) => Promise<string>;
+  /** 导出存档成 zip，返回保存路径；取消或失败返回空串。 */
+  exportWorld: (instanceId: string, world: string) => Promise<string>;
+  /** 导入存档，返回新存档名；取消或失败返回空串。 */
+  importWorld: (instanceId: string) => Promise<string>;
+  /** 保存实例的服务器列表（提交完整列表）；失败返回 `false`。 */
+  saveInstanceServers: (instanceId: string, servers: InstanceServer[]) => Promise<boolean>;
+  /** 选择实例图标文件；取消或失败返回空串。 */
+  pickInstanceIcon: () => Promise<string>;
+  /** 设置实例图标；成功后刷新实例列表。 */
+  setInstanceIcon: (instanceId: string, imagePath: string) => Promise<boolean>;
+  /** 清除实例图标，恢复默认；成功后刷新实例列表。 */
+  clearInstanceIcon: (instanceId: string) => Promise<boolean>;
 
   /** 按导入记录更新实例的整合包（走全局安装弹窗与 `install:*` 事件）。 */
   updateModpack: (instanceId: string) => Promise<void>;
@@ -751,6 +769,117 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         notify("info", t("notify.loaderRemoved"));
       } catch (error) {
         notify("error", t("notify.removeLoaderFailed", { error: errorText(error) }));
+      }
+    },
+    [notify, refresh],
+  );
+
+  /** 世界管理：复制 / 重命名 / 导出 / 导入，失败返回空串（已提示错误）。 */
+  const copyWorld = useCallback(
+    async (instanceId: string, world: string, newName: string): Promise<string> => {
+      try {
+        const name = await api.copyWorld(instanceId, world, newName);
+        if (name) notify("success", t("instance.content.worldCopied", { name }));
+        return name;
+      } catch (error) {
+        notify("error", t("instance.content.worldCopyFailed", { error: errorText(error) }));
+        return "";
+      }
+    },
+    [notify],
+  );
+
+  const renameWorld = useCallback(
+    async (instanceId: string, world: string, newName: string): Promise<string> => {
+      try {
+        const name = await api.renameWorld(instanceId, world, newName);
+        if (name) notify("success", t("instance.content.worldRenamed", { name }));
+        return name;
+      } catch (error) {
+        notify("error", t("instance.content.worldRenameFailed", { error: errorText(error) }));
+        return "";
+      }
+    },
+    [notify],
+  );
+
+  const exportWorld = useCallback(
+    async (instanceId: string, world: string): Promise<string> => {
+      try {
+        const path = await api.exportWorld(instanceId, world);
+        if (path) notify("success", t("instance.content.worldExported", { path }));
+        return path;
+      } catch (error) {
+        notify("error", t("instance.content.worldExportFailed", { error: errorText(error) }));
+        return "";
+      }
+    },
+    [notify],
+  );
+
+  const importWorld = useCallback(
+    async (instanceId: string): Promise<string> => {
+      try {
+        const name = await api.importWorld(instanceId);
+        if (name) notify("success", t("instance.content.worldImported", { name }));
+        return name;
+      } catch (error) {
+        notify("error", t("instance.content.worldImportFailed", { error: errorText(error) }));
+        return "";
+      }
+    },
+    [notify],
+  );
+
+  /** 服务器列表：提交完整列表，失败提示错误并返回 false。 */
+  const saveInstanceServers = useCallback(
+    async (instanceId: string, servers: InstanceServer[]): Promise<boolean> => {
+      try {
+        await api.saveInstanceServers(instanceId, servers);
+        return true;
+      } catch (error) {
+        notify("error", t("instance.content.serversSaveFailed", { error: errorText(error) }));
+        return false;
+      }
+    },
+    [notify],
+  );
+
+  /** 实例图标：选图（取消返回空串）、设置与恢复默认（成功后刷新实例列表）。 */
+  const pickInstanceIcon = useCallback(async (): Promise<string> => {
+    try {
+      return await api.pickInstanceIconFile();
+    } catch (error) {
+      notify("error", t("instances.iconChangeFailed", { error: errorText(error) }));
+      return "";
+    }
+  }, [notify]);
+
+  const setInstanceIcon = useCallback(
+    async (instanceId: string, imagePath: string): Promise<boolean> => {
+      try {
+        await api.setInstanceIcon(instanceId, imagePath);
+        await refresh();
+        notify("success", t("instances.iconChanged"));
+        return true;
+      } catch (error) {
+        notify("error", t("instances.iconChangeFailed", { error: errorText(error) }));
+        return false;
+      }
+    },
+    [notify, refresh],
+  );
+
+  const clearInstanceIcon = useCallback(
+    async (instanceId: string): Promise<boolean> => {
+      try {
+        await api.clearInstanceIcon(instanceId);
+        await refresh();
+        notify("info", t("instances.iconReset"));
+        return true;
+      } catch (error) {
+        notify("error", t("instances.iconResetFailed", { error: errorText(error) }));
+        return false;
       }
     },
     [notify, refresh],
@@ -1684,6 +1813,14 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       openInstanceFolder,
       openGameDir,
       removeLoader,
+      copyWorld,
+      renameWorld,
+      exportWorld,
+      importWorld,
+      saveInstanceServers,
+      pickInstanceIcon,
+      setInstanceIcon,
+      clearInstanceIcon,
       updateModpack,
       javaRuntimes,
       javaLoading,
@@ -1779,6 +1916,14 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
       openInstanceFolder,
       openGameDir,
       removeLoader,
+      copyWorld,
+      renameWorld,
+      exportWorld,
+      importWorld,
+      saveInstanceServers,
+      pickInstanceIcon,
+      setInstanceIcon,
+      clearInstanceIcon,
       updateModpack,
       javaRuntimes,
       javaLoading,

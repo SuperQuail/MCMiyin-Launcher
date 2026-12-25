@@ -48,6 +48,7 @@ import {
   type InstalledLoader,
   type InstanceContent,
   type InstanceDetail,
+  type InstanceServer,
   type InstanceSettings,
   type JavaDone,
   type JavaErrorEvent,
@@ -944,6 +945,38 @@ function demoAvatar(seed: string): string {
   return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
 }
 
+/** 演示截图缩略图的配色：天空 / 地面 / 太阳。 */
+const DEMO_THUMBNAIL_PALETTES: ReadonlyArray<readonly [string, string, string]> = [
+  ["#4dabf7", "#2b8a3e", "#ffd43b"],
+  ["#748ffc", "#5c940d", "#fff3bf"],
+  ["#66d9e8", "#37b24d", "#ffa94d"],
+  ["#a5d8ff", "#2f9e44", "#ffec99"],
+];
+
+/**
+ * 演示截图缩略图：160×90 的方块风景，编码成 SVG data URI。
+ *
+ * 纯字符串生成，不请求网络；同一文件名结果稳定。
+ */
+function demoThumbnail(seed: string): string {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < seed.length; index += 1) {
+    hash = (hash ^ seed.charCodeAt(index)) >>> 0;
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  const [sky, ground, sun] = DEMO_THUMBNAIL_PALETTES[hash % DEMO_THUMBNAIL_PALETTES.length];
+  const sunX = 16 + (hash % 5) * 28;
+  const groundY = 54 + ((hash >>> 3) % 3) * 8;
+  const svg =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90" viewBox="0 0 160 90" shape-rendering="crispEdges">' +
+    `<rect width="160" height="90" fill="${sky}"/>` +
+    `<rect x="${sunX}" y="12" width="16" height="16" fill="${sun}"/>` +
+    `<rect x="0" y="${groundY}" width="160" height="${90 - groundY}" fill="${ground}"/>` +
+    `<rect x="0" y="${groundY}" width="160" height="4" fill="${sun}" opacity="0.35"/>` +
+    "</svg>";
+  return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+}
+
 /** 演示后端：数据全在内存，定时器模拟下载进度。 */
 export function createDemoApi(): LauncherApi {
   let version = DEMO_VERSION;
@@ -991,6 +1024,10 @@ export function createDemoApi(): LauncherApi {
 
   /** 各实例的存档备份（按实例 id 记，最新的在前）。 */
   const worldBackupStore = new Map<string, WorldBackup[]>();
+  /** 各实例的服务器列表（`servers.dat`）；首次读取时按演示内容生成。 */
+  const instanceServersStore = new Map<string, InstanceServer[]>();
+  /** 各实例自定义图标的 data URI（设置后写入）。 */
+  const instanceIconStore = new Map<string, string>();
   /** 由整合包导入生成的实例（可以「更新整合包」）。 */
   const modpackInstances = new Set<string>();
   /** NBT 文件内容（按 `实例 id|相对路径` 记）；写回后覆盖这里。 */
@@ -1056,6 +1093,41 @@ export function createDemoApi(): LauncherApi {
     const field = CONTENT_FIELD[kind];
     if (!field) throw new Error(t("demo.error.contentKind", { kind }));
     return contentOf(id)[field];
+  }
+
+  /** 演示里的服务器列表：默认取内容清单里的示例服务器。 */
+  function serversOf(id: string): InstanceServer[] {
+    const cached = instanceServersStore.get(id);
+    if (cached) return cached;
+    const list = contentOf(id).servers.map((item) => ({
+      name: item.name,
+      address: item.extra,
+      accept_textures: false,
+    }));
+    instanceServersStore.set(id, list);
+    return list;
+  }
+
+  /** 校验并返回演示里的新世界名（对齐后端的 `checkWorldName`）。 */
+  function demoWorldName(raw: string, existing: string[]): string {
+    const name = raw.trim();
+    if (!name) throw new Error(t("demo.error.worldNameRequired"));
+    if (name.length > 64 || /[\\/:]/.test(name) || name.includes("..")) {
+      throw new Error(t("demo.error.worldNameCharset"));
+    }
+    const lower = name.toLowerCase();
+    if (existing.some((item) => item.toLowerCase() === lower)) {
+      throw new Error(t("demo.error.worldExists", { name }));
+    }
+    return name;
+  }
+
+  /** 把服务器列表写回内容清单，让 `ListInstanceContent` 的计数与条目跟着变。 */
+  function syncServerContent(id: string, servers: InstanceServer[]): void {
+    const content = contentOf(id);
+    content.servers = servers.map((server) =>
+      demoItem(server.name, server.address, 0, "", server.address),
+    );
   }
 
   /** 「检查更新」的安装：把同名的旧文件换成新版本（演示里只改名称与修改时间）。 */
@@ -2309,6 +2381,16 @@ export function createDemoApi(): LauncherApi {
         worldBackupStore.delete(id);
         worldBackupStore.set(name, movedBackups);
       }
+      const movedServers = instanceServersStore.get(id);
+      if (movedServers) {
+        instanceServersStore.delete(id);
+        instanceServersStore.set(name, movedServers);
+      }
+      const movedIcon = instanceIconStore.get(id);
+      if (movedIcon) {
+        instanceIconStore.delete(id);
+        instanceIconStore.set(name, movedIcon);
+      }
       if (settings.selected_instance === id) settings = { ...settings, selected_instance: name };
       emitLog(t("demo.log.instanceRenamed", { from: id, to: name }));
     },
@@ -2329,6 +2411,8 @@ export function createDemoApi(): LauncherApi {
       instanceContentStore.set(name, JSON.parse(JSON.stringify(contentOf(id))) as InstanceContent);
       const sourceLoaders = instanceLoaders.get(id);
       if (sourceLoaders) instanceLoaders.set(name, sourceLoaders.map((item) => ({ ...item })));
+      const sourceIcon = instanceIconStore.get(id);
+      if (sourceIcon) instanceIconStore.set(name, sourceIcon);
       emitLog(t("demo.log.instanceCopied", { from: id, to: name }));
     },
 
@@ -2340,6 +2424,8 @@ export function createDemoApi(): LauncherApi {
       instanceLoaders.delete(id);
       modpackInstances.delete(id);
       worldBackupStore.delete(id);
+      instanceServersStore.delete(id);
+      instanceIconStore.delete(id);
       if (settings.selected_instance === id) {
         settings = { ...settings, selected_instance: instances[0]?.id ?? "" };
       }
@@ -2465,6 +2551,120 @@ export function createDemoApi(): LauncherApi {
       if (next.length === list.length) throw new Error(t("demo.error.backupMissing"));
       worldBackupStore.set(instanceId, next);
       emitLog(t("demo.log.backupDeleted", { path: fileNameFromPath(backupPath) }));
+    },
+
+    async copyWorld(instanceId: string, world: string, newName: string): Promise<string> {
+      demoInstance(instanceId);
+      const content = contentOf(instanceId);
+      const source = content.worlds.find((item) => item.file_name === world || item.name === world);
+      if (!source) throw new Error(t("demo.error.worldMissing", { name: world }));
+      const name = demoWorldName(
+        newName,
+        content.worlds.map((item) => item.file_name),
+      );
+      content.worlds = [...content.worlds, { ...source, name, file_name: name, base_name: name }];
+      emitLog(t("demo.log.worldCopied", { from: source.file_name, to: name }));
+      return name;
+    },
+
+    async renameWorld(instanceId: string, world: string, newName: string): Promise<string> {
+      demoInstance(instanceId);
+      const content = contentOf(instanceId);
+      const target = content.worlds.find((item) => item.file_name === world || item.name === world);
+      if (!target) throw new Error(t("demo.error.worldMissing", { name: world }));
+      const name = demoWorldName(
+        newName,
+        content.worlds.filter((item) => item !== target).map((item) => item.file_name),
+      );
+      content.worlds = content.worlds.map((item) =>
+        item === target ? { ...item, name, file_name: name, base_name: name } : item,
+      );
+      emitLog(t("demo.log.worldRenamed", { from: target.file_name, to: name }));
+      return name;
+    },
+
+    async exportWorld(instanceId: string, world: string): Promise<string> {
+      demoInstance(instanceId);
+      const content = contentOf(instanceId);
+      const target = content.worlds.find((item) => item.file_name === world || item.name === world);
+      if (!target) throw new Error(t("demo.error.worldMissing", { name: world }));
+      const path = demoGameDir() + "\\存档-" + target.file_name + ".zip";
+      emitLog(t("demo.log.worldExported", { path }));
+      return path;
+    },
+
+    async importWorld(instanceId: string): Promise<string> {
+      demoInstance(instanceId);
+      const content = contentOf(instanceId);
+      const base = t("demo.content.importedWorld");
+      const taken = new Set(content.worlds.map((item) => item.file_name.toLowerCase()));
+      let name = base;
+      for (let seq = 2; taken.has(name.toLowerCase()); seq += 1) name = base + "-" + seq;
+      content.worlds = [
+        ...content.worlds,
+        demoItem(name, name, 18_400_000, new Date().toISOString(), t("demo.category.survival")),
+      ];
+      emitLog(t("demo.log.worldImported", { name }));
+      return name;
+    },
+
+    async listInstanceServers(instanceId: string): Promise<InstanceServer[]> {
+      demoInstance(instanceId);
+      return serversOf(instanceId).map((item) => ({ ...item }));
+    },
+
+    async saveInstanceServers(instanceId: string, servers: InstanceServer[]) {
+      demoInstance(instanceId);
+      const next: InstanceServer[] = [];
+      for (const item of servers) {
+        const address = String(item.address ?? "").trim();
+        if (!address) throw new Error(t("demo.error.serverAddressRequired"));
+        next.push({
+          name: String(item.name ?? "").trim() || address,
+          address,
+          icon: item.icon ? String(item.icon) : undefined,
+          accept_textures: item.accept_textures === true,
+        });
+      }
+      instanceServersStore.set(instanceId, next);
+      syncServerContent(instanceId, next);
+      emitLog(t("demo.log.serversSaved", { count: next.length }));
+    },
+
+    async getScreenshotThumbnail(instanceId: string, fileName: string): Promise<string> {
+      demoInstance(instanceId);
+      const shot = contentOf(instanceId).screenshots.find((item) => item.file_name === fileName);
+      if (!shot) throw new Error(t("demo.error.screenshotMissing", { name: fileName }));
+      return demoThumbnail(fileName);
+    },
+
+    async pickInstanceIconFile(): Promise<string> {
+      return "C:\\Users\\demo\\Pictures\\icon.png";
+    },
+
+    async setInstanceIcon(instanceId: string, imagePath: string) {
+      demoInstance(instanceId);
+      const path = imagePath.trim();
+      if (!path) throw new Error(t("demo.error.iconPathMissing"));
+      instanceIconStore.set(instanceId, demoAvatar("instance-icon:" + instanceId));
+      instances = instances.map((item) =>
+        item.id === instanceId ? { ...item, icon: "icon.png" } : item,
+      );
+      emitLog(t("demo.log.iconSet"));
+    },
+
+    async clearInstanceIcon(instanceId: string) {
+      demoInstance(instanceId);
+      instanceIconStore.delete(instanceId);
+      instances = instances.map((item) =>
+        item.id === instanceId ? { ...item, icon: undefined } : item,
+      );
+      emitLog(t("demo.log.iconCleared"));
+    },
+
+    async getInstanceIcon(instanceId: string): Promise<string> {
+      demoInstance(instanceId);
+      return instanceIconStore.get(instanceId) ?? "";
     },
 
     async updateModpack(instanceId: string) {

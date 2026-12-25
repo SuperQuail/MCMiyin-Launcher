@@ -19,6 +19,8 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+
+	"github.com/SuperQuail/MCMiyin-Launcher/internal/game"
 )
 
 // 版本 JSON 里的操作系统名（rules.os.name）。
@@ -198,6 +200,9 @@ type versionJSON struct {
 	Time        string `json:"time"`
 	// Jar 指定客户端 jar 用哪个版本的（加载器补丁版本常常没有自己的 jar）。
 	Jar string `json:"jar"`
+	// gameVersion 是 HMCL 3.17 风格清单里 patches 的 game 组件版本号（基础游戏版本）；
+	// 没有 patches 时为空，此时基础游戏版本取继承链最底层节点的 id。
+	gameVersion string
 }
 
 // environment 是规则求值用的主机环境。
@@ -423,6 +428,8 @@ func loadVersionChain(gameDir, id string) ([]versionJSON, error) {
 // readVersionByID 读出 versions/<id>/ 下的版本 JSON。
 //
 // 定位规则与 game.Scan 一致：优先 <id>.json，否则用目录里唯一的 *.json。
+// HMCL 3.17 风格的清单带 patches 数组（基础游戏与加载器分写在 patches 里），
+// 这里先按 HMCL 语义重建为等价的标准版本描述再解析。
 func readVersionByID(versionsDir, id string) (versionJSON, error) {
 	dir := filepath.Join(versionsDir, id)
 	path, ok := findVersionJSON(dir, id)
@@ -433,10 +440,15 @@ func readVersionByID(versionsDir, id string) (versionJSON, error) {
 	if err != nil {
 		return versionJSON{}, fmt.Errorf("读取 %s 失败：%v", path, err)
 	}
-	var v versionJSON
-	if err := json.Unmarshal(data, &v); err != nil {
+	resolved, gameVersion, err := game.ResolveVersionPatches(data)
+	if err != nil {
 		return versionJSON{}, fmt.Errorf("解析 %s 失败：%v", filepath.Base(path), err)
 	}
+	var v versionJSON
+	if err := json.Unmarshal(resolved, &v); err != nil {
+		return versionJSON{}, fmt.Errorf("解析 %s 失败：%v", filepath.Base(path), err)
+	}
+	v.gameVersion = gameVersion
 	return v, nil
 }
 
@@ -462,6 +474,21 @@ func findVersionJSON(dir, name string) (string, bool) {
 		found = filepath.Join(dir, entry.Name())
 	}
 	return found, found != ""
+}
+
+// chainRootVersion 返回继承链最底层节点的实际游戏版本号。
+//
+// HMCL 3.17 风格的根清单没有 inheritsFrom，基础游戏版本写在 patches 的 game 组件里
+// （重建版本描述时记在 gameVersion 上）；其余情况取最底层节点的 id。
+func chainRootVersion(chain []versionJSON) string {
+	if len(chain) == 0 {
+		return ""
+	}
+	root := chain[len(chain)-1]
+	if v := strings.TrimSpace(root.gameVersion); v != "" {
+		return v
+	}
+	return strings.TrimSpace(root.ID)
 }
 
 // mergeChain 把继承链（子在前、根在后）合并成一份完整的版本描述。

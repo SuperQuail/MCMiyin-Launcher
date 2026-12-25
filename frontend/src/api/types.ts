@@ -464,6 +464,37 @@ export function normalizeWorldBackups(raw: unknown): WorldBackup[] {
     .filter((item) => item.path !== "");
 }
 
+/** 实例服务器列表（`servers.dat`）里的一台服务器。 */
+export interface InstanceServer {
+  /** 服务器名称（展示名）。 */
+  name: string;
+  /** 服务器地址（`主机` 或 `主机:端口`）。 */
+  address: string;
+  /** 服务器图标（base64 的 PNG 数据）；没有图标时缺省。 */
+  icon?: string;
+  /** 是否接受服务器资源包。 */
+  accept_textures: boolean;
+}
+
+/** 服务器列表归一化：缺字段补默认值，地址为空的条目丢弃。 */
+export function normalizeInstanceServers(raw: unknown): InstanceServer[] {
+  if (!Array.isArray(raw)) return [];
+  const list: InstanceServer[] = [];
+  for (const item of raw) {
+    const value = (item ?? {}) as Partial<InstanceServer>;
+    const address = String(value.address ?? "").trim();
+    if (!address) continue;
+    const icon = String(value.icon ?? "").trim();
+    list.push({
+      name: String(value.name ?? "").trim() || address,
+      address,
+      icon: icon === "" ? undefined : icon,
+      accept_textures: value.accept_textures === true,
+    });
+  }
+  return list;
+}
+
 /** NBT 文件的分类。 */
 export type NBTFileKind = "world" | "player" | "server";
 
@@ -1102,7 +1133,11 @@ export interface Instance {
   /** 加载器：`vanilla` / `forge` / `neoforge` / `fabric` / `quilt` / `optifine` / `cleanroom` / `legacyfabric`。 */
   loader: string;
   path: string;
-  /** 实例图标（图片 URL 或本地路径）；没有就退回加载器图标。 */
+  /**
+   * 实例自定义图标的标记（后端为 `icon.png` 时才有值），不能直接当图片地址用。
+   *
+   * 图片内容由 `getInstanceIcon` 返回 data URI；没有自定义图标时退回加载器图标。
+   */
   icon?: string;
   /** 上次游玩时间，ISO 8601；可选。 */
   last_played?: string;
@@ -1869,6 +1904,32 @@ export interface LauncherApi {
   restoreWorldBackup(instanceId: string, backupPath: string): Promise<string>;
   /** 删除一个存档备份。 */
   deleteWorldBackup(instanceId: string, backupPath: string): Promise<void>;
+
+  /** 把存档复制为新存档，返回规范化后的新存档名。 */
+  copyWorld(instanceId: string, world: string, newName: string): Promise<string>;
+  /** 重命名存档，返回规范化后的新存档名。 */
+  renameWorld(instanceId: string, world: string, newName: string): Promise<string>;
+  /** 把存档导出成 zip（弹保存对话框），返回保存路径；用户取消返回空串。 */
+  exportWorld(instanceId: string, world: string): Promise<string>;
+  /** 从 zip 导入存档（弹打开文件对话框），返回新存档名；用户取消返回空串。 */
+  importWorld(instanceId: string): Promise<string>;
+
+  /** 读取实例的服务器列表（`servers.dat`）。 */
+  listInstanceServers(instanceId: string): Promise<InstanceServer[]>;
+  /** 保存实例的服务器列表（提交完整列表）。 */
+  saveInstanceServers(instanceId: string, servers: InstanceServer[]): Promise<void>;
+
+  /** 读取一张截图的缩略图 data URI。 */
+  getScreenshotThumbnail(instanceId: string, fileName: string): Promise<string>;
+
+  /** 打开文件选择框选择实例图标（PNG）；用户取消返回空串。 */
+  pickInstanceIconFile(): Promise<string>;
+  /** 把选中的 PNG 设为实例图标。 */
+  setInstanceIcon(instanceId: string, imagePath: string): Promise<void>;
+  /** 清除实例的自定义图标。 */
+  clearInstanceIcon(instanceId: string): Promise<void>;
+  /** 读取实例自定义图标的 data URI；没有自定义图标时返回空串。 */
+  getInstanceIcon(instanceId: string): Promise<string>;
 
   /**
    * 按导入时记录的整合包更新实例内容。

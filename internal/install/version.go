@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/SuperQuail/MCMiyin-Launcher/internal/game"
 )
 
 // downloadInfo 是版本 JSON 里的一处下载描述（客户端、依赖库、分类器）。
@@ -100,18 +102,29 @@ type versionJSON struct {
 	Logging map[string]loggingInfo `json:"logging"`
 	// Jar 指定客户端 jar 用哪个版本的（加载器补丁版本常常没有自己的 jar）。
 	Jar string `json:"jar"`
+	// GameVersion 是 HMCL 3.17 风格清单里 patches 的 game 组件版本号（基础游戏版本）；
+	// 没有 patches 时为空，此时基础游戏版本取继承链最底层节点的 id。
+	GameVersion string `json:"-"`
 }
 
 // readVersionJSON 读取并解析版本描述文件。
+//
+// HMCL 3.17 风格的清单带 patches 数组（基础游戏与加载器分写在 patches 里），
+// 这里先按 HMCL 语义重建为等价的标准版本描述再解析。
 func readVersionJSON(path string) (versionJSON, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return versionJSON{}, fmt.Errorf("install: 读取版本描述文件 %q 失败: %w", path, err)
 	}
-	var v versionJSON
-	if err := json.Unmarshal(data, &v); err != nil {
+	resolved, gameVersion, err := game.ResolveVersionPatches(data)
+	if err != nil {
 		return versionJSON{}, fmt.Errorf("install: 解析版本描述文件 %q 失败: %w", filepath.Base(path), err)
 	}
+	var v versionJSON
+	if err := json.Unmarshal(resolved, &v); err != nil {
+		return versionJSON{}, fmt.Errorf("install: 解析版本描述文件 %q 失败: %w", filepath.Base(path), err)
+	}
+	v.GameVersion = gameVersion
 	return v, nil
 }
 

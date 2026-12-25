@@ -3,7 +3,8 @@
  * `WorldListPage` / `ScreenshotsPage` / `ServersPage`）。
  *
  * 每个页签对应 `ListInstanceContent` 的一个字段、一个后端 `kind` 与一个子目录；
- * 是否支持启用 / 禁用与删除也在这里声明，视图只按配置渲染。
+ * 是否支持启用 / 禁用与删除也在这里声明，视图只按配置渲染。服务器页签的条目由
+ * `ListInstanceServers` / `SaveInstanceServers` 单独读写（`servers` 字段只用于计数）。
  */
 
 import { t, type MessageKey } from "../i18n";
@@ -184,4 +185,49 @@ export function applyContentRemoved(
     ...content,
     [field]: content[field].filter((item) => item.file_name !== fileName),
   };
+}
+
+/** 存档目录名的字节数上限（与后端 `checkWorldName` 一致）。 */
+export const WORLD_NAME_MAX_BYTES = 64;
+
+/** 字符串的 UTF-8 字节数（后端按字节判长度）。 */
+function utf8Bytes(text: string): number {
+  let bytes = 0;
+  for (const char of text) {
+    const code = char.codePointAt(0) ?? 0;
+    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+  }
+  return bytes;
+}
+
+/**
+ * 校验新的存档目录名（对齐后端 `checkWorldName` 的规则）。
+ *
+ * 合法返回空串；否则返回提示文字。`current` 是被改名的原目录名（允许大小写变化）。
+ */
+export function validateWorldName(name: string, existing: string[], current = ""): string {
+  const value = name.trim();
+  if (!value) return t("instance.content.worldNameEmpty");
+  if (utf8Bytes(value) > WORLD_NAME_MAX_BYTES || /[\\/:]/.test(value) || value.includes("..")) {
+    return t("instance.content.worldNameCharset");
+  }
+  const lower = value.toLowerCase();
+  if (
+    lower !== current.trim().toLowerCase() &&
+    existing.some((item) => item.toLowerCase() === lower)
+  ) {
+    return t("instance.content.worldNameTaken");
+  }
+  return "";
+}
+
+/** 复制存档时的默认名称：`<原名>-copy`，冲突时追加序号。 */
+export function duplicateWorldName(name: string, existing: string[]): string {
+  const base = name.trim() || "world";
+  const taken = new Set(existing.map((item) => item.toLowerCase()));
+  let candidate = base + "-copy";
+  for (let seq = 2; seq < 1000 && taken.has(candidate.toLowerCase()); seq += 1) {
+    candidate = base + "-copy-" + seq;
+  }
+  return candidate;
 }

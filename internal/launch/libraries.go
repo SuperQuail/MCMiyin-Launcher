@@ -92,6 +92,57 @@ func libraryJarPath(lib library, librariesDir string) string {
 	return path
 }
 
+// modLauncherMain 是 Forge / NeoForge 1.17+ 的主类（ModLauncher）。
+const modLauncherMain = "cpw.mods.modlauncher.Launcher"
+
+// optiFineClasspath 在 Forge / LiteLoader + OptiFine 组合下调整 classpath 用的库列表
+// （对齐 HMCL DefaultLauncher.getClasspath 的 processOptiFine 分支）：
+//
+//   - 丢掉 optifine:launchwrapper-of：那是 OptiFine 私有的 launchwrapper，
+//     Forge / LiteLoader 自带 launchwrapper，留着会重复加载；
+//   - optifine:OptiFine 若本地存在同版本的 installer 分类器 jar，改用那个 jar
+//     （installer jar 里才是打过补丁的类），并把它排到 classpath 末尾。
+//     主类是 ModLauncher 时不追加：ModLauncher 通过 HMCLTransformerDiscoveryService
+//     发现 OptiFine，classpath 里多一个 installer jar 反而会干扰加载。
+//
+// 返回过滤后的库列表与要追加到 classpath 末尾的 jar（绝对路径）。
+func optiFineClasspath(entries []libraryEntry, librariesDir, mainClass string) ([]libraryEntry, []string) {
+	kept := make([]libraryEntry, 0, len(entries))
+	var trailing []string
+	for _, entry := range entries {
+		group, artifact := mavenGroupArtifact(entry.lib.Name)
+		if group == "optifine" {
+			switch artifact {
+			case "launchwrapper-of":
+				continue
+			case "optifine":
+				if installer := optiFineInstallerJar(entry.lib, librariesDir); installer != "" {
+					if mainClass != modLauncherMain {
+						trailing = append(trailing, installer)
+					}
+					continue
+				}
+			}
+		}
+		kept = append(kept, entry)
+	}
+	return kept, trailing
+}
+
+// optiFineInstallerJar 返回 optifine:OptiFine 库对应的 installer 分类器 jar 的本地路径；
+// 文件不存在时返回空串。
+func optiFineInstallerJar(lib library, librariesDir string) string {
+	rel := mavenPathWithClassifier(lib.Name, "installer")
+	if rel == "" {
+		return ""
+	}
+	path, err := resolveUnder(librariesDir, rel)
+	if err != nil || !isRegularFile(path) {
+		return ""
+	}
+	return path
+}
+
 // classpathEntries 从解析好的库列表里挑出 classpath 条目（绝对路径，保序去重）。
 //
 // 返回的 missing 是「应该在 classpath 里、但本地文件不存在」的库（用于启动前校验）；

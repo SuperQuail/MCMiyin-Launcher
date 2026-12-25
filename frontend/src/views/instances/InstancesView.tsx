@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { DECOR, loaderIcon, MIYIN } from "../../api/art";
-import { filterInstances, instanceSubtitle } from "../../api/instances";
+import { DECOR, MIYIN } from "../../api/art";
+import { filterInstances, instanceIconSrc, instanceSubtitle } from "../../api/instances";
 import { isLaunching, launchStatusLabel } from "../../api/launch";
 import type { Instance } from "../../api/types";
+import { useInstanceIcons } from "../../api/useInstanceIcons";
 import { useI18n } from "../../i18n";
 import { useAppState, type ViewId } from "../../state/AppState";
 import { Button, Field } from "../../ui";
@@ -22,11 +23,6 @@ const SEARCH_DEBOUNCE_MS = 100;
 
 /** 管理菜单的宽度：用它把菜单右对齐到触发按钮上。 */
 const MENU_WIDTH = 196;
-
-/** 实例图标：实例自带 → 加载器图标 → 装饰图兜底。 */
-function instanceIcon(instance: Instance): string {
-  return instance.icon ?? loaderIcon(instance.loader) ?? DECOR.craftTable;
-}
 
 /** 正在打开的管理菜单：对哪个实例、出现在视口的哪个位置。 */
 interface MenuState {
@@ -55,6 +51,7 @@ export function InstancesView({ onNavigate }: { onNavigate: (view: ViewId) => vo
   const [action, setAction] = useState<InstanceAction | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const modpack = useModpackImport();
+  const icons = useInstanceIcons(app.instances);
   const selectedId = app.selectedInstance?.id ?? "";
   const closeMenu = useCallback(() => setMenu(null), []);
   /** 选中行的节点：切换选中项后滚动到它。 */
@@ -97,6 +94,13 @@ export function InstancesView({ onNavigate }: { onNavigate: (view: ViewId) => vo
     onNavigate("instance");
   }
 
+  /** 更换实例图标：先选图，用户取消时什么都不做。 */
+  async function changeIcon(instance: Instance): Promise<void> {
+    const path = await app.pickInstanceIcon();
+    if (!path) return;
+    await app.setInstanceIcon(instance.id, path);
+  }
+
   /** 管理菜单的条目：顺序与文案取自 HMCL `GameListCell.createPopup`。 */
   function menuItems(instance: Instance): MenuEntry[] {
     return [
@@ -133,6 +137,20 @@ export function InstancesView({ onNavigate }: { onNavigate: (view: ViewId) => vo
               id: "update-modpack",
               label: t("instances.menu.updateModpack"),
               onSelect: () => void app.updateModpack(instance.id),
+            },
+          ]
+        : []),
+      {
+        id: "change-icon",
+        label: t("instances.menu.changeIcon"),
+        onSelect: () => void changeIcon(instance),
+      },
+      ...(instance.icon
+        ? [
+            {
+              id: "reset-icon",
+              label: t("instances.menu.resetIcon"),
+              onSelect: () => void app.clearInstanceIcon(instance.id),
             },
           ]
         : []),
@@ -229,7 +247,7 @@ export function InstancesView({ onNavigate }: { onNavigate: (view: ViewId) => vo
                   <span className="instances-radio" aria-hidden="true" />
                   <span className="instances-icon">
                     <img
-                      src={instanceIcon(instance)}
+                      src={instanceIconSrc(instance, icons)}
                       alt=""
                       aria-hidden="true"
                       onError={(event) => {

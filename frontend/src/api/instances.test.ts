@@ -7,6 +7,7 @@ import {
   duplicateInstanceName,
   filterInstances,
   findInstalledInstance,
+  instanceIconSrc,
   instanceSubtitle,
   isInstanceNameTaken,
   pickLatestReleaseVersion,
@@ -261,5 +262,22 @@ describe("装完选中的实例：实例 id 优先", () => {
   it("安装事件给出实例 id 时直接命中该实例", () => {
     const list = [...INSTANCES, makeInstance({ id: "1.21.4-fabric", name: "1.21.4-fabric", version: "1.21.4", loader: "fabric" })];
     expect(findInstalledInstance(list, "1.21.4-fabric")?.id).toBe("1.21.4-fabric");
+  });
+});
+
+describe("实例图标地址", () => {
+  it("自定义图标优先，没有时退回加载器图标", () => {
+    const fabric = INSTANCES[0];
+    const custom = instanceIconSrc(fabric, { [fabric.id]: "data:image/png;base64,AAA" });
+    expect(custom).toBe("data:image/png;base64,AAA");
+    const fallback = instanceIconSrc(fabric, {});
+    expect(fallback).not.toBe("");
+    expect(fallback).not.toBe("data:image/png;base64,AAA");
+    expect(fallback).toBe(instanceIconSrc(fabric));
+  });
+
+  it("标记存在但图片还没读到时仍退回加载器图标", () => {
+    const fabric = makeInstance({ id: "1.20.1-fabric", loader: "fabric", icon: "icon.png" });
+    expect(instanceIconSrc(fabric, {})).not.toBe("icon.png");
   });
 });

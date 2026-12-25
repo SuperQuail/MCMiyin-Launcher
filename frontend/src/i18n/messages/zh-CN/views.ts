@@ -389,4 +389,51 @@ export const views = {
   "launch.error.downloadJava": "下载 Java {major}",
   "launch.error.javaStart": "开始下载 Java {major}",
   "launch.error.javaFailed": "下载 Java 失败：{error}",
+
+  // 世界管理（重命名 / 复制 / 导出 / 导入）
+  "instance.content.more": "更多",
+  "instance.content.importWorld": "导入世界",
+  "instance.content.worldRenameTitle": "重命名存档",
+  "instance.content.worldCopyTitle": "复制存档",
+  "instance.content.worldName": "存档名称",
+  "instance.content.worldNameHint": "存档目录名，不能包含 / \\ : 或 ..",
+  "instance.content.worldNameEmpty": "请输入存档名称",
+  "instance.content.worldNameCharset": "存档名称不能包含 / \\ : 或 ..",
+  "instance.content.worldNameTaken": "存档名称已存在",
+  "instance.content.worldRenamed": "已重命名为 {name}",
+  "instance.content.worldCopied": "已复制为 {name}",
+  "instance.content.worldExported": "存档已导出：{path}",
+  "instance.content.worldImported": "已导入存档：{name}",
+  "instance.content.worldRenameFailed": "重命名存档失败：{error}",
+  "instance.content.worldCopyFailed": "复制存档失败：{error}",
+  "instance.content.worldExportFailed": "导出存档失败：{error}",
+  "instance.content.worldImportFailed": "导入存档失败：{error}",
+
+  // 服务器列表编辑
+  "instance.content.serverAdd": "添加服务器",
+  "instance.content.serverEdit": "编辑服务器",
+  "instance.content.serverName": "服务器名称",
+  "instance.content.serverAddress": "服务器地址",
+  "instance.content.serverAddressPlaceholder": "主机 或 主机:端口",
+  "instance.content.serverAddressRequired": "请输入服务器地址",
+  "instance.content.serverAcceptTextures": "接受服务器资源包",
+  "instance.content.serverDeleteTitle": "删除服务器",
+  "instance.content.serverDeleteConfirm": "确定要删除服务器「{name}」吗？",
+  "instance.content.serverAdded": "已添加服务器",
+  "instance.content.serverUpdated": "已保存服务器",
+  "instance.content.serverDeleted": "已删除服务器",
+  "instance.content.serversFailed": "读取服务器列表失败：{error}",
+  "instance.content.serversSaveFailed": "保存服务器列表失败：{error}",
+
+  // 截图预览
+  "instance.content.shotPreview": "截图预览",
+  "instance.content.shotMissing": "缩略图不可用",
+
+  // 实例自定义图标
+  "instances.menu.changeIcon": "更换图标",
+  "instances.menu.resetIcon": "恢复默认图标",
+  "instances.iconChanged": "实例图标已更新",
+  "instances.iconChangeFailed": "更换实例图标失败：{error}",
+  "instances.iconReset": "已恢复默认图标",
+  "instances.iconResetFailed": "恢复默认图标失败：{error}",
 } as const;

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/SuperQuail/MCMiyin-Launcher/internal/game"
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/java"
 )
 
@@ -240,7 +241,13 @@ func (i *Installer) writeOptiFinePatch(instanceID, baseVersion string, libraries
 	data, err := os.ReadFile(jsonPath)
 	switch {
 	case err == nil:
-		if err := json.Unmarshal(data, &fields); err != nil {
+		// HMCL 3.17 风格的清单（patches 数组）先重建为标准版本描述再打补丁：
+		// 根清单只认 patches 里的字段，直接写顶层字段会被忽略。
+		resolved, _, resolveErr := game.ResolveVersionPatches(data)
+		if resolveErr != nil {
+			return fmt.Errorf("install: 解析实例版本描述文件失败: %w", resolveErr)
+		}
+		if err := json.Unmarshal(resolved, &fields); err != nil {
 			return fmt.Errorf("install: 解析实例版本描述文件失败: %w", err)
 		}
 	case errors.Is(err, fs.ErrNotExist):
@@ -363,6 +370,10 @@ func (i *Installer) chainHasOptiFineTweaker(instanceID, baseVersion string) bool
 		data, err := os.ReadFile(path)
 		if err != nil {
 			continue
+		}
+		// HMCL 3.17 风格的 patches 清单先把参数合并到顶层再检查。
+		if resolved, _, resolveErr := game.ResolveVersionPatches(data); resolveErr == nil {
+			data = resolved
 		}
 		for _, arg := range versionArgumentStrings(data) {
 			if arg == optiFineTweaker || arg == optiFineForgeTweaker {

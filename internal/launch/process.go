@@ -318,6 +318,8 @@ func niceArgs(priority, osName string) []string {
 // wait 等进程退出，然后算结果、回调 sink.OnDone。
 func (s *Session) wait(writer *lineWriter, sink Sink, before map[string]fileStamp) {
 	defer close(s.done)
+	// Linux / macOS 下为 natives 目录临时创建的 ASCII 符号链接随进程结束一并删除。
+	defer removeNativesAlias(s.plan)
 
 	_ = s.cmd.Wait()
 	// 输出最后一行（无换行结尾）的内容。

@@ -425,6 +425,10 @@
   text-overflow: ellipsis;
 }
 
+.inst-content__row > .tag {
+  flex: none;
+}
+
 .inst-content__row > .btn,
 .inst-installers__row > .btn {
   flex: none;
@@ -799,4 +803,114 @@
   height: 30px;
   padding: 0 12px;
   font-size: 12.5px;
+}
+
+/* ---------- 截图页签：缩略图网格与大图预览 ---------- */
+
+.inst-shots {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  align-content: start;
+  gap: 12px;
+  margin: 0;
+  padding: 0 2px 4px 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.inst-shots__item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: var(--radius-glass);
+  background: var(--glass-input);
+  box-shadow: var(--glass-highlight-soft);
+  transition:
+    background var(--duration) var(--ease),
+    box-shadow var(--duration) var(--ease);
+}
+
+.inst-shots__item:hover {
+  background: var(--glass-hover);
+  box-shadow: var(--glass-shadow), var(--glass-highlight-soft);
+}
+
+.inst-shots__thumb > .btn {
+  display: block;
+  width: 100%;
+  height: auto;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  line-height: 0;
+}
+
+.inst-shots__thumb img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: var(--radius-sm);
+}
+
+.inst-shots__fallback {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-sm);
+  background: var(--glass-input);
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--on-surface-variant);
+  text-align: center;
+}
+
+.inst-shots__text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.inst-shots__name {
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.inst-shots__sub {
+  font-size: 11.5px;
+  color: var(--on-surface-variant);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.inst-shots__item > .btn {
+  align-self: flex-start;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  letter-spacing: 0;
+}
+
+.sheet__card.inst-shot-sheet {
+  width: min(640px, 92vw);
+  max-height: min(560px, 86vh);
+}
+
+.inst-shot-sheet__img {
+  display: block;
+  width: 100%;
+  max-height: 320px;
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+  background: var(--glass-input);
 }

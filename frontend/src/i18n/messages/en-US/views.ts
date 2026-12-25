@@ -389,4 +389,51 @@ export const views = {
   "launch.error.downloadJava": "Download Java {major}",
   "launch.error.javaStart": "Started downloading Java {major}",
   "launch.error.javaFailed": "Failed to download Java: {error}",
+
+  // 世界管理（重命名 / 复制 / 导出 / 导入）
+  "instance.content.more": "More",
+  "instance.content.importWorld": "Import world",
+  "instance.content.worldRenameTitle": "Rename world",
+  "instance.content.worldCopyTitle": "Copy world",
+  "instance.content.worldName": "World name",
+  "instance.content.worldNameHint": "Folder name; cannot contain / \\ : or ..",
+  "instance.content.worldNameEmpty": "Enter a world name",
+  "instance.content.worldNameCharset": "A world name cannot contain / \\ : or ..",
+  "instance.content.worldNameTaken": "World name already exists",
+  "instance.content.worldRenamed": "Renamed to {name}",
+  "instance.content.worldCopied": "Copied to {name}",
+  "instance.content.worldExported": "World exported to {path}",
+  "instance.content.worldImported": "World imported: {name}",
+  "instance.content.worldRenameFailed": "Failed to rename the world: {error}",
+  "instance.content.worldCopyFailed": "Failed to copy the world: {error}",
+  "instance.content.worldExportFailed": "Failed to export the world: {error}",
+  "instance.content.worldImportFailed": "Failed to import the world: {error}",
+
+  // 服务器列表编辑
+  "instance.content.serverAdd": "Add server",
+  "instance.content.serverEdit": "Edit server",
+  "instance.content.serverName": "Server name",
+  "instance.content.serverAddress": "Server address",
+  "instance.content.serverAddressPlaceholder": "host or host:port",
+  "instance.content.serverAddressRequired": "Enter a server address",
+  "instance.content.serverAcceptTextures": "Accept server resources",
+  "instance.content.serverDeleteTitle": "Delete server",
+  "instance.content.serverDeleteConfirm": "Delete the server \"{name}\"?",
+  "instance.content.serverAdded": "Server added",
+  "instance.content.serverUpdated": "Server saved",
+  "instance.content.serverDeleted": "Server deleted",
+  "instance.content.serversFailed": "Failed to read the server list: {error}",
+  "instance.content.serversSaveFailed": "Failed to save the server list: {error}",
+
+  // 截图预览
+  "instance.content.shotPreview": "Screenshot preview",
+  "instance.content.shotMissing": "Thumbnail unavailable",
+
+  // 实例自定义图标
+  "instances.menu.changeIcon": "Change icon",
+  "instances.menu.resetIcon": "Reset icon",
+  "instances.iconChanged": "Instance icon updated",
+  "instances.iconChangeFailed": "Failed to change the instance icon: {error}",
+  "instances.iconReset": "Default icon restored",
+  "instances.iconResetFailed": "Failed to restore the default icon: {error}",
 } as const;

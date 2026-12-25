@@ -152,6 +152,9 @@ type Plan struct {
 	ClientJar string
 	// NativesDir natives 解压目录（java.library.path 指向它）。
 	NativesDir string
+	// NativesAlias 是 Linux / macOS 下为 natives 目录临时创建的纯 ASCII 符号链接路径；
+	// 空表示没有创建。进程退出后删除。
+	NativesAlias string
 	// LogConfig 生效的日志配置文件路径：1.7 及以上是启动器写在实例目录的
 	// <RootDir>/versions/<instanceID>/log4j2.xml，1.6.4 及更早或写入失败时是
 	// assets/log_configs/<id>；空表示不需要日志配置。
@@ -244,7 +247,7 @@ func Prepare(opts *Options) (*Plan, error) {
 		return nil, err
 	}
 	merged := mergeChain(chain)
-	rootID := chain[len(chain)-1].ID
+	rootID := chainRootVersion(chain)
 	if strings.TrimSpace(rootID) == "" {
 		rootID = id
 	}
@@ -295,6 +298,12 @@ func Prepare(opts *Options) (*Plan, error) {
 	versionDir := filepath.Join(absGameDir, "versions", id)
 	librariesDir := filepath.Join(absGameDir, "libraries")
 	entries := resolveLibraries(merged.Libraries, librariesDir, e)
+	// Forge / LiteLoader + OptiFine 组合要丢掉 OptiFine 私有的 launchwrapper-of，
+	// 并在本地存在 installer 分类器 jar 时改用它（对齐 HMCL DefaultLauncher.getClasspath）。
+	var optiFineTrailing []string
+	if hasOptiFineLibrary(merged.Libraries) && hasForgeOrLiteLoaderLibrary(merged.Libraries) {
+		entries, optiFineTrailing = optiFineClasspath(entries, librariesDir, strings.TrimSpace(merged.MainClass))
+	}
 	libClasspath, missingLibs := classpathEntries(entries)
 	nativesDir := filepath.Join(versionDir, "natives")
 	nTasks := nativeTasks(entries, librariesDir, e)
@@ -303,6 +312,11 @@ func Prepare(opts *Options) (*Plan, error) {
 	clientJar, missingJar := resolveClientJar(absGameDir, id, merged, rootID)
 	assetsIndex := assetsIndexID(merged)
 	assetsDir := filepath.Join(absGameDir, "assets")
+	// macOS 的 dock 图标取资源索引里的 icons/minecraft.icns。
+	dockIcon := ""
+	if e.OS == osOSX {
+		dockIcon = dockIconPath(assetsDir, assetsIndex)
+	}
 	missing := make([]string, 0, 5)
 	if missingJar != "" {
 		missing = append(missing, missingJar)
@@ -342,10 +356,29 @@ func Prepare(opts *Options) (*Plan, error) {
 		return nil, err
 	}
 
+	// 6.1 Linux / macOS 下 natives 路径含非 ASCII 字符且游戏版本低于 1.19 时，lwjgl 会把
+	// 路径按 ASCII 编码而找不到 natives：另建一个纯 ASCII 的符号链接，并把两个路径一起
+	// 放进 ${natives_directory}（对齐 HMCL DefaultLauncher）。链接在进程退出后删除。
+	nativesDirValue := nativesDir
+	nativesAlias := ""
+	nativesAliasWarning := ""
+	if needsASCIINativesAlias(e.OS, nativesDir, rootID) {
+		alias, aliasErr := createNativesAlias(e.OS, nativesDir)
+		switch {
+		case aliasErr != nil:
+			nativesAliasWarning = fmt.Sprintf("创建 natives 符号链接失败：%v，游戏可能找不到本地库", aliasErr)
+		case alias != "":
+			nativesAlias = alias
+			nativesDirValue = alias + string(os.PathListSeparator) + nativesDir
+		}
+	}
+
 	// 7. classpath：库 jar 在前，客户端 jar 在最后（对齐 HMCL 用 LinkedHashSet 拼
-	// classpath：保序去重，客户端 jar 排最后）。
-	classpath := make([]string, 0, len(libClasspath)+1)
+	// classpath：保序去重，客户端 jar 排最后）。Forge / LiteLoader + OptiFine 组合下
+	// 选用的 OptiFine installer jar 排在客户端 jar 之前。
+	classpath := make([]string, 0, len(libClasspath)+len(optiFineTrailing)+1)
 	classpath = append(classpath, libClasspath...)
+	classpath = append(classpath, optiFineTrailing...)
 	classpath = append(classpath, clientJar)
 	classpath = uniquePaths(classpath)
 
@@ -372,6 +405,8 @@ func Prepare(opts *Options) (*Plan, error) {
 		gameDir:            runDir,
 		rootDir:            absGameDir,
 		nativesDir:         nativesDir,
+		nativesDirValue:    nativesDirValue,
+		dockIcon:           dockIcon,
 		librariesDir:       librariesDir,
 		classpath:          classpath,
 		clientJar:          clientJar,
@@ -424,9 +459,15 @@ func Prepare(opts *Options) (*Plan, error) {
 		return nil, fmt.Errorf("版本 %s 的版本描述文件里没有 mainClass，无法启动，请重新安装该版本", id)
 	}
 
-	warnings := make([]string, 0, 3)
+	warnings := make([]string, 0, 5)
 	if logWarning != "" {
 		warnings = append(warnings, logWarning)
+	}
+	if e.OS == osOSX && dockIcon == "" {
+		warnings = append(warnings, "未找到 Minecraft 图标（icons/minecraft.icns），本次启动不追加 -Xdock:icon 参数")
+	}
+	if nativesAliasWarning != "" {
+		warnings = append(warnings, nativesAliasWarning)
 	}
 	if logConfigPath != "" && logConfigArg == "" {
 		warnings = append(warnings, fmt.Sprintf("日志配置文件 %s 不存在，本次启动不追加日志配置参数", logConfigPath))
@@ -473,6 +514,7 @@ func Prepare(opts *Options) (*Plan, error) {
 		AssetsIndex:       assetsIndex,
 		ClientJar:         clientJar,
 		NativesDir:        nativesDir,
+		NativesAlias:      nativesAlias,
 		LogConfig:         logConfigPath,
 		Classpath:         classpath,
 		Libraries:         libClasspath,
@@ -542,6 +584,23 @@ func hasForgeLibrary(libs []library) bool {
 		case strings.HasPrefix(group, "net.minecraftforge"),
 			strings.HasPrefix(group, "net.neoforged"),
 			strings.HasPrefix(group, "cpw.mods"),
+			strings.HasPrefix(group, "com.mumfrey"):
+			return true
+		}
+	}
+	return false
+}
+
+// hasForgeOrLiteLoaderLibrary 判断依赖库里是否有 Forge 或 LiteLoader（不含 NeoForge）。
+//
+// HMCL 只在 Forge / LiteLoader + OptiFine 组合下丢弃 OptiFine 私有的 launchwrapper-of
+// （见 DefaultLauncher.getClasspath 的 processOptiFine），NeoForge 不在这个组合里，
+// 因此这里只认 net.minecraftforge 与 com.mumfrey 两个库组。
+func hasForgeOrLiteLoaderLibrary(libs []library) bool {
+	for _, lib := range libs {
+		group, _ := mavenGroupArtifact(lib.Name)
+		switch {
+		case strings.HasPrefix(group, "net.minecraftforge"),
 			strings.HasPrefix(group, "com.mumfrey"):
 			return true
 		}

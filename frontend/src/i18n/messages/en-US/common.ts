@@ -30,4 +30,8 @@ export const common = {
   "common.unknownError": "Unknown error",
   "common.name": "Name",
   "common.download": "Download",
+  "common.rename": "Rename",
+  "common.copy": "Copy",
+  "common.export": "Export",
+  "common.edit": "Edit",
 } as const;

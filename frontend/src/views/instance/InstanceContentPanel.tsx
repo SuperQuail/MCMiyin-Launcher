@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { formatBytes, formatDate } from "../../api/art";
 import { api } from "../../api/bridge";
@@ -15,22 +15,23 @@ import type {
   ContentItem,
   ContentKindRemote,
   InstanceContent,
+  InstanceServer,
   LocalFileUpdate,
   WorldBackup,
 } from "../../api/types";
 import { useI18n } from "../../i18n";
 import { errorText, useAppState } from "../../state/AppState";
 import { Button, Checkbox, Field, Sheet } from "../../ui";
+import { FloatingMenu, type MenuEntry } from "../../app/FloatingMenu";
+import { Icon } from "../../app/icons";
+import { ServerFormSheet, WorldNameSheet } from "./InstanceContentSheets";
 
-/**
- * 实例内容页签（对齐 HMCL 的 `ModListPage` / `ResourcePackListPage` / `WorldListPage` /
- * `ScreenshotsPage` / `ServersPage`）。
- *
- * 进入页签或点「刷新」时读取 `ListInstanceContent`；模组与资源包支持启用 / 禁用，
- * 模组 / 资源包 / 世界 / 截图支持删除（二次确认）；工具栏的「打开文件夹」调用
- * `OpenInstanceFolder` 打开对应子目录，搜索框按名称过滤当前清单。世界页签另有
- * 「备份」与「备份列表」（对齐 HMCL `WorldListPage` 的备份管理：创建备份、恢复与删除）。
- */
+/** 世界行「更多」菜单的宽度（用它把菜单右对齐到触发按钮上）。 */
+const MENU_WIDTH = 160;
+
+/** 截图页签里一次最多加载多少张缩略图（避免列表很长时发出大量请求）。 */
+const THUMBNAIL_LIMIT = 24;
+
 /** 页签对应的远程内容类型；没有对应关系时返回空串（不能检查更新）。 */
 function remoteKindOf(tab: ContentTab): ContentKindRemote | "" {
   if (tab === "mods") return "mod";
@@ -38,6 +39,16 @@ function remoteKindOf(tab: ContentTab): ContentKindRemote | "" {
   return "";
 }
 
+/**
+ * 实例内容页签（对齐 HMCL 的 `ModListPage` / `ResourcePackListPage` / `WorldListPage` /
+ * `ScreenshotsPage` / `ServersPage`）。
+ *
+ * 进入页签或点「刷新」时读取 `ListInstanceContent`（服务器页签读 `ListInstanceServers`）。
+ * 模组与资源包支持启用 / 禁用；模组 / 资源包 / 世界 / 截图支持删除（二次确认）。
+ * 世界页签另有「导入世界」与每行的「更多」菜单（重命名 / 复制 / 导出 / 备份 / 删除）
+ * 及「备份列表」；服务器页签支持添加 / 编辑 / 删除；截图页签以缩略图网格展示，
+ * 点击可看大图。
+ */
 export function InstanceContentPanel({ instanceId, tab }: { instanceId: string; tab: ContentTab }) {
   const app = useAppState();
   const { t } = useI18n();
@@ -67,10 +78,52 @@ export function InstanceContentPanel({ instanceId, tab }: { instanceId: string; 
   const [updatesLoading, setUpdatesLoading] = useState(false);
   const [updatesError, setUpdatesError] = useState("");
   const [updatingFile, setUpdatingFile] = useState("");
+  /** 世界行的「更多」菜单。 */
+  const [rowMenu, setRowMenu] = useState<{ item: ContentItem; x: number; y: number } | null>(null);
+  /** 存档重命名 / 复制弹窗。 */
+  const [worldDialog, setWorldDialog] = useState<{ mode: "rename" | "copy"; item: ContentItem } | null>(
+    null,
+  );
+  /** 正在导入世界（避免连点）。 */
+  const [importingWorld, setImportingWorld] = useState(false);
+  /** 服务器列表（`ListInstanceServers`）。 */
+  const [servers, setServers] = useState<InstanceServer[] | null>(null);
+  /** 服务器添加 / 编辑弹窗：`index` 为 `null` 表示添加。 */
+  const [serverDialog, setServerDialog] = useState<{ index: number | null } | null>(null);
+  /** 待确认删除的服务器下标。 */
+  const [serverPending, setServerPending] = useState<number | null>(null);
+  const [serverBusy, setServerBusy] = useState(false);
+  /** 截图缩略图（文件名 → data URI）。 */
+  const [thumbs, setThumbs] = useState<Record<string, string>>({});
+  const requestedThumbs = useRef(new Set<string>());
+  const alive = useRef(true);
+  /** 待预览的截图。 */
+  const [shotPreview, setShotPreview] = useState<ContentItem | null>(null);
 
   const savesTab = tab === "saves";
+  const serversTab = tab === "servers";
+  const shotsTab = tab === "screenshots";
+
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
 
   const load = useCallback(async () => {
+    if (tab === "servers") {
+      setLoading(true);
+      setError("");
+      try {
+        setServers(await api.listInstanceServers(instanceId));
+      } catch (cause) {
+        setError(t("instance.content.serversFailed", { error: errorText(cause) }));
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
     if (!config.field) return;
     setLoading(true);
     setError("");
@@ -81,17 +134,49 @@ export function InstanceContentPanel({ instanceId, tab }: { instanceId: string; 
     } finally {
       setLoading(false);
     }
-  }, [config.field, instanceId]);
+  }, [config.field, instanceId, tab, t]);
 
   useEffect(() => {
     setContent(null);
+    setServers(null);
     setPending(null);
+    setServerPending(null);
     setQuery("");
     void load();
   }, [load]);
 
   const items = contentItemsOf(content, tab);
   const visible = filterContentItems(items, query);
+  const serverList = servers ?? [];
+  const needle = query.trim().toLowerCase();
+  const visibleServers = serverList
+    .map((server, index) => ({ server, index }))
+    .filter(
+      ({ server }) =>
+        !needle ||
+        server.name.toLowerCase().includes(needle) ||
+        server.address.toLowerCase().includes(needle),
+    );
+  const listEmpty = serversTab ? serverList.length === 0 : items.length === 0;
+  const visibleEmpty = serversTab ? visibleServers.length === 0 : visible.length === 0;
+
+  // 截图缩略图：只加载当前可见的前若干张，失败的保持占位不重试
+  useEffect(() => {
+    if (!shotsTab) return;
+    for (const item of visible.slice(0, THUMBNAIL_LIMIT)) {
+      if (requestedThumbs.current.has(item.file_name)) continue;
+      requestedThumbs.current.add(item.file_name);
+      void api
+        .getScreenshotThumbnail(instanceId, item.file_name)
+        .then((src) => {
+          if (!alive.current || !src) return;
+          setThumbs((current) => ({ ...current, [item.file_name]: src }));
+        })
+        .catch(() => {
+          // 缩略图读取失败时保留文件名占位，不提示错误
+        });
+    }
+  }, [shotsTab, visible, instanceId]);
 
   async function toggle(item: ContentItem, enabled: boolean): Promise<void> {
     if (!config.kind || toggling) return;
@@ -251,11 +336,72 @@ export function InstanceContentPanel({ instanceId, tab }: { instanceId: string; 
     }
   }
 
+  /** 导入世界：用户取消（返回空串）时什么都不做。 */
+  async function importWorld(): Promise<void> {
+    if (importingWorld) return;
+    setImportingWorld(true);
+    const name = await app.importWorld(instanceId);
+    setImportingWorld(false);
+    if (name) await load();
+  }
+
+  /** 世界行的「更多」菜单（对齐 HMCL `WorldListPage` 的行操作）。 */
+  function worldMenuItems(item: ContentItem): MenuEntry[] {
+    return [
+      {
+        id: "rename",
+        label: t("common.rename"),
+        onSelect: () => setWorldDialog({ mode: "rename", item }),
+      },
+      { id: "copy", label: t("common.copy"), onSelect: () => setWorldDialog({ mode: "copy", item }) },
+      {
+        id: "export",
+        label: t("common.export"),
+        onSelect: () => void app.exportWorld(instanceId, item.file_name),
+      },
+      { id: "sep", separator: true },
+      { id: "delete", label: t("common.delete"), onSelect: () => setPending(item) },
+    ];
+  }
+
+  /** 保存服务器列表：提交完整列表，成功后同步本地状态。 */
+  async function saveServers(next: InstanceServer[]): Promise<boolean> {
+    const ok = await app.saveInstanceServers(instanceId, next);
+    if (ok) setServers(next);
+    return ok;
+  }
+
+  async function submitServer(server: InstanceServer): Promise<boolean> {
+    const list = serverList;
+    const index = serverDialog?.index ?? null;
+    const next =
+      index === null ? [...list, server] : list.map((item, at) => (at === index ? server : item));
+    const ok = await saveServers(next);
+    if (ok) {
+      app.notify(
+        "success",
+        t(index === null ? "instance.content.serverAdded" : "instance.content.serverUpdated"),
+      );
+    }
+    return ok;
+  }
+
+  async function confirmDeleteServer(): Promise<void> {
+    if (serverPending === null || serverBusy) return;
+    setServerBusy(true);
+    const next = serverList.filter((_, index) => index !== serverPending);
+    const ok = await saveServers(next);
+    setServerBusy(false);
+    if (!ok) return;
+    setServerPending(null);
+    app.notify("info", t("instance.content.serverDeleted"));
+  }
+
   return (
     <section className="panel card inst-content">
       <header className="inst-content__bar">
         <h4 className="panel__title">{config.title}</h4>
-        {config.field && items.length > 0 && (
+        {config.field && !listEmpty && (
           <div className="inst-content__search">
             <Field>
               <input
@@ -277,8 +423,18 @@ export function InstanceContentPanel({ instanceId, tab }: { instanceId: string; 
             </Button>
           )}
           {savesTab && (
-            <Button variant="tonal" onClick={() => void openBackups()}>
-              {t("instance.content.backups")}
+            <>
+              <Button variant="tonal" loading={importingWorld} onClick={() => void importWorld()}>
+                {t("instance.content.importWorld")}
+              </Button>
+              <Button variant="tonal" onClick={() => void openBackups()}>
+                {t("instance.content.backups")}
+              </Button>
+            </>
+          )}
+          {serversTab && (
+            <Button variant="tonal" onClick={() => setServerDialog({ index: null })}>
+              {t("instance.content.serverAdd")}
             </Button>
           )}
           {config.field && (
@@ -297,16 +453,69 @@ export function InstanceContentPanel({ instanceId, tab }: { instanceId: string; 
             {t("common.retry")}
           </Button>
         </div>
-      ) : items.length === 0 ? (
+      ) : listEmpty ? (
         <div className="inst-content__empty">
           <p className="inst-content__empty-title">
             {loading ? t("common.loading") : t("common.empty")}
           </p>
         </div>
-      ) : visible.length === 0 ? (
+      ) : visibleEmpty ? (
         <div className="inst-content__empty">
           <p className="inst-content__empty-title">{t("common.searchEmpty")}</p>
         </div>
+      ) : shotsTab ? (
+        <ul className="inst-shots">
+          {visible.map((item) => (
+            <li key={item.file_name} className="inst-shots__item">
+              <div className="inst-shots__thumb">
+                <Button
+                  variant="text"
+                  title={t("instance.content.shotPreview")}
+                  onClick={() => setShotPreview(item)}
+                >
+                  {thumbs[item.file_name] ? (
+                    <img src={thumbs[item.file_name]} alt="" />
+                  ) : (
+                    <span className="inst-shots__fallback">{t("instance.content.shotMissing")}</span>
+                  )}
+                </Button>
+              </div>
+              <div className="inst-shots__text">
+                <span className="inst-shots__name" title={item.file_name}>
+                  {item.name}
+                </span>
+                <span className="inst-shots__sub">{contentItemSubtitle(item)}</span>
+              </div>
+              <Button variant="text" title={t("common.delete")} onClick={() => setPending(item)}>
+                {t("common.delete")}
+              </Button>
+            </li>
+          ))}
+        </ul>
+      ) : serversTab ? (
+        <ul className="inst-content__list">
+          {visibleServers.map(({ server, index }) => (
+            <li key={server.address + "#" + index} className="inst-content__row">
+              <div className="inst-content__text">
+                <span className="inst-content__name" title={server.name}>
+                  {server.name}
+                </span>
+                <span className="inst-content__sub" title={server.address}>
+                  {server.address}
+                </span>
+              </div>
+              {server.accept_textures && (
+                <span className="tag">{t("instance.content.serverAcceptTextures")}</span>
+              )}
+              <Button variant="text" onClick={() => setServerDialog({ index })}>
+                {t("common.edit")}
+              </Button>
+              <Button variant="text" onClick={() => setServerPending(index)}>
+                {t("common.delete")}
+              </Button>
+            </li>
+          ))}
+        </ul>
       ) : (
         <ul className="inst-content__list">
           {visible.map((item) => (
@@ -334,16 +543,28 @@ export function InstanceContentPanel({ instanceId, tab }: { instanceId: string; 
                 </Checkbox>
               )}
               {savesTab && (
-                <Button
-                  variant="text"
-                  loading={backingUp === item.file_name}
-                  title={t("instance.content.backup")}
-                  onClick={() => void backupWorld(item)}
-                >
-                  {t("instance.content.backup")}
-                </Button>
+                <>
+                  <Button
+                    variant="text"
+                    loading={backingUp === item.file_name}
+                    title={t("instance.content.backup")}
+                    onClick={() => void backupWorld(item)}
+                  >
+                    {t("instance.content.backup")}
+                  </Button>
+                  <Button
+                    variant="text"
+                    title={t("instance.content.more")}
+                    onClick={(event) => {
+                      const rect = event.currentTarget.getBoundingClientRect();
+                      setRowMenu({ item, x: rect.right - MENU_WIDTH, y: rect.bottom + 4 });
+                    }}
+                  >
+                    <Icon name="moreVert" />
+                  </Button>
+                </>
               )}
-              {config.removable && (
+              {config.removable && !savesTab && (
                 <Button variant="text" title={t("common.delete")} onClick={() => setPending(item)}>
                   {t("common.delete")}
                 </Button>
@@ -351,6 +572,75 @@ export function InstanceContentPanel({ instanceId, tab }: { instanceId: string; 
             </li>
           ))}
         </ul>
+      )}
+
+      {rowMenu && (
+        <FloatingMenu
+          x={rowMenu.x}
+          y={rowMenu.y}
+          items={worldMenuItems(rowMenu.item)}
+          onClose={() => setRowMenu(null)}
+        />
+      )}
+
+      {worldDialog && (
+        <WorldNameSheet
+          key={worldDialog.mode + worldDialog.item.file_name}
+          mode={worldDialog.mode}
+          instanceId={instanceId}
+          item={worldDialog.item}
+          existing={items.map((item) => item.file_name)}
+          onClose={() => setWorldDialog(null)}
+          onDone={() => void load()}
+        />
+      )}
+
+      {serverDialog && (
+        <ServerFormSheet
+          key={serverDialog.index ?? "add"}
+          server={serverDialog.index === null ? null : serverList[serverDialog.index] ?? null}
+          onClose={() => setServerDialog(null)}
+          onSubmit={submitServer}
+        />
+      )}
+
+      {serverPending !== null && (
+        <Sheet
+          title={t("instance.content.serverDeleteTitle")}
+          onClose={() => setServerPending(null)}
+          actions={
+            <>
+              <Button onClick={() => setServerPending(null)}>{t("common.cancel")}</Button>
+              <Button variant="danger" loading={serverBusy} onClick={() => void confirmDeleteServer()}>
+                {t("common.delete")}
+              </Button>
+            </>
+          }
+        >
+          <p className="sheet__note">
+            {t("instance.content.serverDeleteConfirm", {
+              name: serverList[serverPending]?.name ?? "",
+            })}
+          </p>
+        </Sheet>
+      )}
+
+      {shotPreview && (
+        <Sheet
+          className="inst-shot-sheet"
+          title={t("instance.content.shotPreview")}
+          onClose={() => setShotPreview(null)}
+          actions={<Button onClick={() => setShotPreview(null)}>{t("common.close")}</Button>}
+        >
+          {thumbs[shotPreview.file_name] ? (
+            <img className="inst-shot-sheet__img" src={thumbs[shotPreview.file_name]} alt="" />
+          ) : (
+            <p className="sheet__note">{t("instance.content.shotMissing")}</p>
+          )}
+          <p className="sheet__note">
+            {[shotPreview.name, contentItemSubtitle(shotPreview)].filter(Boolean).join(" · ")}
+          </p>
+        </Sheet>
       )}
 
       {pending && (

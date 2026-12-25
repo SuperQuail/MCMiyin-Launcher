@@ -30,4 +30,8 @@ export const common = {
   "common.unknownError": "未知错误",
   "common.name": "名称",
   "common.download": "下载",
+  "common.rename": "重命名",
+  "common.copy": "复制",
+  "common.export": "导出",
+  "common.edit": "编辑",
 } as const;

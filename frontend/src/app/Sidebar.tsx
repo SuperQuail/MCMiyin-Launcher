@@ -1,8 +1,9 @@
 import { useEffect, useRef } from "react";
 
-import { DECOR, loaderIcon, MIYIN } from "../api/art";
-import { cycleAccountId, instanceSubtitle } from "../api/instances";
+import { DECOR, MIYIN } from "../api/art";
+import { cycleAccountId, instanceIconSrc, instanceSubtitle } from "../api/instances";
 import { useAccountAvatars } from "../api/useAccountAvatars";
+import { useInstanceIcons } from "../api/useInstanceIcons";
 import { t, useI18n } from "../i18n";
 import { useAppState, type ViewId } from "../state/AppState";
 import { Button } from "../ui";
@@ -78,10 +79,10 @@ export function Sidebar({ view, onNavigate }: { view: ViewId; onNavigate: (view:
   const { t: tr } = useI18n();
   const account = app.selectedAccount;
   const instance = app.selectedInstance;
-  const instanceIcon = instance ? loaderIcon(instance.loader) : null;
   const accountCard = useRef<HTMLDivElement | null>(null);
   const avatars = useAccountAvatars(app.accounts);
   const accountAvatar = account ? avatars[account.id] ?? "" : "";
+  const instanceIcons = useInstanceIcons(app.instances);
 
   /** 已在该页面时回到主界面，否则进入目标页面。 */
   function go(target: ViewId): void {
@@ -147,7 +148,7 @@ export function Sidebar({ view, onNavigate }: { view: ViewId; onNavigate: (view:
             <Button variant="text" onClick={() => go("instance")}>
               <span className="nav__instance-icon">
                 <img
-                  src={instanceIcon ?? DECOR.craftTable}
+                  src={instance ? instanceIconSrc(instance, instanceIcons) : DECOR.craftTable}
                   alt=""
                   aria-hidden="true"
                   onError={(event) => {

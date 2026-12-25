@@ -29,6 +29,7 @@ import (
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/instance"
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/java"
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/launch"
+	"github.com/SuperQuail/MCMiyin-Launcher/internal/launcherlog"
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/modloader"
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/modpack"
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/update"
@@ -78,6 +79,10 @@ type App struct {
 	// launches 保存每个实例的启动会话（运行中或最近一次）与它的日志环形缓冲。
 	launchesMu sync.Mutex
 	launches   map[string]*launchEntry
+
+	// appLog 写启动器自己的文本日志（<dataDir>/logs/launcher.log）；窗口就绪前为 nil，
+	// 所有写入方法在 nil 上安全。
+	appLog *launcherlog.Logger
 }
 
 // microsoftLoginTask 是一次微软登录的取消句柄。
@@ -110,6 +115,13 @@ func (a *App) startup(ctx context.Context) {
 	}
 	a.dataDir = dataDir
 
+	// 启动器自己的文本日志：<dataDir>/logs/launcher.log（界面上的「打开日志目录」
+	// 与「导出日志」都读它）。打开失败不阻断启动，后续写入在 nil 日志器上自动跳过。
+	if logger, logErr := launcherlog.Open(dataDir); logErr == nil {
+		a.appLog = logger
+	}
+	a.appLog.Info("启动器启动（版本 %s），数据目录 %s", version.Current(), dataDir)
+
 	settings, err := config.Load(dataDir)
 	if err != nil {
 		// Load 出错时返回「默认值 + 错误」，此处照常使用默认值启动。
@@ -134,6 +146,8 @@ func (a *App) startup(ctx context.Context) {
 	go func() {
 		<-ctx.Done()
 		a.stopAllLaunches()
+		a.appLog.Info("启动器退出")
+		_ = a.appLog.Close()
 	}()
 }
 
@@ -766,15 +780,18 @@ func (a *App) finishMicrosoftLogin(ctx context.Context, task *microsoftLoginTask
 			// 用户取消：不发送结果事件。
 			return
 		}
+		a.appLog.Error("微软登录失败：%v", loginErr)
 		a.emit("auth:microsoft-login", microsoftLoginEvent{Error: loginErr.Error()})
 		return
 	}
 	account, err := auth.Upsert(a.dataDir, session.Account())
 	if err != nil {
+		a.appLog.Error("保存微软账号失败：%v", err)
 		a.emit("auth:microsoft-login", microsoftLoginEvent{Error: err.Error()})
 		return
 	}
 	a.syncSelectedAccount()
+	a.appLog.Info("微软登录成功：%s（%s）", account.Name, account.UUID)
 	a.emit("auth:microsoft-login", microsoftLoginEvent{OK: true, Account: &account})
 }
 
@@ -1204,6 +1221,8 @@ func (a *App) launchInstance(instanceID string, testMode bool) error {
 	entry.logs = ring
 	entry.mu.Unlock()
 
+	a.appLog.Info("请求启动实例 %s（测试模式：%v）", id, testMode)
+
 	go func() {
 		defer cancel()
 		a.runLaunch(ctx, entry, id, testMode, ring)
@@ -1268,6 +1287,11 @@ func (a *App) runLaunch(ctx context.Context, entry *launchEntry, id string, test
 			if !result.Crashed || result.UserStopped {
 				_ = os.Remove(markerPath)
 			}
+			if result.Crashed {
+				a.appLog.Error("实例 %s 崩溃退出（退出码 %d）：%s", id, result.ExitCode, result.Reason)
+			} else {
+				a.appLog.Info("实例 %s 已退出（退出码 %d，用户结束：%v）", id, result.ExitCode, result.UserStopped)
+			}
 			// 先清除「运行中」占位再发送事件：前端收到 launch:done 后立即再次启动
 			// 同一实例时，不会被误判为「该实例已在运行」。
 			entry.finish()
@@ -1277,12 +1301,14 @@ func (a *App) runLaunch(ctx context.Context, entry *launchEntry, id string, test
 	if err != nil {
 		_ = os.Remove(markerPath)
 		entry.finish()
+		a.appLog.Error("实例 %s 启动失败：%v", id, err)
 		a.emit("launch:error", map[string]string{
 			"instance_id": id,
 			"error":       err.Error(),
 		})
 		return
 	}
+	a.appLog.Info("实例 %s 已启动（Java %s，PID %d）", id, plan.Java.Path, session.PID())
 	if entry.attach(session) {
 		// 进程创建期间用户已请求结束：会话就绪后立即停止。
 		session.Stop()
@@ -1302,6 +1328,7 @@ func (a *App) failLaunch(entry *launchEntry, id string, ctx context.Context, err
 		return
 	}
 	entry.finish()
+	a.appLog.Error("实例 %s 启动失败：%v", id, err)
 	a.emit("launch:error", map[string]string{
 		"instance_id": id,
 		"error":       err.Error(),
@@ -1899,15 +1926,18 @@ func (a *App) runInstallTask(label, versionID string, run func(ctx context.Conte
 		if err != nil {
 			if errors.Is(err, context.Canceled) && ctx.Err() != nil {
 				// 用户主动取消：前端按「已取消」处理，不弹出错误窗口。
+				a.appLog.Info("安装 %s 已取消", label)
 				a.emit("install:canceled", map[string]string{"version": versionID})
 				return
 			}
+			a.appLog.Error("安装 %s 失败：%v", label, err)
 			a.emit("install:error", map[string]string{
 				"version": versionID,
 				"error":   err.Error(),
 			})
 			return
 		}
+		a.appLog.Info("安装 %s 完成", label)
 		a.emit("install:done", map[string]string{"version": versionID})
 	}()
 

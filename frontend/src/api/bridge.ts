@@ -25,6 +25,7 @@ import {
   normalizeInstallProgress,
   normalizeInstanceContent,
   normalizeInstanceDetail,
+  normalizeInstanceServers,
   normalizeInstanceSettings,
   normalizeJavaDone,
   normalizeJavaError,
@@ -64,6 +65,7 @@ import {
   type InstallProgress,
   type InstanceContent,
   type InstanceDetail,
+  type InstanceServer,
   type InstanceSettings,
   type JavaDone,
   type JavaErrorEvent,
@@ -388,6 +390,53 @@ function createDesktopApi(): LauncherApi {
 
     deleteWorldBackup: (instanceId, backupPath) =>
       call<void>("DeleteWorldBackup", instanceId, backupPath),
+
+    // 世界管理：返回名字与路径的绑定统一成「一定是字符串」，空串表示没有结果
+    async copyWorld(instanceId: string, world: string, newName: string): Promise<string> {
+      const value = await call<string>("CopyWorld", instanceId, world, newName);
+      return typeof value === "string" ? value : "";
+    },
+
+    async renameWorld(instanceId: string, world: string, newName: string): Promise<string> {
+      const value = await call<string>("RenameWorld", instanceId, world, newName);
+      return typeof value === "string" ? value : "";
+    },
+
+    async exportWorld(instanceId: string, world: string): Promise<string> {
+      const value = await call<string>("ExportWorld", instanceId, world);
+      return typeof value === "string" ? value : "";
+    },
+
+    async importWorld(instanceId: string): Promise<string> {
+      const value = await call<string>("ImportWorld", instanceId);
+      return typeof value === "string" ? value : "";
+    },
+
+    listInstanceServers: async (instanceId: string): Promise<InstanceServer[]> =>
+      normalizeInstanceServers(await call("ListInstanceServers", instanceId)),
+
+    saveInstanceServers: (instanceId, servers) =>
+      call<void>("SaveInstanceServers", instanceId, servers),
+
+    async getScreenshotThumbnail(instanceId: string, fileName: string): Promise<string> {
+      const value = await call<string>("GetScreenshotThumbnail", instanceId, fileName);
+      return typeof value === "string" ? value : "";
+    },
+
+    // 文件选择框：用户取消时返回空串
+    async pickInstanceIconFile(): Promise<string> {
+      const value = await call<string>("PickInstanceIconFile");
+      return typeof value === "string" ? value : "";
+    },
+
+    setInstanceIcon: (instanceId, imagePath) => call<void>("SetInstanceIcon", instanceId, imagePath),
+
+    clearInstanceIcon: (instanceId) => call<void>("ClearInstanceIcon", instanceId),
+
+    async getInstanceIcon(instanceId: string): Promise<string> {
+      const value = await call<string>("GetInstanceIcon", instanceId);
+      return typeof value === "string" ? value : "";
+    },
 
     updateModpack: (instanceId) => call<void>("UpdateModpack", instanceId),
 

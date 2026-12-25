@@ -2150,3 +2150,123 @@ describe("演示后端：实例加载器版本与整合包标记", () => {
     }
   });
 });
+
+describe("演示后端：世界管理", () => {
+  it("复制存档生成新条目，重名与非法名称被拒", async () => {
+    const api = createDemoApi();
+    const world = (await api.listInstanceContent("1.20.1-fabric")).worlds[0];
+
+    const copied = await api.copyWorld("1.20.1-fabric", world.file_name, world.file_name + "-copy");
+    expect(copied).toBe(world.file_name + "-copy");
+    const names = (await api.listInstanceContent("1.20.1-fabric")).worlds.map((item) => item.file_name);
+    expect(names).toContain(copied);
+    expect(names).toContain(world.file_name);
+
+    await expect(
+      api.copyWorld("1.20.1-fabric", world.file_name, world.file_name + "-copy"),
+    ).rejects.toThrow("存档已存在");
+    await expect(api.copyWorld("1.20.1-fabric", world.file_name, "a/b")).rejects.toThrow(
+      "存档名称不能包含",
+    );
+    await expect(api.copyWorld("1.20.1-fabric", world.file_name, "  ")).rejects.toThrow("请输入存档名称");
+    await expect(api.copyWorld("1.20.1-fabric", "不存在的存档", "x")).rejects.toThrow("找不到存档");
+  });
+
+  it("重命名存档改名且允许只改大小写，导出返回 zip 路径", async () => {
+    const api = createDemoApi();
+    const world = (await api.listInstanceContent("1.20.4-vanilla")).worlds[0];
+
+    const renamed = await api.renameWorld("1.20.4-vanilla", world.file_name, "冒险存档");
+    expect(renamed).toBe("冒险存档");
+    const names = (await api.listInstanceContent("1.20.4-vanilla")).worlds.map((item) => item.file_name);
+    expect(names).toEqual(["冒险存档", "创造测试"]);
+
+    // 改名成自己（只变大小写）不算重名
+    expect(await api.renameWorld("1.20.4-vanilla", "冒险存档", "冒险存档")).toBe("冒险存档");
+    // 与另一个存档重名被拒
+    await expect(api.renameWorld("1.20.4-vanilla", "冒险存档", "创造测试")).rejects.toThrow("存档已存在");
+
+    const path = await api.exportWorld("1.20.4-vanilla", "冒险存档");
+    expect(path.endsWith("存档-冒险存档.zip")).toBe(true);
+    await expect(api.exportWorld("1.20.4-vanilla", "不存在")).rejects.toThrow("找不到存档");
+  });
+
+  it("导入存档追加新存档，重名时加序号", async () => {
+    const api = createDemoApi();
+    const first = await api.importWorld("1.20.1-fabric");
+    expect(first).toBe("导入的世界");
+    const second = await api.importWorld("1.20.1-fabric");
+    expect(second).toBe("导入的世界-2");
+    const names = (await api.listInstanceContent("1.20.1-fabric")).worlds.map((item) => item.file_name);
+    expect(names.filter((name) => name.startsWith("导入的世界"))).toHaveLength(2);
+    await expect(api.importWorld("missing")).rejects.toThrow("找不到实例");
+  });
+});
+
+describe("演示后端：服务器列表", () => {
+  it("读取演示服务器，保存后内容清单同步", async () => {
+    const api = createDemoApi();
+    const before = await api.listInstanceServers("1.20.1-fabric");
+    expect(before.length).toBeGreaterThan(0);
+    expect(before[0].address).not.toBe("");
+
+    await api.saveInstanceServers("1.20.1-fabric", [
+      { name: "新服务器", address: "mc.example.net", accept_textures: true },
+      { name: "", address: "play.example.org:25565", accept_textures: false },
+    ]);
+    const after = await api.listInstanceServers("1.20.1-fabric");
+    expect(after).toEqual([
+      { name: "新服务器", address: "mc.example.net", icon: undefined, accept_textures: true },
+      { name: "play.example.org:25565", address: "play.example.org:25565", icon: undefined, accept_textures: false },
+    ]);
+    const content = await api.listInstanceContent("1.20.1-fabric");
+    expect(content.servers.map((item) => item.name)).toEqual(["新服务器", "play.example.org:25565"]);
+  });
+
+  it("地址为空时拒绝保存", async () => {
+    const api = createDemoApi();
+    await expect(
+      api.saveInstanceServers("1.20.1-fabric", [{ name: "空地址", address: "  ", accept_textures: false }]),
+    ).rejects.toThrow("服务器地址不能为空");
+  });
+});
+
+describe("演示后端：截图缩略图与实例图标", () => {
+  it("截图缩略图返回 data URI，找不到文件时报错", async () => {
+    const api = createDemoApi();
+    const shot = (await api.listInstanceContent("1.20.1-fabric")).screenshots[0];
+    const thumb = await api.getScreenshotThumbnail("1.20.1-fabric", shot.file_name);
+    expect(thumb.startsWith("data:image/svg+xml")).toBe(true);
+    expect(await api.getScreenshotThumbnail("1.20.1-fabric", shot.file_name)).toBe(thumb);
+    await expect(api.getScreenshotThumbnail("1.20.1-fabric", "missing.png")).rejects.toThrow(
+      "找不到截图",
+    );
+  });
+
+  it("设置图标后实例带上标记并返回 data URI，清除后回到空", async () => {
+    const api = createDemoApi();
+    expect(await api.getInstanceIcon("1.20.1-fabric")).toBe("");
+    expect((await api.listInstances()).find((item) => item.id === "1.20.1-fabric")?.icon).toBeUndefined();
+
+    await api.setInstanceIcon("1.20.1-fabric", "C:\\Users\\demo\\Pictures\\icon.png");
+    const src = await api.getInstanceIcon("1.20.1-fabric");
+    expect(src.startsWith("data:image/")).toBe(true);
+    expect((await api.listInstances()).find((item) => item.id === "1.20.1-fabric")?.icon).toBe("icon.png");
+
+    await api.clearInstanceIcon("1.20.1-fabric");
+    expect(await api.getInstanceIcon("1.20.1-fabric")).toBe("");
+    expect((await api.listInstances()).find((item) => item.id === "1.20.1-fabric")?.icon).toBeUndefined();
+
+    await expect(api.setInstanceIcon("1.20.1-fabric", " ")).rejects.toThrow("没有选择图标文件");
+    await expect(api.setInstanceIcon("missing", "x.png")).rejects.toThrow("找不到实例");
+  });
+
+  it("图标随实例重命名迁移、随实例删除清空", async () => {
+    const api = createDemoApi();
+    await api.setInstanceIcon("1.20.4-vanilla", "C:\\icon.png");
+    await api.renameInstance("1.20.4-vanilla", "1.20.4-icon");
+    expect((await api.getInstanceIcon("1.20.4-icon")).startsWith("data:image/")).toBe(true);
+    await api.deleteInstance("1.20.4-icon");
+    await expect(api.getInstanceIcon("1.20.4-icon")).rejects.toThrow("找不到实例");
+  });
+});

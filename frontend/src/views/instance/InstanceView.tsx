@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 
-import { DECOR, formatBytes, formatDate, loaderIcon, loaderLabel, MIYIN } from "../../api/art";
+import { DECOR, formatBytes, formatDate, loaderLabel, MIYIN } from "../../api/art";
 import { api } from "../../api/bridge";
 import type { ContentTab } from "../../api/instanceContent";
+import { instanceIconSrc } from "../../api/instances";
 import type { Instance, InstanceDetail } from "../../api/types";
+import { useInstanceIcons } from "../../api/useInstanceIcons";
 import { useI18n, type MessageKey } from "../../i18n";
 import { errorText, useAppState, type ViewId } from "../../state/AppState";
 import { Button, Choice } from "../../ui";
@@ -94,6 +96,7 @@ export function InstanceView({ onNavigate }: { onNavigate: (view: ViewId) => voi
   const instanceId = instance?.id ?? "";
 
   const [detail, setDetail] = useState<InstanceDetail | null>(null);
+  const icons = useInstanceIcons(app.instances);
   /** 头部「浏览」/「管理」菜单。 */
   const [menu, setMenu] = useState<HeadMenuState | null>(null);
   /** 管理菜单里需要弹窗确认的动作（重命名 / 复制 / 删除）。 */
@@ -136,7 +139,6 @@ export function InstanceView({ onNavigate }: { onNavigate: (view: ViewId) => voi
   }
 
   const info = detail && detail.instance.id === instance.id ? detail : null;
-  const badge = loaderIcon(instance.loader);
   const installed = info?.loaders ?? [];
   const loaderText =
     installed.length > 0
@@ -153,6 +155,13 @@ export function InstanceView({ onNavigate }: { onNavigate: (view: ViewId) => voi
   function openMenu(kind: HeadMenuState["kind"], event: { currentTarget: HTMLElement }): void {
     const rect = event.currentTarget.getBoundingClientRect();
     setMenu({ kind, x: rect.left, y: rect.bottom + 4 });
+  }
+
+  /** 更换实例图标：先选图，用户取消时什么都不做。 */
+  async function changeIcon(target: Instance): Promise<void> {
+    const path = await app.pickInstanceIcon();
+    if (!path) return;
+    await app.setInstanceIcon(target.id, path);
   }
 
   /** 「浏览」菜单：打开实例目录与各子目录（对齐 HMCL 的文件夹列表）。 */
@@ -199,6 +208,20 @@ export function InstanceView({ onNavigate }: { onNavigate: (view: ViewId) => voi
         label: t("instances.menu.updateModpack"),
         onSelect: () => void app.updateModpack(target.id),
       },
+      {
+        id: "change-icon",
+        label: t("instances.menu.changeIcon"),
+        onSelect: () => void changeIcon(target),
+      },
+      ...(target.icon
+        ? [
+            {
+              id: "reset-icon",
+              label: t("instances.menu.resetIcon"),
+              onSelect: () => void app.clearInstanceIcon(target.id),
+            },
+          ]
+        : []),
       { id: "sep-2", separator: true },
       {
         id: "screenshots",
@@ -218,7 +241,7 @@ export function InstanceView({ onNavigate }: { onNavigate: (view: ViewId) => voi
       <header className="inst-head card">
         <span className="inst-head__icon">
           <img
-            src={instance.icon ?? badge ?? DECOR.craftTable}
+            src={instanceIconSrc(instance, icons)}
             alt=""
             aria-hidden="true"
             onError={(event) => {

@@ -211,11 +211,108 @@ func TestPrepareForgeOptiFineLegacy(t *testing.T) {
 	for _, want := range []string{
 		filepath.Join(g.root, "libraries", "net", "minecraftforge", "forge", "1.7.10-10.13.4.1614-1.7.10", "forge-1.7.10-10.13.4.1614-1.7.10.jar"),
 		filepath.Join(g.root, "libraries", "optifine", "OptiFine", "1.7.10_HD_U_E7", "OptiFine-1.7.10_HD_U_E7.jar"),
-		filepath.Join(g.root, "libraries", "optifine", "launchwrapper-of", "2.2", "launchwrapper-of-2.2.jar"),
 	} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("classpath 缺少 %s: %v", want, plan.Classpath)
 		}
+	}
+	// 与 Forge 组合时丢弃 OptiFine 私有的 launchwrapper-of（Forge 自带 launchwrapper）。
+	if unwanted := filepath.Join(g.root, "libraries", "optifine", "launchwrapper-of", "2.2", "launchwrapper-of-2.2.jar"); strings.Contains(joined, unwanted) {
+		t.Errorf("Forge + OptiFine 组合不应把 %s 放进 classpath: %v", unwanted, plan.Classpath)
+	}
+}
+
+// TestPrepareForgeOptiFineInstallerJar 断言 Forge + OptiFine 组合下，本地存在同版本的
+// installer 分类器 jar 时改用它（OptiFine 打过补丁的类在 installer jar 里），并排在
+// classpath 末尾、客户端 jar 之前；主类是 ModLauncher 时不追加（对齐 HMCL
+// DefaultLauncher.getClasspath）。
+func TestPrepareForgeOptiFineInstallerJar(t *testing.T) {
+	g := prepareLegacyGame(t)
+	instanceID := "1.7.10-forge-optifine"
+	g.writeVersion(instanceID, map[string]any{
+		"id":           instanceID,
+		"inheritsFrom": "1.7.10",
+		"mainClass":    "net.minecraft.launchwrapper.Launch",
+		"libraries": []any{
+			map[string]any{"name": "net.minecraftforge:forge:1.7.10-10.13.4.1614-1.7.10"},
+			map[string]any{"name": "optifine:OptiFine:1.7.10_HD_U_E7"},
+			map[string]any{"name": "optifine:launchwrapper-of:2.2"},
+		},
+		"arguments": map[string]any{
+			"game": []any{"--tweakClass", "optifine.OptiFineTweaker"},
+		},
+	})
+	g.writeLibrary("net/minecraftforge/forge/1.7.10-10.13.4.1614-1.7.10/forge-1.7.10-10.13.4.1614-1.7.10.jar")
+	g.writeLibrary("optifine/OptiFine/1.7.10_HD_U_E7/OptiFine-1.7.10_HD_U_E7.jar")
+	g.writeLibrary("optifine/OptiFine/1.7.10_HD_U_E7/OptiFine-1.7.10_HD_U_E7-installer.jar")
+	g.writeLibrary("optifine/launchwrapper-of/2.2/launchwrapper-of-2.2.jar")
+	stubJava(t, java.Java{Path: `C:\jdk8\bin\java.exe`, Version: "1.8.0_392", Major: 8, Arch: "x86_64"})
+
+	plan, err := Prepare(&Options{
+		GameDir:         g.root,
+		InstanceID:      instanceID,
+		Account:         Account{Name: "Steve"},
+		LauncherVersion: "0.1.0",
+		OS:              "windows",
+		Arch:            "x86_64",
+	})
+	if err != nil {
+		t.Fatalf("Prepare 失败: %v", err)
+	}
+	installer := filepath.Join(g.root, "libraries", "optifine", "OptiFine", "1.7.10_HD_U_E7", "OptiFine-1.7.10_HD_U_E7-installer.jar")
+	patch := filepath.Join(g.root, "libraries", "optifine", "OptiFine", "1.7.10_HD_U_E7", "OptiFine-1.7.10_HD_U_E7.jar")
+	if indexOfArg(plan.Classpath, installer) < 0 {
+		t.Fatalf("classpath 应包含 OptiFine installer jar %s: %v", installer, plan.Classpath)
+	}
+	if indexOfArg(plan.Classpath, patch) >= 0 {
+		t.Errorf("存在 installer jar 时不应再放补丁 jar: %v", plan.Classpath)
+	}
+	// installer jar 排在客户端 jar 之前。
+	clientJar := filepath.Join(g.root, "versions", "1.7.10", "1.7.10.jar")
+	if indexOfArg(plan.Classpath, installer) > indexOfArg(plan.Classpath, clientJar) {
+		t.Errorf("installer jar 应排在客户端 jar 之前: %v", plan.Classpath)
+	}
+
+	// 主类是 ModLauncher 时不追加 installer jar（ModLauncher 通过自己的发现机制加载 OptiFine）。
+	g.writeVersion("1.20.1-forge-optifine", map[string]any{
+		"id":           "1.20.1-forge-optifine",
+		"inheritsFrom": "1.20.1",
+		"mainClass":    modLauncherMain,
+		"libraries": []any{
+			map[string]any{"name": "net.minecraftforge:forge:1.20.1-47.2.0"},
+			map[string]any{"name": "optifine:OptiFine:1.20.1_HD_U_I6"},
+		},
+	})
+	g.writeLibrary("net/minecraftforge/forge/1.20.1-47.2.0/forge-1.20.1-47.2.0.jar")
+	g.writeLibrary("optifine/OptiFine/1.20.1_HD_U_I6/OptiFine-1.20.1_HD_U_I6.jar")
+	g.writeLibrary("optifine/OptiFine/1.20.1_HD_U_I6/OptiFine-1.20.1_HD_U_I6-installer.jar")
+	g.writeVersion("1.20.1", modernVersion1201())
+	g.writeClientJar("1.20.1")
+	g.writeAssetIndex("5")
+	g.writeLibrary("org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3.jar")
+	g.writeZip("libraries/org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-windows.jar", map[string]string{
+		"META-INF/MANIFEST.MF": "Manifest-Version: 1.0",
+		"lwjgl.dll":            "fake dll",
+	})
+	stubJava(t, java.Java{Path: `C:\jdk17\bin\java.exe`, Version: "17.0.9", Major: 17, Arch: "x86_64"})
+
+	plan, err = Prepare(&Options{
+		GameDir:         g.root,
+		InstanceID:      "1.20.1-forge-optifine",
+		Account:         Account{Name: "Steve"},
+		LauncherVersion: "0.1.0",
+		OS:              "windows",
+		Arch:            "x86_64",
+	})
+	if err != nil {
+		t.Fatalf("Prepare 失败: %v", err)
+	}
+	modernInstaller := filepath.Join(g.root, "libraries", "optifine", "OptiFine", "1.20.1_HD_U_I6", "OptiFine-1.20.1_HD_U_I6-installer.jar")
+	if indexOfArg(plan.Classpath, modernInstaller) >= 0 {
+		t.Errorf("ModLauncher 主类不应追加 OptiFine installer jar: %v", plan.Classpath)
+	}
+	if indexOfArg(plan.Classpath, filepath.Join(g.root, "libraries", "optifine", "OptiFine", "1.20.1_HD_U_I6", "OptiFine-1.20.1_HD_U_I6.jar")) >= 0 {
+		t.Errorf("存在 installer jar 时不应再放补丁 jar: %v", plan.Classpath)
 	}
 }
 

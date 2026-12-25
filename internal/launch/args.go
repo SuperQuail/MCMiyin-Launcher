@@ -40,8 +40,13 @@ type argsContext struct {
 	instanceName string
 	gameDir      string
 	// rootDir 是游戏根目录（.minecraft）；-Duser.home 取它的上级目录。
-	rootDir      string
-	nativesDir   string
+	rootDir    string
+	nativesDir string
+	// nativesDirValue 是 ${natives_directory} 的取值：通常是 nativesDir；Linux / macOS
+	// 下 natives 路径含非 ASCII 字符且游戏版本低于 1.19 时是「ASCII 别名 + 分隔符 + 真实目录」。
+	nativesDirValue string
+	// dockIcon 是 macOS 的 -Xdock:icon 路径；空表示不追加。
+	dockIcon     string
 	librariesDir string
 	classpath    []string
 	clientJar    string
@@ -252,6 +257,10 @@ func buildArguments(c *argsContext) []string {
 	}
 	if c.env.OS == osOSX {
 		args = appendDefaultProp(args, jvmArgs, "-Xdock:name=", "-Xdock:name=Minecraft "+c.displayName())
+		// dock 图标取资源索引里的 icons/minecraft.icns（对齐 HMCL DefaultLauncher）。
+		if c.dockIcon != "" {
+			args = appendDefaultProp(args, jvmArgs, "-Xdock:icon=", "-Xdock:icon="+c.dockIcon)
+		}
 	}
 
 	// 4.2.3 代理参数：把启动器自身的代理设置传给游戏（对齐 HMCL DefaultLauncher）。
@@ -953,7 +962,7 @@ func placeholderValues(c *argsContext) map[string]string {
 		"${classpath}":           strings.Join(c.classpath, sep),
 		"${primary_jar}":         c.clientJar,
 		"${primary_jar_name}":    filepath.Base(c.clientJar),
-		"${natives_directory}":   c.nativesDir,
+		"${natives_directory}":   c.nativesDirectoryValue(),
 		"${language}":            c.languageValue(),
 
 		// HMCL 自定义的占位符（旧式写法，模组包的 arguments 可能用到）。
@@ -978,6 +987,15 @@ func placeholderValues(c *argsContext) map[string]string {
 		values["${auth_xuid}"] = c.accountXUID
 	}
 	return values
+}
+
+// nativesDirectoryValue 返回 ${natives_directory} 的取值：通常是 natives 目录本身，
+// Linux / macOS 下需要 ASCII 别名时是「别名 + 路径分隔符 + 真实目录」。
+func (c *argsContext) nativesDirectoryValue() string {
+	if v := strings.TrimSpace(c.nativesDirValue); v != "" {
+		return v
+	}
+	return c.nativesDir
 }
 
 // languageValue 返回 ${language} 的取值：设置里的界面语言，缺省 zh-CN。

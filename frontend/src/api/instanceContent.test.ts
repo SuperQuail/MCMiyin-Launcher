@@ -6,7 +6,9 @@ import {
   contentItemsOf,
   contentItemSubtitle,
   contentTabConfig,
+  duplicateWorldName,
   filterContentItems,
+  validateWorldName,
 } from "./instanceContent";
 import type { ContentItem, InstanceContent } from "./types";
 
@@ -113,5 +115,28 @@ describe("内容清单搜索", () => {
   it("空查询返回原列表，无匹配返回空列表", () => {
     expect(filterContentItems(CONTENT.mods, "   ")).toEqual(CONTENT.mods);
     expect(filterContentItems(CONTENT.mods, "zzz")).toEqual([]);
+  });
+});
+
+describe("存档名称校验与默认副本名", () => {
+  it("合法名称通过，空串与非法字符被拒", () => {
+    expect(validateWorldName("新的世界", ["旧的"])).toBe("");
+    expect(validateWorldName("  ", [])).toBe("请输入存档名称");
+    expect(validateWorldName("a/b", [])).toBe("存档名称不能包含 / \\ : 或 ..");
+    expect(validateWorldName("a:b", [])).toBe("存档名称不能包含 / \\ : 或 ..");
+    expect(validateWorldName("..", [])).toBe("存档名称不能包含 / \\ : 或 ..");
+    expect(validateWorldName("a".repeat(65), [])).toBe("存档名称不能包含 / \\ : 或 ..");
+  });
+
+  it("重名不区分大小写，改名成自己（仅大小写变化）允许", () => {
+    expect(validateWorldName("World", ["world"])).toBe("存档名称已存在");
+    expect(validateWorldName("World", ["world"], "world")).toBe("");
+    expect(validateWorldName("other", ["world"])).toBe("");
+  });
+
+  it("复制存档的默认名追加 -copy，冲突时加序号", () => {
+    expect(duplicateWorldName("新的世界", ["新的世界"])).toBe("新的世界-copy");
+    expect(duplicateWorldName("新的世界", ["新的世界", "新的世界-copy"])).toBe("新的世界-copy-2");
+    expect(duplicateWorldName("  ", [])).toBe("world-copy");
   });
 });

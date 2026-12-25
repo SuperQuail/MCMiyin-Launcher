@@ -413,6 +413,10 @@ func readVersionJSON(path string) (versionJSON, error) {
 	if err != nil {
 		return versionJSON{}, fmt.Errorf("读取版本描述文件失败：%w", err)
 	}
+	// HMCL 3.17 的 root + patches 版本清单先重建为等价顶层字段再解析。
+	if resolved, _, resolveErr := game.ResolveVersionPatches(data); resolveErr == nil {
+		data = resolved
+	}
 	var v versionJSON
 	if err := json.Unmarshal(data, &v); err != nil {
 		return versionJSON{}, fmt.Errorf("解析版本描述文件 %q 失败：%w", filepath.Base(path), err)
@@ -446,6 +450,8 @@ func versionJSONPath(dir, id string) (string, bool) {
 }
 
 // copyDir 递归复制 src 到 dst（dst 不能已存在），跳过 natives 目录与启动标记。
+//
+// 存档（saves）不参与实例复制：副本里的存档由玩家自己管理。
 func copyDir(src, dst string) error {
 	info, err := os.Stat(src)
 	if err != nil {

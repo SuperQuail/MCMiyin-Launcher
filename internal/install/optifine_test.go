@@ -715,6 +715,68 @@ func TestWriteOptiFinePatchKeepsExistingLibraries(t *testing.T) {
 	}
 }
 
+// TestWriteOptiFinePatchOnPatchesManifest 断言 HMCL 3.17 风格的 patches 实例上打 OptiFine
+// 补丁时，先把 patches 重建为标准版本描述再写补丁（根清单只认 patches 里的字段，
+// 直接写顶层字段会被忽略），补丁写入后保留原 Forge 的库与主类。
+func TestWriteOptiFinePatchOnPatchesManifest(t *testing.T) {
+	f := minimalFixture(t)
+	ins := f.newInstaller(Options{})
+
+	instanceID := "1.20.1-forge"
+	dir := filepath.Join(f.gameDir, "versions", instanceID)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("建目录失败: %v", err)
+	}
+	doc := map[string]any{
+		"id":   instanceID,
+		"root": true,
+		"patches": []any{
+			map[string]any{
+				"id":       "game",
+				"version":  testVersionID,
+				"priority": 0,
+				"libraries": []any{
+					map[string]any{"name": "com.example:common:1.0"},
+				},
+			},
+			map[string]any{
+				"id":        "forge",
+				"version":   "47.2.0",
+				"priority":  30000,
+				"mainClass": "cpw.mods.bootstraplauncher.BootstrapLauncher",
+				"libraries": []any{
+					map[string]any{"name": "net.minecraftforge:forge:" + testVersionID + "-47.2.0"},
+				},
+			},
+		},
+	}
+	data, _ := json.MarshalIndent(doc, "", "  ")
+	if err := os.WriteFile(filepath.Join(dir, instanceID+".json"), data, 0o644); err != nil {
+		t.Fatalf("写实例 JSON 失败: %v", err)
+	}
+
+	lib := "optifine:OptiFine:" + testVersionID + "_HD_U_I6"
+	if err := ins.writeOptiFinePatch(instanceID, testVersionID, []string{lib}); err != nil {
+		t.Fatalf("writeOptiFinePatch 失败: %v", err)
+	}
+	got := readInstanceJSON(t, f.gameDir, instanceID)
+	if _, ok := got["patches"]; ok {
+		t.Error("重建后不应保留 patches 数组")
+	}
+	if got["mainClass"] != launchWrapperMain {
+		t.Errorf("mainClass = %v，期望换成 LaunchWrapper", got["mainClass"])
+	}
+	libs := libraryNames(t, got)
+	for _, want := range []string{"net.minecraftforge:forge:" + testVersionID + "-47.2.0", "com.example:common:1.0", lib} {
+		if !hasLibrary(libs, want) {
+			t.Errorf("libraries 缺少 %s: %v", want, libs)
+		}
+	}
+	if args := gameArguments(t, got); len(args) != 2 || args[0] != "--tweakClass" || args[1] != optiFineTweaker {
+		t.Errorf("arguments.game = %v，期望追加 OptiFine 的 tweakClass", args)
+	}
+}
+
 // TestRemoveZipEntryMissing 断言条目不存在时不改动 zip。
 func TestRemoveZipEntryMissing(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "a.jar")

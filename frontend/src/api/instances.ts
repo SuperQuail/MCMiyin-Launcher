@@ -6,7 +6,7 @@
  */
 
 import { t } from "../i18n";
-import { loaderLabel } from "./art";
+import { DECOR, loaderIcon, loaderLabel } from "./art";
 import type { Account, GameManifest, Instance } from "./types";
 
 /** 搜索框里的正则前缀（对齐 HMCL `GameListPage.createPredicate`）。 */
@@ -80,6 +80,16 @@ export function instanceSubtitle(instance: Instance): string {
   const loaderText = labels.join(" · ");
   if (!version) return loaderText || loaderLabel(loader);
   return loaderText ? version + ", " + loaderText : version;
+}
+
+/**
+ * 实例图标的图片地址：自定义图标（data URI）→ 加载器图标 → 装饰图兜底。
+ *
+ * `icons` 是 `useInstanceIcons` 拉到的自定义图标表；`Instance.icon` 只是标记，
+ * 不能直接当图片地址用。
+ */
+export function instanceIconSrc(instance: Instance, icons: Record<string, string> = {}): string {
+  return icons[instance.id] ?? loaderIcon(instance.loader) ?? DECOR.craftTable;
 }
 
 /**

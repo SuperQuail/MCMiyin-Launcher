@@ -86,6 +86,9 @@ type versionFile struct {
 		MajorVersion int `json:"majorVersion"`
 	} `json:"javaVersion"`
 	Libraries []library `json:"libraries"`
+	// gameVersion 是 HMCL 3.17 风格清单里 patches 的 game 组件版本号（基础游戏版本）；
+	// 没有 patches 时为空，此时基础游戏版本取继承链最底层节点的 id。
+	gameVersion string
 }
 
 // library 是版本 JSON 里 libraries 数组的一项（只取判定加载器要用的字段）。
@@ -266,15 +269,23 @@ func findVersionJSON(dir, name string) (string, bool) {
 }
 
 // readVersionFile 读取并解析版本 JSON。
+//
+// HMCL 3.17 风格的清单带 patches 数组（基础游戏与加载器分写在 patches 里），
+// 这里先按 HMCL 语义重建为等价的标准版本描述再解析。
 func readVersionFile(path string) (versionFile, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return versionFile{}, err
 	}
-	var vf versionFile
-	if err := json.Unmarshal(data, &vf); err != nil {
+	resolved, gameVersion, err := ResolveVersionPatches(data)
+	if err != nil {
 		return versionFile{}, err
 	}
+	var vf versionFile
+	if err := json.Unmarshal(resolved, &vf); err != nil {
+		return versionFile{}, err
+	}
+	vf.gameVersion = gameVersion
 	return vf, nil
 }
 
@@ -326,12 +337,19 @@ func loadVersionByID(versionsDir, id string) (versionFile, bool) {
 	return vf, true
 }
 
-// rootVersionID 取继承链最底层节点的 id，即实际游戏版本号。
+// rootVersionID 取继承链最底层节点的实际游戏版本号。
+//
+// HMCL 3.17 风格的根清单没有 inheritsFrom，基础游戏版本写在 patches 的 game 组件里，
+// 此时取该组件的版本号；其余情况取最底层节点的 id。
 func rootVersionID(chain []versionFile) string {
 	if len(chain) == 0 {
 		return ""
 	}
-	return strings.TrimSpace(chain[len(chain)-1].ID)
+	root := chain[len(chain)-1]
+	if v := strings.TrimSpace(root.gameVersion); v != "" {
+		return v
+	}
+	return strings.TrimSpace(root.ID)
 }
 
 // chainIDs 收集继承链上出现过的所有版本 id（自身在前）。
