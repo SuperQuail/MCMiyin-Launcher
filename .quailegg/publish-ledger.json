@@ -1,0 +1,83 @@
+{
+  "schema_version": 1,
+  "entries": {
+    "e4ba46cc7247a38b070cf6aefee9552d": {
+      "key": "e4ba46cc7247a38b070cf6aefee9552d",
+      "identity": {
+        "schema_version": 1,
+        "repo": "github.com/SuperQuail/MCMiyin-Launcher",
+        "tags": [
+          "v0.1.2"
+        ],
+        "version": "0.1.2",
+        "mode": "pr",
+        "fingerprint": "sha256:441e7def18553d8b9cdd8d3743cf1169b09206ffc8f48ec62630746b67a44fad",
+        "source_commit": "1e6310180c68b3e4ddbff6b5ff7a843453a4143f"
+      },
+      "run_id": "20261225T125831-565",
+      "created_at": "2026-12-25T12:58:31.523437205Z",
+      "updated_at": "2026-12-25T13:22:03.902826307Z",
+      "round": {
+        "release_enabled": true
+      },
+      "packages": {
+        "go@github.com/SuperQuail/MCMiyin-Launcher": {
+          "key": {
+            "repo": "github.com/SuperQuail/MCMiyin-Launcher",
+            "package": "go@github.com/SuperQuail/MCMiyin-Launcher",
+            "version": "0.1.2",
+            "target": "go"
+          },
+          "resolver": "go",
+          "path": ".",
+          "outcome": "skipped",
+          "reason": "publish_false",
+          "run_id": "20261225T132135-874",
+          "started_at": "0001-01-01T00:00:00Z",
+          "finished_at": "2026-12-25T13:21:39.393894973Z"
+        },
+        "npm@minecraft-miyin-launcher-ui": {
+          "key": {
+            "repo": "github.com/SuperQuail/MCMiyin-Launcher",
+            "package": "npm@minecraft-miyin-launcher-ui",
+            "version": "0.1.2",
+            "target": "npm"
+          },
+          "resolver": "npm",
+          "path": "frontend",
+          "outcome": "skipped",
+          "reason": "publish_false",
+          "run_id": "20261225T132135-874",
+          "started_at": "0001-01-01T00:00:00Z",
+          "finished_at": "2026-12-25T13:21:40.396302796Z"
+        }
+      },
+      "steps": {
+        "assets": {
+          "status": "done",
+          "at": "2026-12-25T13:21:38.438255287Z"
+        },
+        "github-release": {
+          "status": "done",
+          "at": "2026-12-25T13:22:01.604865847Z"
+        },
+        "publish": {
+          "status": "done",
+          "at": "2026-12-25T13:21:41.440132254Z"
+        },
+        "push": {
+          "status": "done",
+          "at": "2026-12-25T13:21:44.866383488Z"
+        },
+        "sync": {
+          "status": "done",
+          "at": "2026-12-25T13:22:03.90282524Z"
+        },
+        "tag": {
+          "status": "done",
+          "at": "2026-12-25T13:21:42.645319729Z"
+        }
+      }
+    }
+  }
+}
