@@ -23,7 +23,9 @@ const NEXT_LINE = String.fromCharCode(10);
  * `logwindow.autoscroll` / `logwindow.wrap_text` / `button.clear` / `logwindow.terminate_game`），
  * 下面是等宽日志区：默认不换行（长行横向滚动），打开自动换行后按卡片宽度断行。
  * 启动前补全游戏文件期间，日志区上方显示一行准备进度（`launch:progress`）。
- * 关掉窗口不会结束进程（后端照常推事件，`launch:done` 仍会更新状态）。
+ *
+ * 启动仍在进行（补全 / 装配 / 进程运行）时，底部按钮是「取消」：点击先停止该
+ * 实例的启动流程再关闭窗口；启动结束后按钮恢复为「关闭」，只关闭窗口。
  */
 export function LaunchLogSheet() {
   const app = useAppState();
@@ -48,6 +50,14 @@ export function LaunchLogSheet() {
 
   if (!instanceId) return null;
 
+  /** 底部按钮 / Esc / 点遮罩：启动进行中先取消启动，再关闭窗口。 */
+  async function closeOrCancel(): Promise<void> {
+    if (running) {
+      await app.stopLaunch(instanceId ?? "");
+    }
+    app.closeLogDialog();
+  }
+
   /** 把当前日志导出到用户选择的文件（取消返回空串，不提示）。 */
   async function exportLog(): Promise<void> {
     if (exporting) return;
@@ -66,8 +76,12 @@ export function LaunchLogSheet() {
     <Sheet
       className="launch-log-sheet"
       title={t("launch.log.title", { name: instance?.name ?? instanceId })}
-      onClose={app.closeLogDialog}
-      actions={<Button onClick={app.closeLogDialog}>{t("common.close")}</Button>}
+      onClose={() => void closeOrCancel()}
+      actions={
+        <Button onClick={() => void closeOrCancel()}>
+          {running ? t("common.cancel") : t("common.close")}
+        </Button>
+      }
     >
       <div className="launch-log__bar">
         <Checkbox checked={autoScroll} onChange={setAutoScroll}>
