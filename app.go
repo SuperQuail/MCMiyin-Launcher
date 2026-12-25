@@ -17,6 +17,7 @@ import (
 	goruntime "runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/auth"
@@ -84,6 +85,10 @@ type App struct {
 	// appLog 写启动器自己的文本日志（<dataDir>/logs/launcher.log）；窗口就绪前为 nil，
 	// 所有写入方法在 nil 上安全。
 	appLog *launcherlog.Logger
+
+	// shuttingDown 标记启动器正在退出：退出后不再接受新的启动请求。
+	shuttingDown atomic.Bool
+	shutdownOnce sync.Once
 }
 
 // microsoftLoginTask 是一次微软登录的取消句柄。
@@ -618,6 +623,10 @@ func openPath(path string) error {
 // authRequestTimeout 是账号相关请求（认证服务器、微软登录、令牌刷新）的超时。
 const authRequestTimeout = 30 * time.Second
 
+// launchStartupGrace 是进程启动后等待「游戏确实已启动」日志标记的宽限期。
+// 宽限期内关闭启动器会终止游戏启动流程；超过之后视为已进入运行状态。
+const launchStartupGrace = 60 * time.Second
+
 // ListAccounts 返回全部账号。
 func (a *App) ListAccounts() ([]auth.Account, error) {
 	accounts, err := auth.List(a.dataDir)
@@ -1067,9 +1076,13 @@ type launchEntry struct {
 	session *launch.Session
 	// starting 表示启动流程仍在进行中（已占位但还没有 session）。
 	starting bool
+	// logged 表示已收到游戏进程的第一行日志（前端此时从「启动中」进入「运行中」）。
+	// 退出启动器时只终止尚未进入运行状态的启动流程，已经在运行的游戏继续运行。
+	logged bool
 	// stopRequested 表示「启动流程尚未完成，就绪后立即结束」。
 	stopRequested bool
-	// cancel 结束正在进行的启动准备（检查与补全、装配阶段被 StopLaunch 打断）。
+	// cancel 取消本次启动的上下文（准备阶段取消会中止补全与装配；进程启动后
+	// 取消会由 exec.CommandContext 结束进程，进程结束后清掉）。
 	cancel context.CancelFunc
 }
 
@@ -1093,18 +1106,48 @@ func (e *launchEntry) attach(session *launch.Session) bool {
 	defer e.mu.Unlock()
 	e.session = session
 	e.starting = false
-	e.cancel = nil
 	return e.stopRequested
 }
 
-// finish 清掉会话占位（进程结束或启动失败后调用），日志缓冲保留。
-func (e *launchEntry) finish() {
+// markLogged 记录游戏已经完成启动标志（进入运行状态）。
+func (e *launchEntry) markLogged() {
+	e.mu.Lock()
+	e.logged = true
+	e.mu.Unlock()
+}
+
+// loggedNow 返回当前是否已经进入运行状态。
+func (e *launchEntry) loggedNow() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	return e.logged
+}
+
+// markReadyIfSession 在同一个会话仍在运行时把它标记为已进入运行状态；
+// 用于没有捕获到启动日志标记的进程（例如 GUI 子系统不输出日志）的超时兜底。
+func (e *launchEntry) markReadyIfSession(session *launch.Session) {
+	e.mu.Lock()
+	if e.session == session {
+		e.logged = true
+	}
+	e.mu.Unlock()
+}
+
+// finish 清掉会话占位（进程结束或启动失败后调用），日志缓冲保留。
+//
+// 同时取消本次启动的上下文，释放与进程绑定的资源。
+func (e *launchEntry) finish() {
+	e.mu.Lock()
+	cancel := e.cancel
 	e.session = nil
 	e.starting = false
+	e.logged = false
 	e.stopRequested = false
 	e.cancel = nil
+	e.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }
 
 // stopRequestedNow 返回当前是否已经请求过结束（不清除标记）。
@@ -1195,6 +1238,9 @@ func (a *App) TestGame(instanceID string) error {
 
 // launchInstance 是 LaunchInstance / TestGame 的共同实现。
 func (a *App) launchInstance(instanceID string, testMode bool) error {
+	if a.shuttingDown.Load() {
+		return errors.New("启动器正在退出，无法启动游戏")
+	}
 	id, err := a.checkInstanceID(instanceID)
 	if err != nil {
 		return err
@@ -1225,10 +1271,9 @@ func (a *App) launchInstance(instanceID string, testMode bool) error {
 
 	a.appLog.Info("请求启动实例 %s（测试模式：%v）", id, testMode)
 
-	go func() {
-		defer cancel()
-		a.runLaunch(ctx, entry, id, testMode, ring)
-	}()
+	// 取消权交给 launchEntry：准备阶段由 StopLaunch / 退出流程取消，进程结束后由
+	// finish 清理；这里不能 defer cancel，否则游戏刚启动上下文就会被取消。
+	go a.runLaunch(ctx, entry, id, testMode, ring)
 
 	return nil
 }
@@ -1267,8 +1312,13 @@ func (a *App) runLaunch(ctx context.Context, entry *launchEntry, id string, test
 		return
 	}
 
-	plan, err := a.prepareLaunch(id, testMode)
+	plan, err := a.prepareLaunchContext(ctx, id, testMode)
 	if err != nil {
+		_ = os.Remove(markerPath)
+		a.failLaunch(entry, id, ctx, err)
+		return
+	}
+	if err := ctx.Err(); err != nil {
 		_ = os.Remove(markerPath)
 		a.failLaunch(entry, id, ctx, err)
 		return
@@ -1276,8 +1326,11 @@ func (a *App) runLaunch(ctx context.Context, entry *launchEntry, id string, test
 
 	// 进程创建前打上标记：进程异常退出时保留它，下次启动据此做全量校验。
 	writeLaunchMarker(markerPath)
-	session, err := launch.Start(a.baseCtx(), plan, launch.Sink{
+	session, err := launch.Start(ctx, plan, launch.Sink{
 		OnLog: func(line string) {
+			if launch.LooksLaunched(line) {
+				entry.markLogged()
+			}
 			ring.Add(line)
 			a.emit("launch:log", map[string]string{
 				"instance_id": id,
@@ -1302,18 +1355,22 @@ func (a *App) runLaunch(ctx context.Context, entry *launchEntry, id string, test
 	})
 	if err != nil {
 		_ = os.Remove(markerPath)
-		entry.finish()
-		a.appLog.Error("实例 %s 启动失败：%v", id, err)
-		a.emit("launch:error", map[string]string{
-			"instance_id": id,
-			"error":       err.Error(),
-		})
+		// 用户中途停止 / 启动器退出时上下文被取消，按「用户结束」收尾而不是报启动失败。
+		a.failLaunch(entry, id, ctx, err)
 		return
 	}
 	a.appLog.Info("实例 %s 已启动（Java %s，PID %d）", id, plan.Java.Path, session.PID())
 	if entry.attach(session) {
 		// 进程创建期间用户已请求结束：会话就绪后立即停止。
 		session.Stop()
+		return
+	}
+	// 超过启动宽限期仍未见到启动日志标记时视为已进入运行状态，避免关闭启动器
+	// 时把已经在跑的游戏当成「启动中」结束掉。
+	if !entry.loggedNow() {
+		time.AfterFunc(launchStartupGrace, func() {
+			entry.markReadyIfSession(session)
+		})
 	}
 }
 
@@ -1501,17 +1558,29 @@ func (a *App) stopAllLaunches() {
 // 它同时被 LaunchInstance / TestGame / GenerateLaunchScript 使用，保证三者的
 // 参数装配完全一致。实例独立设置覆盖全局设置，未覆盖项沿用全局。
 func (a *App) prepareLaunch(instanceID string, testMode bool) (*launch.Plan, error) {
+	return a.prepareLaunchContext(a.baseCtx(), instanceID, testMode)
+}
+
+// prepareLaunchContext 与 prepareLaunch 相同，但账号刷新、认证服务器元数据等
+// 网络步骤跟随传入的启动上下文，用户中途停止或退出启动器时可以及时取消。
+func (a *App) prepareLaunchContext(ctx context.Context, instanceID string, testMode bool) (*launch.Plan, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	settings := a.settingsRaw()
 	account, err := a.selectedAccount()
 	if err != nil {
 		return nil, err
 	}
-	launchAccount, agents, extraJVMArgs, err := a.prepareAccount(account)
+	launchAccount, agents, extraJVMArgs, err := a.prepareAccountContext(ctx, account)
 	if err != nil {
 		return nil, err
 	}
 	effective, err := a.instanceManager().EffectiveSettings(instanceID, launchGlobalSettings(settings))
 	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	return launch.Prepare(&launch.Options{
@@ -1596,9 +1665,15 @@ const microsoftRefreshWindow = 5 * time.Minute
 // 与 HMCL 一致使用 userType=msa；外置账号额外追加 authlib-injector 的 -javaagent、
 // -Dauthlibinjector.side=client 与预取的认证服务器元数据（-Dauthlibinjector.yggdrasil.prefetched）。
 func (a *App) prepareAccount(account auth.Account) (launch.Account, []string, []string, error) {
+	return a.prepareAccountContext(a.baseCtx(), account)
+}
+
+// prepareAccountContext 与 prepareAccount 相同，令牌刷新 / 注入器准备 / 元数据
+// 请求跟随启动上下文。
+func (a *App) prepareAccountContext(ctx context.Context, account auth.Account) (launch.Account, []string, []string, error) {
 	switch account.Type {
 	case auth.TypeMicrosoft:
-		refreshed, err := a.ensureMicrosoftToken(account)
+		refreshed, err := a.ensureMicrosoftTokenContext(ctx, account)
 		if err != nil {
 			return launch.Account{}, nil, nil, err
 		}
@@ -1611,7 +1686,7 @@ func (a *App) prepareAccount(account auth.Account) (launch.Account, []string, []
 		}, nil, nil, nil
 
 	case auth.TypeAuthlib:
-		refreshed, err := a.ensureAuthlibToken(account)
+		refreshed, err := a.ensureAuthlibTokenContext(ctx, account)
 		if err != nil {
 			return launch.Account{}, nil, nil, err
 		}
@@ -1619,11 +1694,11 @@ func (a *App) prepareAccount(account auth.Account) (launch.Account, []string, []
 		if server == "" {
 			return launch.Account{}, nil, nil, errors.New("外置账号缺少认证服务器地址，请重新登录")
 		}
-		jar, err := a.ensureInjector()
+		jar, err := a.ensureInjectorContext(ctx)
 		if err != nil {
 			return launch.Account{}, nil, nil, err
 		}
-		metadata, err := a.authlibMetadata(server)
+		metadata, err := a.authlibMetadataContext(ctx, server)
 		if err != nil {
 			return launch.Account{}, nil, nil, err
 		}
@@ -1651,14 +1726,21 @@ const authlibMetadataTimeout = 10 * time.Second
 // authlibMetadata 取认证服务器的元数据原文：优先联网取最新的一份并写入缓存，
 // 请求失败时退回缓存（对齐 HMCL 启动前预取元数据、缓存元数据的做法）。
 func (a *App) authlibMetadata(server string) ([]byte, error) {
+	return a.authlibMetadataContext(a.baseCtx(), server)
+}
+
+func (a *App) authlibMetadataContext(parent context.Context, server string) ([]byte, error) {
 	client := a.authlibClient()
-	ctx, cancel := context.WithTimeout(a.baseCtx(), authlibMetadataTimeout)
+	ctx, cancel := context.WithTimeout(parent, authlibMetadataTimeout)
 	defer cancel()
 
 	data, err := client.FetchMetadata(ctx, server)
 	if err == nil {
 		_ = auth.SaveMetadataCache(a.dataDir, server, data)
 		return data, nil
+	}
+	if parent.Err() != nil {
+		return nil, parent.Err()
 	}
 	if cached, ok := auth.LoadMetadataCache(a.dataDir, server); ok {
 		return cached, nil
@@ -1689,13 +1771,17 @@ func authlibUserPropertiesJSON(props map[string]string) string {
 //
 // 刷新成功后把新令牌写回账号文件；刷新失败返回可操作的错误（提示重新登录）。
 func (a *App) ensureMicrosoftToken(account auth.Account) (auth.Account, error) {
+	return a.ensureMicrosoftTokenContext(a.baseCtx(), account)
+}
+
+func (a *App) ensureMicrosoftTokenContext(parent context.Context, account auth.Account) (auth.Account, error) {
 	if strings.TrimSpace(account.AccessToken) != "" && account.ExpiresAt > 0 &&
 		time.Until(time.UnixMilli(account.ExpiresAt)) > microsoftRefreshWindow {
 		return account, nil
 	}
 
 	client := a.microsoftClient()
-	ctx, cancel := context.WithTimeout(a.baseCtx(), authRequestTimeout)
+	ctx, cancel := context.WithTimeout(parent, authRequestTimeout)
 	defer cancel()
 
 	session, err := client.Refresh(ctx, account.RefreshToken)
@@ -1722,13 +1808,17 @@ func (a *App) ensureMicrosoftToken(account auth.Account) (auth.Account, error) {
 // 用 refresh 换新令牌并写回账号文件，刷新失败提示重新登录。刷新只覆盖令牌、角色与
 // 用户属性，登录名等账号字段保持不变。
 func (a *App) ensureAuthlibToken(account auth.Account) (auth.Account, error) {
+	return a.ensureAuthlibTokenContext(a.baseCtx(), account)
+}
+
+func (a *App) ensureAuthlibTokenContext(parent context.Context, account auth.Account) (auth.Account, error) {
 	server := strings.TrimSpace(account.AuthServer)
 	if server == "" {
 		return auth.Account{}, errors.New("外置账号缺少认证服务器地址，请重新登录")
 	}
 
 	client := a.authlibClient()
-	ctx, cancel := context.WithTimeout(a.baseCtx(), authRequestTimeout)
+	ctx, cancel := context.WithTimeout(parent, authRequestTimeout)
 	defer cancel()
 
 	if strings.TrimSpace(account.AccessToken) != "" {
@@ -1767,8 +1857,12 @@ func (a *App) ensureAuthlibToken(account auth.Account) (auth.Account, error) {
 
 // ensureInjector 准备 authlib-injector 的 jar（已是最新版本时不重复下载）。
 func (a *App) ensureInjector() (string, error) {
+	return a.ensureInjectorContext(a.baseCtx())
+}
+
+func (a *App) ensureInjectorContext(parent context.Context) (string, error) {
 	client := a.authlibClient()
-	ctx, cancel := context.WithTimeout(a.baseCtx(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(parent, 2*time.Minute)
 	defer cancel()
 
 	jar, err := client.EnsureInjector(ctx, a.dataDir)

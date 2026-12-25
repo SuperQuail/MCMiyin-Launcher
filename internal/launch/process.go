@@ -109,6 +109,13 @@ func (s *Session) Stop() {
 	}
 }
 
+// Stopped 返回会话是否已经被 Stop 标记为用户结束。
+func (s *Session) Stopped() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.stopped
+}
+
 // launchExecutable 解析实际用于启动游戏的可执行文件。
 //
 // Windows 上若允许使用 javaw（设置里的「使用 javaw.exe」，缺省开启）且 java 路径
@@ -144,6 +151,9 @@ func resolveJavaw(javaPath string) (string, bool) {
 // （PostCommand，失败只记日志），算出 Result 交给 sink.OnDone。ctx 被取消时进程
 // 会被终止（启动器退出时的兜底）。
 func Start(ctx context.Context, plan *Plan, sink Sink) (*Session, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if plan == nil {
 		return nil, errors.New("launch: 缺少启动方案")
 	}
@@ -180,7 +190,10 @@ func Start(ctx context.Context, plan *Plan, sink Sink) (*Session, error) {
 	cmd.Stdout = writer
 	cmd.Stderr = writer
 
-	if err := runPreCommand(plan); err != nil {
+	if err := runPreCommandContext(ctx, plan); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 
@@ -238,12 +251,16 @@ func shellCommand(osName, command string) (string, []string) {
 
 // runPreCommand 执行启动前命令：空命令直接跳过，非零退出时返回带输出的错误。
 func runPreCommand(plan *Plan) error {
+	return runPreCommandContext(context.Background(), plan)
+}
+
+func runPreCommandContext(ctx context.Context, plan *Plan) error {
 	command := strings.TrimSpace(plan.PreCommand)
 	if command == "" {
 		return nil
 	}
 	shell, args := shellCommand(plan.OS, command)
-	cmd := exec.Command(shell, args...)
+	cmd := exec.CommandContext(ctx, shell, args...)
 	cmd.Dir = plan.GameDir
 	cmd.Env = mergeEnv(os.Environ(), plan.Env)
 	output, err := cmd.CombinedOutput()
@@ -472,8 +489,8 @@ var launchMarkers = []string{
 	"openal initialized",
 }
 
-// looksLaunched 判断一行日志是否为「游戏确实已启动」的标记。
-func looksLaunched(line string) bool {
+// LooksLaunched 判断一行日志是否为「游戏确实已启动」的标记。
+func LooksLaunched(line string) bool {
 	lower := strings.ToLower(line)
 	for _, marker := range launchMarkers {
 		if strings.Contains(lower, marker) {
@@ -482,6 +499,9 @@ func looksLaunched(line string) bool {
 	}
 	return false
 }
+
+// looksLaunched 是包内使用的旧名字。
+func looksLaunched(line string) bool { return LooksLaunched(line) }
 
 // ---------- crash-report 发现 ----------
 

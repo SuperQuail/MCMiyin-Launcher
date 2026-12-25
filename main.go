@@ -33,6 +33,15 @@ func main() {
 			// 数据目录在 startup 里确定，下载缓存要在此之后接线。
 			app.initDownloadCache()
 		},
+		// 关闭窗口（含自定义标题栏关闭按钮走 runtime.Quit）前先终止启动流程：
+		// 取消还在补全 / 装配的启动，结束刚拉起但尚未进入运行状态的游戏进程。
+		OnBeforeClose: func(ctx context.Context) bool {
+			app.shutdown()
+			return false
+		},
+		OnShutdown: func(ctx context.Context) {
+			app.shutdown()
+		},
 		Bind: []interface{}{app},
 		Windows: &windows.Options{
 			WebviewIsTransparent:              false,

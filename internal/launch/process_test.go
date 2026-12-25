@@ -371,3 +371,69 @@ func TestResolveJavaw(t *testing.T) {
 		t.Fatal("javaw.exe 自身不应再次替换")
 	}
 }
+
+// TestStartCanceledContext 断言已经取消的上下文不会启动进程，也不会执行前置命令。
+func TestStartCanceledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	plan := &Plan{
+		InstanceID: "1.20.1",
+		GameDir:    t.TempDir(),
+		Java:       java.Java{Path: os.Args[0], Version: "17.0.9", Major: 17},
+		MainClass:  "test.HelperProcess",
+		OS:         hostOS(),
+		Arguments:  []string{"-test.run=TestHelperProcess", "--"},
+		PreCommand: "echo should-not-run",
+	}
+	if _, err := Start(ctx, plan, Sink{}); err == nil || !strings.Contains(err.Error(), "context canceled") {
+		t.Fatalf("取消的上下文应当返回 context canceled，实际: %v", err)
+	}
+}
+
+// TestContextCancelKillsProcess 断言取消启动上下文会结束已经拉起的游戏进程。
+func TestContextCancelKillsProcess(t *testing.T) {
+	t.Setenv("LAUNCH_TEST_HELPER", "1")
+	t.Setenv("LAUNCH_TEST_MODE", "sleep")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	plan := &Plan{
+		InstanceID: "1.20.1",
+		GameDir:    t.TempDir(),
+		Java:       java.Java{Path: os.Args[0], Version: "17.0.9", Major: 17},
+		MainClass:  "test.HelperProcess",
+		OS:         hostOS(),
+		Arguments:  []string{"-test.run=TestHelperProcess", "--"},
+	}
+	collector := &logCollector{}
+	done := make(chan Result, 1)
+	session, err := Start(ctx, plan, Sink{
+		OnLog:  collector.add,
+		OnDone: func(r Result) { done <- r },
+	})
+	if err != nil {
+		t.Fatalf("Start 失败: %v", err)
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		ready := false
+		for _, line := range collector.all() {
+			if line == "ready" {
+				ready = true
+				break
+			}
+		}
+		if ready {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("等进程启动超时，已收到日志: %v", collector.all())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("取消上下文后进程没有结束，PID=%d", session.PID())
+	}
+}
