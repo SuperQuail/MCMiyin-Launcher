@@ -1,0 +1,130 @@
+{
+  "schema_version": 1,
+  "entries": {
+    "9d09d4f977533e3e597b69ca60cf60bb": {
+      "key": "9d09d4f977533e3e597b69ca60cf60bb",
+      "identity": {
+        "schema_version": 1,
+        "repo": "github.com/SuperQuail/MCMiyin-Launcher",
+        "tags": [
+          "v0.1.1"
+        ],
+        "version": "0.1.1",
+        "mode": "pr",
+        "fingerprint": "sha256:966f1b2674dd7a17d40cd1e280bb0801c388de126d6a00fcd7b984df7d8dac8b"
+      },
+      "run_id": "20261225T121803-1028",
+      "created_at": "2026-12-25T12:18:03.293202285Z",
+      "updated_at": "2026-12-25T12:18:03.293213922Z",
+      "round": {
+        "release_enabled": false
+      },
+      "packages": {
+        "go@github.com/SuperQuail/MCMiyin-Launcher": {
+          "key": {
+            "repo": "github.com/SuperQuail/MCMiyin-Launcher",
+            "package": "go@github.com/SuperQuail/MCMiyin-Launcher",
+            "version": "0.1.1",
+            "target": "go"
+          },
+          "resolver": "go",
+          "path": ".",
+          "outcome": "not-started",
+          "started_at": "0001-01-01T00:00:00Z",
+          "finished_at": "0001-01-01T00:00:00Z"
+        },
+        "npm@minecraft-miyin-launcher-ui": {
+          "key": {
+            "repo": "github.com/SuperQuail/MCMiyin-Launcher",
+            "package": "npm@minecraft-miyin-launcher-ui",
+            "version": "0.1.1",
+            "target": "npm"
+          },
+          "resolver": "npm",
+          "path": "frontend",
+          "outcome": "not-started",
+          "started_at": "0001-01-01T00:00:00Z",
+          "finished_at": "0001-01-01T00:00:00Z"
+        }
+      }
+    },
+    "c92029fd3bdb1ea10bca88b064bd4d03": {
+      "key": "c92029fd3bdb1ea10bca88b064bd4d03",
+      "identity": {
+        "schema_version": 1,
+        "repo": "github.com/SuperQuail/MCMiyin-Launcher",
+        "tags": [
+          "v0.1.1"
+        ],
+        "version": "0.1.1",
+        "mode": "pr",
+        "fingerprint": "sha256:44073c1ea6ef7b7c9b6a7b4fa6c7da89d4eac8b788cfe5aef06e3eadd6aa1e97",
+        "source_commit": "e1344a93700e8a14e43285fe2967ce78413c146d"
+      },
+      "run_id": "20261225T122348-5313",
+      "created_at": "2026-12-25T12:23:49.536683022Z",
+      "updated_at": "2026-12-25T12:28:17.013507728Z",
+      "round": {
+        "release_enabled": true
+      },
+      "packages": {
+        "go@github.com/SuperQuail/MCMiyin-Launcher": {
+          "key": {
+            "repo": "github.com/SuperQuail/MCMiyin-Launcher",
+            "package": "go@github.com/SuperQuail/MCMiyin-Launcher",
+            "version": "0.1.1",
+            "target": "go"
+          },
+          "resolver": "go",
+          "path": ".",
+          "outcome": "skipped",
+          "reason": "publish_false",
+          "run_id": "20261225T122800-6266",
+          "started_at": "0001-01-01T00:00:00Z",
+          "finished_at": "2026-12-25T12:28:04.811544239Z"
+        },
+        "npm@minecraft-miyin-launcher-ui": {
+          "key": {
+            "repo": "github.com/SuperQuail/MCMiyin-Launcher",
+            "package": "npm@minecraft-miyin-launcher-ui",
+            "version": "0.1.1",
+            "target": "npm"
+          },
+          "resolver": "npm",
+          "path": "frontend",
+          "outcome": "skipped",
+          "reason": "publish_false",
+          "run_id": "20261225T122800-6266",
+          "started_at": "0001-01-01T00:00:00Z",
+          "finished_at": "2026-12-25T12:28:06.069768614Z"
+        }
+      },
+      "steps": {
+        "assets": {
+          "status": "done",
+          "at": "2026-12-25T12:28:03.495916351Z"
+        },
+        "github-release": {
+          "status": "done",
+          "at": "2026-12-25T12:28:14.627213542Z"
+        },
+        "publish": {
+          "status": "done",
+          "at": "2026-12-25T12:28:07.217314909Z"
+        },
+        "push": {
+          "status": "done",
+          "at": "2026-12-25T12:28:10.495912316Z"
+        },
+        "sync": {
+          "status": "done",
+          "at": "2026-12-25T12:28:17.013507087Z"
+        },
+        "tag": {
+          "status": "done",
+          "at": "2026-12-25T12:28:08.286626816Z"
+        }
+      }
+    }
+  }
+}
