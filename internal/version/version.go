@@ -6,7 +6,7 @@
 package version
 
 // Version 是启动器当前版本（普通 semver，预发行写 `0.2.0-alpha.1`）。
-var Version = "0.1.0"
+var Version = "0.1.1"
 
 // Current 返回对外展示的版本号。
 func Current() string {
