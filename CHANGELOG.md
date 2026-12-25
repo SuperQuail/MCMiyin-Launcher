@@ -1,5 +1,16 @@
 # Changelog
 
+<!-- qegg:release 0.1.3 -->
+## v0.1.3 - 2026-12-25
+
+### Bug Fixes
+
+- [`8c6731b`](https://github.com/SuperQuail/MCMiyin-Launcher/commit/8c6731b6b099df0241ef2c34f34e66cd18e91fee): 修复启动中途关闭启动器（含标题栏关闭按钮）不会终止游戏启动流程的问题：启动准备、令牌刷新与进程创建统一使用可取消的启动上下文；窗口关闭 / 应用退出时注册清理钩子，取消补全与装配、停止尚未进入运行状态的启动进程，并拒绝退出后的新启动请求。
+- [`38325b8`](https://github.com/SuperQuail/MCMiyin-Launcher/commit/38325b8587a78dcbcc109557c254d153e20c4e04): 启动日志窗口在启动进行中（补全 / 装配 / 运行）把底部按钮文案改为「取消」，点击（以及 Esc / 点遮罩关闭窗口）会先调用停止启动流程再关闭窗口；启动结束后恢复为「关闭」。新增对应组件测试。
+
+**Full Changelog**: https://github.com/SuperQuail/MCMiyin-Launcher/compare/v0.1.2...v0.1.3
+<!-- qegg:release:end -->
+
 <!-- qegg:release 0.1.2 -->
 ## v0.1.2 - 2026-12-25
 
