@@ -639,7 +639,12 @@ func TestNativeClassifierForHost(t *testing.T) {
 	if got == "" || !strings.HasPrefix(got, "natives-") {
 		t.Fatalf("分类器不合法: %q", got)
 	}
-	if !strings.HasSuffix(got, "-64") {
+	// osx 的描述符没有 ${arch} 占位符；windows / linux 才展开为 -64。
+	if hostOS() == osOSX {
+		if got != "natives-osx" {
+			t.Fatalf("macOS 分类器 = %q，期望 natives-osx", got)
+		}
+	} else if !strings.HasSuffix(got, "-64") {
 		t.Fatalf("64 位主机应展开为 64，实际: %q", got)
 	}
 	if nativeClassifierForHost(nil) != "" {

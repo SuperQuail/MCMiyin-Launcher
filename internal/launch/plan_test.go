@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -140,6 +141,9 @@ func TestPrepareLegacy1710(t *testing.T) {
 }
 
 func TestPrepareModern1201(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("该夹具使用 Windows 专用 rules（--win-only-flag / os.name=Windows 10）")
+	}
 	g := newFakeGameDir(t)
 	g.writeVersion("1.20.1", modernVersion1201())
 	g.writeClientJar("1.20.1")

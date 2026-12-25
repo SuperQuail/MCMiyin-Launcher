@@ -231,15 +231,15 @@ func TestFindForInScansExtraDirs(t *testing.T) {
 	root := t.TempDir()
 	// 官方运行时结构：<runtime>/<component>/<platform>/<component>/bin/java(.exe)。
 	component := filepath.Join("runtime", "java-runtime-gamma", "windows-x64", "java-runtime-gamma")
-	want := writeFakeJava(t, filepath.Join(root, component), "27.0.1", "x86_64")
+	want := writeFakeJava(t, filepath.Join(root, component), "97.0.1", "x86_64")
 	runtimeDir := filepath.Join(root, "runtime")
 
-	j, all, err := FindForIn(27, "", runtimeDir)
+	j, all, err := FindForIn(97, "", runtimeDir)
 	if err != nil {
-		t.Fatalf("FindForIn(27) 返回错误: %v", err)
+		t.Fatalf("FindForIn(97) 返回错误: %v", err)
 	}
-	if j.Major != 27 {
-		t.Errorf("选中的 Java 主版本 = %d，期望 27", j.Major)
+	if j.Major != 97 {
+		t.Errorf("选中的 Java 主版本 = %d，期望 97", j.Major)
 	}
 	if canonicalPath(j.Path) != canonicalPath(want) {
 		t.Errorf("选中的路径 = %q，期望 %q", j.Path, want)

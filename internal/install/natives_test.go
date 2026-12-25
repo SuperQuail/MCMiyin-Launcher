@@ -327,19 +327,20 @@ func TestNativesPlanModern(t *testing.T) {
 	gameDir := filepath.Join(t.TempDir(), ".minecraft")
 	inst := NewInstaller(gameDir, newFakeFetcher(), Options{})
 	platform := hostOS()
+	nativePrefix := nativeArtifactPrefix(platform)
 
 	v := versionJSON{
 		ID: "1.20.1",
 		Libraries: []library{
 			{
 				// 现代写法：分类器就是 natives-<平台>。
-				Name: "org.lwjgl:lwjgl:3.3.3:natives-" + platform,
+				Name: "org.lwjgl:lwjgl:3.3.3:" + nativePrefix,
 				Rules: []rule{{
 					Action: actionAllow,
 					OS:     &ruleOS{Name: platform},
 				}},
 				Downloads: libraryDownloads{Artifact: &downloadInfo{
-					Path: "org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-" + platform + ".jar",
+					Path: "org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-" + nativePrefix + ".jar",
 					SHA1: "aa",
 				}},
 			},
@@ -347,7 +348,7 @@ func TestNativesPlanModern(t *testing.T) {
 				// 现代写法但没写分类器：靠文件名认。
 				Name: "org.lwjgl:lwjgl-glfw:3.3.3",
 				Downloads: libraryDownloads{Artifact: &downloadInfo{
-					Path: "org/lwjgl/lwjgl-glfw/3.3.3/lwjgl-glfw-3.3.3-natives-" + platform + ".jar",
+					Path: "org/lwjgl/lwjgl-glfw/3.3.3/lwjgl-glfw-3.3.3-" + nativePrefix + ".jar",
 					SHA1: "bb",
 				}},
 			},
@@ -379,18 +380,18 @@ func TestNativesPlanModern(t *testing.T) {
 	if len(tasks) != 2 {
 		t.Fatalf("应当有 2 个原生库，实际 %d 个: %+v", len(tasks), tasks)
 	}
-	if tasks[0].classifier != "natives-"+platform {
-		t.Errorf("第一个分类器 = %q，期望 natives-%s", tasks[0].classifier, platform)
+	if tasks[0].classifier != nativePrefix {
+		t.Errorf("第一个分类器 = %q，期望 %s", tasks[0].classifier, nativePrefix)
 	}
 	if want := filepath.Join(gameDir, "libraries", "org", "lwjgl", "lwjgl", "3.3.3",
-		"lwjgl-3.3.3-natives-"+platform+".jar"); tasks[0].dest != want {
+		"lwjgl-3.3.3-"+nativePrefix+".jar"); tasks[0].dest != want {
 		t.Errorf("第一个解压源 = %q，期望 %q", tasks[0].dest, want)
 	}
-	if tasks[1].classifier != "natives-"+platform {
-		t.Errorf("第二个分类器 = %q，期望 natives-%s", tasks[1].classifier, platform)
+	if tasks[1].classifier != nativePrefix {
+		t.Errorf("第二个分类器 = %q，期望 %s", tasks[1].classifier, nativePrefix)
 	}
 	// artifact 没有 url 时按 Maven 仓库地址推导。
-	if want := DefaultLibraryBase + "org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-" + platform + ".jar"; tasks[0].url != want {
+	if want := DefaultLibraryBase + "org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-" + nativePrefix + ".jar"; tasks[0].url != want {
 		t.Errorf("第一个下载地址 = %q，期望 %q", tasks[0].url, want)
 	}
 }

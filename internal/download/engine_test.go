@@ -225,19 +225,22 @@ func (s *testServer) handle(w http.ResponseWriter, r *http.Request) {
 		start:          start,
 		end:            end,
 	}
-	served := int64(0)
-	defer func() {
-		s.mu.Lock()
-		s.records = append(s.records, rec)
-		s.served += served
-		s.mu.Unlock()
-	}()
-
 	if r.Method == http.MethodHead {
 		rec.start, rec.end = total-1, 0
+		s.mu.Lock()
+		s.records = append(s.records, rec)
+		s.mu.Unlock()
 		return
 	}
-	served = s.writeBody(w, r, start, end)
+	// 先登记请求再写响应体：客户端读完响应时记录一定已经可见，避免并发时序导致
+	// 快照偶尔看到空记录。
+	s.mu.Lock()
+	s.records = append(s.records, rec)
+	s.mu.Unlock()
+	served := s.writeBody(w, r, start, end)
+	s.mu.Lock()
+	s.served += served
+	s.mu.Unlock()
 }
 
 // writeBody 按区间把数据写给客户端，必要时限速。返回实际写出的字节数。

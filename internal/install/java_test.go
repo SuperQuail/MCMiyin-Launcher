@@ -3,6 +3,7 @@ package install
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -16,8 +17,12 @@ func fakeJavaRuntime(t *testing.T, root, name, version string) string {
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		t.Fatalf("建目录失败: %v", err)
 	}
-	javaPath := filepath.Join(bin, "java.exe")
-	if err := os.WriteFile(javaPath, []byte("fake java"), 0o644); err != nil {
+	exeName := "java"
+	if runtime.GOOS == "windows" {
+		exeName = "java.exe"
+	}
+	javaPath := filepath.Join(bin, exeName)
+	if err := os.WriteFile(javaPath, []byte("fake java"), 0o755); err != nil {
 		t.Fatalf("写 java 失败: %v", err)
 	}
 	release := "JAVA_VERSION=\"" + version + "\"\nOS_ARCH=\"x86_64\"\n"
