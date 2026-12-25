@@ -1,5 +1,15 @@
 # Changelog
 
+<!-- qegg:release 0.1.2 -->
+## v0.1.2 - 2026-12-25
+
+### Bug Fixes
+
+- [`d5a3859`](https://github.com/SuperQuail/MCMiyin-Launcher/commit/d5a3859bc643cf1c1eefa65d3850de5624e164e6): 修复 Windows 系统代理开启时微软登录失败（`auto` 模式不读取系统代理，导致 `login_with_xbox` EOF、刷新令牌超时）：新增 `internal/netproxy` 支持环境变量 → Windows 系统代理 → 直连与回环绕过，全部 HTTP 客户端共用；微软登录对齐 HMCL（授权页 `prompt=select_account`、刷新不带 `scope`、瞬时错误与 5xx 重试 5 次）。
+
+**Full Changelog**: https://github.com/SuperQuail/MCMiyin-Launcher/compare/v0.1.1...v0.1.2
+<!-- qegg:release:end -->
+
 <!-- qegg:release 0.1.1 -->
 ## v0.1.1 - 2026-12-25
 
