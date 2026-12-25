@@ -32,6 +32,7 @@ import (
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/launcherlog"
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/modloader"
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/modpack"
+	"github.com/SuperQuail/MCMiyin-Launcher/internal/netproxy"
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/update"
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/version"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -182,30 +183,31 @@ func downloadSettings(d config.Download) download.Settings {
 }
 
 // proxyFunc 把网络代理设置转成 net/http 使用的代理函数。
+//
+// auto 模式对齐 HMCL 的 SYSTEM 代理：环境变量之后回退到 Windows 系统代理
+// （Internet Settings），不再只读环境变量导致系统代理开启时登录直连失败。
 func proxyFunc(n config.Network) func(*http.Request) (*url.URL, error) {
-	switch n.ProxyMode {
-	case config.ProxyOff:
-		return nil
-	case config.ProxyManual:
-		parsed, err := url.Parse(strings.TrimSpace(n.ProxyURL))
-		if err != nil || parsed.Scheme == "" || parsed.Host == "" {
-			return http.ProxyFromEnvironment
-		}
-		return http.ProxyURL(parsed)
-	default:
-		return http.ProxyFromEnvironment
-	}
+	return netproxy.Func(n.ProxyMode, n.ProxyURL)
 }
 
 // newLoaderClient 构造加载器元数据客户端（元数据请求直连官方源，走网络代理设置）。
 func newLoaderClient(n config.Network) *modloader.Client {
-	client := modloader.NewClient(&http.Client{Transport: &http.Transport{Proxy: proxyFunc(n)}})
-	return client
+	return modloader.NewClient(httpClientFor(n))
 }
 
-// httpClient 按网络设置构造 HTTP 客户端（走代理设置）。
+// httpClientFor 按网络设置构造 HTTP 客户端（走代理设置）。
+//
+// 以 DefaultTransport 的副本为底，保留其拨号 / TLS 握手 / 空闲连接超时与 HTTP/2
+// 支持，只替换 Proxy；零值 Transport 不会启用 HTTP/2，也没有这些超时。
 func httpClientFor(n config.Network) *http.Client {
-	return &http.Client{Transport: &http.Transport{Proxy: proxyFunc(n)}}
+	var transport *http.Transport
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		transport = base.Clone()
+	} else {
+		transport = &http.Transport{}
+	}
+	transport.Proxy = proxyFunc(n)
+	return &http.Client{Transport: transport}
 }
 
 // microsoftClient 构造微软登录客户端（使用内置的公共客户端 ID，走网络代理设置）。

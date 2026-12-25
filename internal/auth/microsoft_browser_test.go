@@ -87,10 +87,9 @@ func TestBrowserLoginFlow(t *testing.T) {
 	if got := query.Get("scope"); got != microsoftScope {
 		t.Errorf("scope = %q", got)
 	}
-	// 对齐 HMCL OAuth.authenticateAuthorizationCode：授权页不带 prompt 参数，
-	// 浏览器里已登录的微软账号会被直接复用。
-	if got := query.Get("prompt"); got != "" {
-		t.Errorf("prompt = %q，期望为空", got)
+	// 对齐 HMCL OAuth.authenticateAuthorizationCode：授权页带 prompt=select_account。
+	if got := query.Get("prompt"); got != "select_account" {
+		t.Errorf("prompt = %q，期望 select_account", got)
 	}
 	if got := query.Get("state"); got != login.State {
 		t.Errorf("state = %q，期望 %q", got, login.State)

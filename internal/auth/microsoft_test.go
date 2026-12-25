@@ -40,8 +40,23 @@ type microsoftStub struct {
 	tokenCalls     atomic.Int32
 	xboxCalls      atomic.Int32
 
-	mu       sync.Mutex
-	authForm url.Values
+	mu        sync.Mutex
+	authForm  url.Values
+	tokenForm url.Values
+}
+
+// lastTokenForm 返回最近一次刷新令牌请求的表单（副本）。
+func (s *microsoftStub) lastTokenForm() url.Values {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.tokenForm == nil {
+		return nil
+	}
+	clone := url.Values{}
+	for k, v := range s.tokenForm {
+		clone[k] = append([]string(nil), v...)
+	}
+	return clone
 }
 
 // lastAuthForm 返回最近一次授权码换令牌请求的表单（副本）。
@@ -102,6 +117,11 @@ func newMicrosoftStub(t *testing.T) (*microsoftStub, *MicrosoftClient) {
 	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
 		stub.tokenCalls.Add(1)
 		_ = r.ParseForm()
+		if r.Form.Get("grant_type") == refreshTokenGrant {
+			stub.mu.Lock()
+			stub.tokenForm = r.PostForm
+			stub.mu.Unlock()
+		}
 		switch r.Form.Get("grant_type") {
 		case deviceCodeGrant:
 			if stub.pending.Add(-1) >= 0 {
@@ -371,7 +391,7 @@ func TestMicrosoftWaitForLoginCanceled(t *testing.T) {
 
 // TestMicrosoftRefresh 断言用 refresh_token 换新令牌并重走认证链。
 func TestMicrosoftRefresh(t *testing.T) {
-	_, client := newMicrosoftStub(t)
+	stub, client := newMicrosoftStub(t)
 	session, err := client.Refresh(context.Background(), "ms-refresh")
 	if err != nil {
 		t.Fatalf("Refresh 失败: %v", err)
@@ -381,6 +401,45 @@ func TestMicrosoftRefresh(t *testing.T) {
 	}
 	if session.AccessToken != "mc-token" {
 		t.Errorf("刷新后的 Minecraft 令牌 = %q", session.AccessToken)
+	}
+	// 对齐 HMCL OAuth.refresh：刷新表单只带 client_id / grant_type / refresh_token。
+	form := stub.lastTokenForm()
+	if form.Get("scope") != "" {
+		t.Errorf("刷新请求不应带 scope，实际 %q", form.Get("scope"))
+	}
+	if form.Get("client_id") == "" || form.Get("refresh_token") != "ms-refresh" {
+		t.Errorf("刷新表单缺少必要字段：%v", form)
+	}
+}
+
+// TestMicrosoftRetriesTransientStatus 断言服务端临时 5xx 会按 HMCL 的 retry(5) 重试。
+func TestMicrosoftRetriesTransientStatus(t *testing.T) {
+	oldBase := microsoftRetryBaseDelay
+	microsoftRetryBaseDelay = time.Millisecond
+	t.Cleanup(func() { microsoftRetryBaseDelay = oldBase })
+
+	var attempts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if attempts.Add(1) <= 2 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte(`{"access_token":"mc-token","expires_in":3600}`))
+	}))
+	defer server.Close()
+	client := &MicrosoftClient{
+		HTTP:    server.Client(),
+		Timeout: time.Second,
+		Endpoints: MicrosoftEndpoints{
+			MinecraftLogin: server.URL,
+		},
+	}
+	token, _, err := client.loginWithXbox(context.Background(), "uhs", "xsts")
+	if err != nil {
+		t.Fatalf("重试后仍失败: %v", err)
+	}
+	if token != "mc-token" || attempts.Load() != 3 {
+		t.Fatalf("token=%q attempts=%d，期望 mc-token / 3", token, attempts.Load())
 	}
 }
 

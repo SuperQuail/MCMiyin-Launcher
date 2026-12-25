@@ -29,6 +29,9 @@ const (
 	refreshTokenGrant = "refresh_token"
 	// defaultMicrosoftTimeout 是单次请求的超时。
 	defaultMicrosoftTimeout = 20 * time.Second
+	// microsoftMaxAttempts 是单次调用遇到瞬时网络错误或 5xx 时的最多尝试次数。
+	// 对齐 HMCL OAuth / MicrosoftService 的 .retry(5)。
+	microsoftMaxAttempts = 5
 	// defaultPollInterval 是设备码轮询的默认间隔（接口未给出 interval 时使用）。
 	defaultPollInterval = 5 * time.Second
 	// slowDownIncrement 是接口返回 slow_down 时增加的轮询间隔（秒）。
@@ -278,10 +281,11 @@ func (c *MicrosoftClient) Refresh(ctx context.Context, refreshToken string) (Mic
 	form.Set("client_id", c.effectiveClientID())
 	form.Set("grant_type", refreshTokenGrant)
 	form.Set("refresh_token", refreshToken)
-	form.Set("scope", microsoftScope)
-
+	// 对齐 HMCL OAuth.refresh：刷新请求只带 client_id / refresh_token / grant_type，
+	// 不重复带 scope；并像 HMCL 一样请求 JSON 响应。
 	status, body, err := c.do(ctx, http.MethodPost, c.Endpoints.Token,
-		"application/x-www-form-urlencoded", []byte(form.Encode()), nil)
+		"application/x-www-form-urlencoded", []byte(form.Encode()),
+		map[string]string{"Accept": "application/json"})
 	if err != nil {
 		return MicrosoftSession{}, fmt.Errorf("刷新微软账号登录失败：%w", err)
 	}
@@ -700,6 +704,9 @@ func (c *MicrosoftClient) deviceCodeWait(expiresIn int) time.Duration {
 }
 
 // do 发一次 HTTP 请求并读回响应体（最多 maxMicrosoftResponseBytes 字节）。
+// microsoftRetryBaseDelay 是重试前的退避基数；测试里可调小。
+var microsoftRetryBaseDelay = 300 * time.Millisecond
+
 func (c *MicrosoftClient) do(ctx context.Context, method, rawURL, contentType string, body []byte, headers map[string]string) (int, []byte, error) {
 	if strings.TrimSpace(rawURL) == "" {
 		return 0, nil, errors.New("接口地址为空")
@@ -708,39 +715,99 @@ func (c *MicrosoftClient) do(ctx context.Context, method, rawURL, contentType st
 	if timeout <= 0 {
 		timeout = defaultMicrosoftTimeout
 	}
-	reqCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
 
-	var reader io.Reader
-	if body != nil {
-		reader = bytes.NewReader(body)
-	}
-	req, err := http.NewRequestWithContext(reqCtx, method, rawURL, reader)
-	if err != nil {
-		return 0, nil, err
-	}
-	if contentType != "" {
-		req.Header.Set("Content-Type", contentType)
-	}
-	req.Header.Set("User-Agent", userAgent)
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
-
-	resp, err := c.httpClient().Do(req)
-	if err != nil {
-		if cerr := ctx.Err(); cerr != nil {
-			return 0, nil, cerr
+	var lastErr error
+	for attempt := 1; attempt <= microsoftMaxAttempts; attempt++ {
+		if attempt > 1 {
+			delay := microsoftRetryBaseDelay << (attempt - 2)
+			if delay > 5*time.Second {
+				delay = 5 * time.Second
+			}
+			if err := sleepContext(ctx, delay); err != nil {
+				return 0, nil, err
+			}
 		}
-		return 0, nil, err
-	}
-	defer resp.Body.Close()
 
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxMicrosoftResponseBytes))
-	if err != nil {
-		return 0, nil, err
+		// 每次尝试单独计时：单次超时不会占用后续重试的机会；总时长仍受调用方 ctx 约束。
+		attemptCtx, cancel := context.WithTimeout(ctx, timeout)
+		var reader io.Reader
+		if body != nil {
+			reader = bytes.NewReader(body)
+		}
+		req, err := http.NewRequestWithContext(attemptCtx, method, rawURL, reader)
+		if err != nil {
+			cancel()
+			return 0, nil, err
+		}
+		if contentType != "" {
+			req.Header.Set("Content-Type", contentType)
+		}
+		req.Header.Set("User-Agent", userAgent)
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+
+		resp, err := c.httpClient().Do(req)
+		if err != nil {
+			cancel()
+			if ctx.Err() != nil {
+				return 0, nil, ctx.Err()
+			}
+			lastErr = err
+			if attempt < microsoftMaxAttempts && retryableNetworkError(err) {
+				continue
+			}
+			return 0, nil, err
+		}
+
+		data, readErr := io.ReadAll(io.LimitReader(resp.Body, maxMicrosoftResponseBytes))
+		status := resp.StatusCode
+		_ = resp.Body.Close()
+		cancel()
+		if readErr != nil {
+			if ctx.Err() != nil {
+				return 0, nil, ctx.Err()
+			}
+			lastErr = readErr
+			if attempt < microsoftMaxAttempts && retryableNetworkError(readErr) {
+				continue
+			}
+			return 0, nil, readErr
+		}
+		if attempt < microsoftMaxAttempts && retryableHTTPStatus(status) {
+			lastErr = fmt.Errorf("HTTP %d", status)
+			continue
+		}
+		return status, data, nil
 	}
-	return resp.StatusCode, data, nil
+	if lastErr == nil {
+		lastErr = errors.New("请求失败")
+	}
+	return 0, nil, lastErr
+}
+
+// retryableNetworkError 判断是否值得重试：调用方取消不重试，其余网络层错误
+// （EOF、连接重置、超时等）对齐 HMCL 的重试策略。
+func retryableNetworkError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) {
+		return false
+	}
+	return true
+}
+
+// retryableHTTPStatus 判断服务端临时故障是否重试（5xx、408、425、429）。
+func retryableHTTPStatus(status int) bool {
+	switch status {
+	case http.StatusRequestTimeout, http.StatusTooEarly, http.StatusTooManyRequests,
+		http.StatusInternalServerError, http.StatusBadGateway,
+		http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	default:
+		return false
+	}
 }
 
 // httpClient 返回实际使用的 HTTP 客户端。
