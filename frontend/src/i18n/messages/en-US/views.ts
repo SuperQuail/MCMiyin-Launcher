@@ -52,6 +52,8 @@ export const views = {
   "settings.appearance.languageHint": "Applies immediately",
   "settings.appearance.cursor": "Custom mouse cursor",
   "settings.appearance.cursorHint": "Restores the system cursor when disabled",
+  "settings.appearance.dialogOpacity": "Dialog opacity",
+  "settings.appearance.dialogOpacityHint": "Higher values are more opaque",
   "settings.appearance.background": "Background",
   "settings.background.random": "Random",
   "settings.background.miyin": "Miyin gradient",

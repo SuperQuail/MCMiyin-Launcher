@@ -98,6 +98,31 @@
   padding: 4px 2px;
 }
 
+/* 弹窗不透明度：滑块 + 百分比读数 */
+.set-slider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 220px;
+  max-width: 46vw;
+}
+
+.set-slider input[type="range"] {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.set-slider__value {
+  flex: none;
+  min-width: 40px;
+  text-align: right;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--on-surface-variant);
+}
+
 .set-version {
   font-size: 12.5px;
   font-variant-numeric: tabular-nums;

@@ -24,6 +24,9 @@ func TestDefault(t *testing.T) {
 	if s.Background != "random" {
 		t.Errorf("Background = %q，期望 random", s.Background)
 	}
+	if s.DialogOpacity != 80 {
+		t.Errorf("DialogOpacity = %d，期望 80", s.DialogOpacity)
+	}
 	if want := filepath.Join(filepath.Dir(dir), ".minecraft"); s.GameDir != want {
 		t.Errorf("GameDir = %q，期望 %q", s.GameDir, want)
 	}
@@ -151,6 +154,9 @@ func TestLoadMissingFieldsKeepDefaults(t *testing.T) {
 	}
 	if got.Background != "random" {
 		t.Errorf("Background = %q，期望缺省 random", got.Background)
+	}
+	if got.DialogOpacity != 80 {
+		t.Errorf("dialog_opacity 缺字段时应保留默认 80，实际 %d", got.DialogOpacity)
 	}
 	if !got.AutoMemory {
 		t.Error("auto_memory 缺字段时应保留默认 true")
@@ -326,6 +332,7 @@ func TestSaveRoundTrip(t *testing.T) {
 		Language:         LanguageEnglish,
 		CustomCursor:     false,
 		Background:       "wallpaper-2021",
+		DialogOpacity:    65,
 		GameDir:          filepath.Join(dir, "custom-game"),
 		JavaPath:         filepath.Join(dir, "jdk17", "bin", "java.exe"),
 		AutoMemory:       true,
@@ -643,6 +650,42 @@ func TestNormalize(t *testing.T) {
 			check: func(t *testing.T, got Settings) {
 				if got.MaxMemoryMB != 8192 {
 					t.Errorf("MaxMemoryMB = %d，期望 8192", got.MaxMemoryMB)
+				}
+			},
+		},
+		{
+			name: "弹窗不透明度为 0 回退默认",
+			in:   Settings{DialogOpacity: 0},
+			check: func(t *testing.T, got Settings) {
+				if got.DialogOpacity != defaultDialogOpacity {
+					t.Errorf("DialogOpacity = %d，期望 %d", got.DialogOpacity, defaultDialogOpacity)
+				}
+			},
+		},
+		{
+			name: "弹窗不透明度低于下限时钳制",
+			in:   Settings{DialogOpacity: 20},
+			check: func(t *testing.T, got Settings) {
+				if got.DialogOpacity != minDialogOpacity {
+					t.Errorf("DialogOpacity = %d，期望 %d", got.DialogOpacity, minDialogOpacity)
+				}
+			},
+		},
+		{
+			name: "弹窗不透明度高于上限时钳制",
+			in:   Settings{DialogOpacity: 150},
+			check: func(t *testing.T, got Settings) {
+				if got.DialogOpacity != maxDialogOpacity {
+					t.Errorf("DialogOpacity = %d，期望 %d", got.DialogOpacity, maxDialogOpacity)
+				}
+			},
+		},
+		{
+			name: "弹窗不透明度合法值保留",
+			in:   Settings{DialogOpacity: 65},
+			check: func(t *testing.T, got Settings) {
+				if got.DialogOpacity != 65 {
+					t.Errorf("DialogOpacity = %d，期望 65", got.DialogOpacity)
 				}
 			},
 		},

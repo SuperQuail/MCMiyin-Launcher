@@ -83,6 +83,7 @@ const (
 	defaultLanguage        = LanguageChinese
 	defaultProcessPriority = PriorityNormal
 	defaultMaxMemoryMB     = 2048
+	defaultDialogOpacity   = 80
 	dataDirName            = ".miyin"
 	settingsFileName       = "settings.json"
 	gameDirName            = ".minecraft"
@@ -96,6 +97,9 @@ const (
 	defaultRetries    = 5
 	maxRetries        = 10
 	defaultGameFilter = GameFilterRelease
+	// 弹窗不透明度的取值范围（百分比）。弹窗本身还叠在遮罩之上，下限不再压低。
+	minDialogOpacity = 50
+	maxDialogOpacity = 100
 )
 
 // 启动设置里内存与元空间的取值范围（0 都表示不设置）。
@@ -172,6 +176,8 @@ type Settings struct {
 	Background string `json:"background"`
 	// CustomBackground 自定义背景图片的本地路径（Background == "custom" 时使用）。
 	CustomBackground string `json:"custom_background,omitempty"`
+	// DialogOpacity 弹窗（Sheet）背景的不透明度，百分比 50–100，缺省 80。
+	DialogOpacity int `json:"dialog_opacity"`
 	// GameDir 游戏根目录（其下应是 versions/、libraries/、assets/），
 	// 缺省 <dataDir>/minecraft。
 	GameDir string `json:"game_dir"`
@@ -292,6 +298,7 @@ func Default(dataDir string) Settings {
 		Language:         defaultLanguage,
 		CustomCursor:     true,
 		Background:       defaultBackground,
+		DialogOpacity:    defaultDialogOpacity,
 		GameDir:          defaultGameDir(dataDir),
 		JavaPath:         "",
 		AutoMemory:       true,
@@ -344,6 +351,15 @@ func (s *Settings) Normalize(dataDir string) {
 
 	s.Background = normalizeBackground(s.Background)
 	s.CustomBackground = strings.TrimSpace(s.CustomBackground)
+	if s.DialogOpacity <= 0 {
+		s.DialogOpacity = defaultDialogOpacity
+	}
+	if s.DialogOpacity < minDialogOpacity {
+		s.DialogOpacity = minDialogOpacity
+	}
+	if s.DialogOpacity > maxDialogOpacity {
+		s.DialogOpacity = maxDialogOpacity
+	}
 
 	s.GameDir = resolveGameDir(dataDir, s.GameDir)
 
