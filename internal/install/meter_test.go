@@ -13,8 +13,9 @@ import (
 
 // ---------- 计量器单元测试 ----------
 
-// TestMeterWrapAccumulates 检查「按文件记录上一次 done」的增量算法：
-// 每个包装独立记基准，done 回退视为重置不累加，addTotal 按路径去重。
+// TestMeterWrapAccumulates 检查按文件记录最高 done 的增量算法：
+// 每个包装独立记基准，done 回退视为重置，已累计字节不回退也不重复累加；
+// addTotal 按路径去重。
 func TestMeterWrapAccumulates(t *testing.T) {
 	m := newMeter()
 
@@ -37,18 +38,18 @@ func TestMeterWrapAccumulates(t *testing.T) {
 		t.Fatalf("跳过已存在文件时应当按字节计入，累计应为 200，实际 %d", done)
 	}
 
-	// done 回退（换源重下 / 单线程重试清零）：不累加负值，只把基准挪到新值。
+	// done 回退（换源重下 / 单线程重试清零）：已下载只按最高水位累计。
 	reset := m.wrap(nil)
 	reset(30, 100) // +30
-	reset(10, 100) // 重置：不累加
-	reset(40, 100) // +30
-	if done, _, _ := m.snapshot(); done != 260 {
-		t.Fatalf("重置后应当只累加新基准之上的增量，累计应为 260，实际 %d", done)
+	reset(10, 100) // 重置：不累加，也不回退已累计的 30
+	reset(40, 100) // 只累加超过历史最高点的 10
+	if done, _, _ := m.snapshot(); done != 240 {
+		t.Fatalf("重置后应当只累加超过最高水位的增量，累计应为 240，实际 %d", done)
 	}
 
 	// 进度为 0 的回调不改动任何东西。
 	m.wrap(nil)(0, 100)
-	if done, _, _ := m.snapshot(); done != 260 {
+	if done, _, _ := m.snapshot(); done != 240 {
 		t.Fatalf("0 进度不应改变累计值，实际 %d", done)
 	}
 
@@ -60,6 +61,32 @@ func TestMeterWrapAccumulates(t *testing.T) {
 	m.addTotal("d.jar", -3)
 	if _, total, _ := m.snapshot(); total != 15 {
 		t.Fatalf("BytesTotal 应为 15（去重、忽略非正数），实际 %d", total)
+	}
+}
+
+// TestMeterRetryKeepsSpeedButNotDoubleCountsProgress 检查重试时：
+// bytesDone 按高水位不重复累计，而速度窗口仍统计重新下载产生的流量。
+func TestMeterRetryKeepsSpeedButNotDoubleCountsProgress(t *testing.T) {
+	m := newMeter()
+	cb := m.wrap(nil)
+	cb(30, 100)
+	cb(10, 100) // 单线程重试清零
+	cb(40, 100)
+
+	if done, _, _ := m.snapshot(); done != 40 {
+		t.Fatalf("重试后已下载应为 40，不能把重复传输的字节计入，实际 %d", done)
+	}
+	// 速度窗口：首轮 30 + 重试后新增的 30 = 60（回退本身不产生负速度）。
+	if got := m.sample(); got != 60 {
+		t.Fatalf("重试产生的实际流量应计入速度窗口，期望 60，实际 %d", got)
+	}
+
+	cb(100, 100)
+	if done, _, _ := m.snapshot(); done != 100 {
+		t.Fatalf("下完后已下载应为 100，实际 %d", done)
+	}
+	if got := m.sample(); got != 60 {
+		t.Fatalf("从 40 下到 100 应新增 60 字节速度，实际 %d", got)
 	}
 }
 
