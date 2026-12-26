@@ -52,6 +52,8 @@ export const views = {
   "settings.appearance.languageHint": "立即生效",
   "settings.appearance.cursor": "自定义鼠标指针",
   "settings.appearance.cursorHint": "关闭后恢复系统指针",
+  "settings.appearance.gpuAcceleration": "启动器硬件加速",
+  "settings.appearance.gpuAccelerationHint": "部分显卡开启后可能导致启动器白屏，重启后生效",
   "settings.appearance.background": "背景",
   "settings.background.random": "随机",
   "settings.background.miyin": "弥音渐变",

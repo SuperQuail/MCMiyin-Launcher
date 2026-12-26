@@ -33,6 +33,12 @@
 - 游戏目录默认是启动器同级的 `.minecraft/`（`versions/`、`libraries/`、`assets/` 等结构与 HMCL 一致），可在设置中修改；默认目录以相对值保存，复制启动器到新位置后仍会读取新目录下的 `.minecraft/`。
 - 启动器设置存放在同级隐藏文件夹 `.miyin/`（Windows 带隐藏属性），全部用 JSON 保存：`settings.json`、`accounts.json`，自定义背景在 `.miyin/backgrounds/`。
 
+## 启动器硬件加速
+
+设置中的「外观 → 启动器硬件加速」控制启动器界面（WebView）的 GPU 加速，修改后需重启启动器生效。Windows 默认开启，Linux 默认关闭；macOS 由系统管理，不显示该设置项。
+
+部分显卡在开启后可能导致启动器白屏。遇到这种情况时，先完全退出启动器（白屏无法操作时可在任务管理器中结束残留进程），再编辑启动器同目录下的 `.miyin/settings.json`，把 `"launcher_gpu_acceleration"` 改为 `false`（没有该字段时手动添加 `"launcher_gpu_acceleration": false`），保存后重新启动即可。
+
 ## 远程更新
 
 启动器自带更新检查，数据源是本仓库的 GitHub Releases：

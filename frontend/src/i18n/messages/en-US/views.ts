@@ -52,6 +52,8 @@ export const views = {
   "settings.appearance.languageHint": "Applies immediately",
   "settings.appearance.cursor": "Custom mouse cursor",
   "settings.appearance.cursorHint": "Restores the system cursor when disabled",
+  "settings.appearance.gpuAcceleration": "Launcher hardware acceleration",
+  "settings.appearance.gpuAccelerationHint": "May cause a blank window on some GPUs; applies after restart",
   "settings.appearance.background": "Background",
   "settings.background.random": "Random",
   "settings.background.miyin": "Miyin gradient",

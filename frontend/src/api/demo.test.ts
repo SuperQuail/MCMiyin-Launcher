@@ -267,6 +267,14 @@ describe("设置兜底", () => {
     expect(normalizeSettings({ auto_memory: null }).auto_memory).toBe(true);
   });
 
+  it("启动器硬件加速缺省回退关闭，布尔值原样保留", () => {
+    expect(defaultSettings().launcher_gpu_acceleration).toBe(false);
+    expect(normalizeSettings({ launcher_gpu_acceleration: true }).launcher_gpu_acceleration).toBe(true);
+    expect(normalizeSettings({ launcher_gpu_acceleration: false }).launcher_gpu_acceleration).toBe(false);
+    expect(normalizeSettings({ launcher_gpu_acceleration: "yes" }).launcher_gpu_acceleration).toBe(false);
+    expect(normalizeSettings({ launcher_gpu_acceleration: null }).launcher_gpu_acceleration).toBe(false);
+  });
+
   it("null / 非对象一律退回缺省设置", () => {
     expect(normalizeSettings(null).theme).toBe("dark");
     expect(normalizeSettings(undefined).network.use_mirrors).toBe(true);
