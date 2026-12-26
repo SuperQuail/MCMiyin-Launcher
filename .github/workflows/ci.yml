@@ -151,18 +151,31 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # Linux 桌面端构建验证（GTK3 + WebKit2GTK 4.0）。
+  # Linux 桌面端构建验证：现代发行版使用 WebKit2GTK 4.1，旧发行版保留 4.0 兼容包。
+  # 两种 ABI 各构建一次，并检查最终二进制实际链接的库。
   build-linux:
-    name: 完整构建 (linux)
+    name: 完整构建 (linux, ${{ matrix.abi }})
     runs-on: ubuntu-22.04
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: WebKit2GTK 4.1
+            package: libwebkit2gtk-4.1-dev
+            tag: webkit2_41
+            needed: libwebkit2gtk-4.1.so.0
+          - abi: WebKit2GTK 4.0
+            package: libwebkit2gtk-4.0-dev
+            tag: ""
+            needed: libwebkit2gtk-4.0.so.37
     steps:
       - uses: actions/checkout@v4
 
       - name: 安装系统依赖
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.0-dev
+          sudo apt-get install -y libgtk-3-dev ${{ matrix.package }}
 
       - name: 安装 Go
         uses: actions/setup-go@v5
@@ -193,10 +206,17 @@ jobs:
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
       - name: wails build
-        run: wails build -skipbindings -platform linux/amd64
+        run: |
+          if [ -n "${{ matrix.tag }}" ]; then
+            wails build -skipbindings -platform linux/amd64 -tags "${{ matrix.tag }}"
+          else
+            wails build -skipbindings -platform linux/amd64
+          fi
 
-      - name: 确认产物存在
-        run: test -x build/bin/MCMiyin-Launcher
+      - name: 确认产物存在与 WebKit ABI
+        run: |
+          test -x build/bin/MCMiyin-Launcher
+          readelf -d build/bin/MCMiyin-Launcher | grep -F "${{ matrix.needed }}"
 
   # macOS 桌面端构建验证（通用二进制）。
   build-macos:
