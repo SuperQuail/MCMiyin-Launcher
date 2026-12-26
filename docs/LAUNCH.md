@@ -769,6 +769,12 @@ pause
   shell 特殊字符时需要自己加引号。
 - **原生库解压目录每次启动都清空**：多实例共享同一个 `natives` 目录的场景不存在（每实例一个），
   但如果用户手动在 natives 里放了东西会被清掉。
+- **Linux 的 Wayland 会话优先走 XWayland**：同时检测到 `WAYLAND_DISPLAY` 与 `DISPLAY`
+  （XWayland）且用户未显式设置 `GDK_BACKEND` 时，启动器会在初始化 GTK 前设置
+  `GDK_BACKEND=x11,wayland`。GTK3 的 Wayland 后端不会向合成器提交窗口图标，Wails 的
+  `Linux.Icon` 只写入 X11 的 `_NET_WM_ICON`；未安装桌面入口时任务栏会退回桌面环境的默认图标，
+  走 XWayland 后窗口图标才能生效。X11 不可用时 GDK 会自动回退 Wayland；用户显式设置
+  `GDK_BACKEND` 时不覆盖。
 - **macOS / Linux 只保证可编译与通过单元测试**：注册表与 Program Files 扫描是 Windows 专属，
   其它平台使用 `/usr/lib/jvm`、Homebrew 等路径；`SysProcAttr.HideWindow` 只在 Windows 生效。
 
