@@ -110,7 +110,7 @@ type StageProgress struct {
 	Message string // 简短书面中文，如 "下载依赖库 3/12"
 	Done    int64  // 当前阶段已完成数
 	Total   int64  // 当前阶段总数（0 表示不确定）
-	BytesDone  int64 // 本次安装累计从网络下载的字节数（跨阶段累加）
+	BytesDone  int64 // 本次安装已完成的计划下载字节数（跨阶段累加，重试不重复计入）
 	BytesTotal int64 // 已知需要下载的总字节数（0 表示未知 / 暂无）
 	Speed      int64 // 聚合下载速度（字节/秒），1 秒采样窗口
 }
@@ -286,16 +286,16 @@ HMCL 任务列表底部的「已下载 / 总量 + 聚合速度」。
 
 | 字段 | 含义 |
 | --- | --- |
-| `bytes_done` | 本次安装**累计从网络下载的字节数**，只增不减（跨阶段累加，阶段切换不归零） |
+| `bytes_done` | 本次安装**已完成的计划下载字节数**，只增不减（跨阶段累加，阶段切换不归零；重试与换源不重复计入） |
 | `bytes_total` | 已知**需要下载的总字节数**；`0` 表示还不知道 / 没有可下的文件，随安装推进逐步变大 |
-| `speed` | 聚合下载速度（**字节 / 秒**），1 秒采样窗口；没有新字节的窗口就是 `0` |
+| `speed` | 聚合下载速度（**字节 / 秒**），1 秒采样窗口，按实际收到的字节计（含重试）；没有新字节的窗口就是 `0` |
 
 **统计口径（只算真正要下载的文件）**：
 
 - `bytes_total` 的来源（`meter.addTotal(dest, size)`，按**目标路径去重**，`size <= 0` 不计）：
   客户端 jar（`downloads.client.size`）＋ 依赖库 artifact（`libraryPlan` 每条的
   `downloads.artifact.size`）＋ 要下载的 natives 包（分类器 `downloadInfo.size`）＋
-  去重后各资源对象的 `size` 之和。
+  去重后各资源对象的 `size` 之和 ＋ 日志配置（`logging.client.file.size`）。
 - **不重复计数**：现代版本 JSON（1.19+）的原生库既是 libraries 阶段的 artifact、又出现在
   natives 计划里。libraries 阶段已经把它下好了，natives 阶段判定「已就位」就不再下载，
   也不计入总量（`installNatives` 先串行做完就位判定，再把真正要下的包计入总量）。
@@ -303,13 +303,16 @@ HMCL 任务列表底部的「已下载 / 总量 + 聚合速度」。
 - **不计入**：版本清单、版本 JSON、资源索引这类**元数据文件**（体积不在计划里，计进去会让
   `bytes_done` 永远超过 `bytes_total`，进度条收不满），以及虚拟资源重建（本地复制，不走网络）。
   因此**首次安装且版本 JSON 的 size 齐全时，`done` 阶段满足 `bytes_done == bytes_total`**。
-- `bytes_done` 由每次 `Fetcher.Fetch` 的进度回调累加（`meter.wrap`）：按文件记录上一次的
-  `done`，`delta = done - last` 累加进全局累计与当前 1 秒窗口；`delta < 0`（换源重下、
-  单线程重试清零）视为**重置**，只把基准挪到新值、不累加负值。
+- `bytes_done` 由每次 `Fetcher.Fetch` 的进度回调累加（`meter.wrap`）：每个文件包装记录
+  已经计入的**最高 `done`**，只有超过历史最高点的部分才累加进全局累计；`done` 回退
+  （单线程重试清零、镜像回退重新开始、远程资源变化重新探测）时已累计的字节不回退，
+  重新下载到上次最高点之前也不重复计入，因此重试与换源不会重复累计已完成的字节
+  （文件实际大小与计划一致时，`bytes_done` 不会超过 `bytes_total`）。
+- **速度**的口径与已下载量不同：当前 1 秒窗口按实际收到的字节统计，`done` 回退后再
+  增长的部分（重试真正重新传输的流量）仍会计入速度，不会因为重试而凭空归零。
 - 下载器**跳过已存在文件**时会回调一次 `(size, size)`，按字节照常计入：首次安装完全准确，
   重装时表现为一次突发（文件已存在，实际未走网络）。
-- 镜像回退（§4）时镜像那一轮已经下载到的字节仍然计入 `bytes_done`（该轮请求确实经过网络），
-  所以这条路径下 `bytes_done` 可能略大于 `bytes_total`；官方源成功的正常路径不会。
+- 镜像回退（§4）时镜像那一轮已经下载到的字节计入速度，但不会重复计入 `bytes_done`。
 
 **1 秒采样窗口（对齐 HMCL `FetchTask.SPEED_EVENT`）**：
 
@@ -533,10 +536,13 @@ BMCLAPI 资源变化重启（分片请求收到 416 或 `Content-Range` 总长�
   （不重复长 URL），且 `errors.Is` 仍能追到原始错误。
 - 聚合字节与速度采样（`meter_test.go`，全部离线）：
   - `TestMeterWrapAccumulates` / `TestMeterSpeedWindow` 针对计量器本身断言：按文件算增量、`done`
-    回退视为重置、`(size, size)` 跳过回调按字节计入、`addTotal` 按路径去重、1 秒窗口采样后清零。
+    回退视为重置且只按最高水位累计、`(size, size)` 跳过回调按字节计入、`addTotal` 按路径去重、
+    1 秒窗口采样后清零；`TestMeterRetryKeepsSpeedButNotDoubleCountsProgress` 断言重试不计入已下载量
+    但仍计入速度窗口。
   - `TestInstallVersionByteAccounting` 走完整条流水线：`bytes_done` / `bytes_total` 单调递增、
     每条事件都带当时的累计值、`bytes_total` 等于 client + 依赖库 artifact + natives 包 +
-    去重资源对象的 size 之和、`done` 阶段 `bytes_done == bytes_total` 且 `speed == 0`。
+    去重资源对象的 size 之和、`done` 阶段 `bytes_done == bytes_total` 且 `speed == 0`；
+    `TestInstallVersionDownloadsLogConfig` 断言日志配置的大小与下载字节同时计入 `bytes_done`。
   - `TestInstallVersionSpeedSampling` 用脚本下载器（可按步等待 + 分批回调）造出跨 1 秒窗口的
     慢下载与停顿：断言中途收到**非阶段切换触发**的周期事件，慢下载窗口 `speed > 0`、
     停顿窗口 `speed == 0`，且周期事件保持当前阶段与 `done/total`。

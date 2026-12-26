@@ -665,7 +665,7 @@ func (s *repairSession) repairLogConfig(ctx context.Context, chain []repairChain
 	}
 	s.p.addTotal(dest, info.File.Size)
 	s.p.emit(StageAssets, "补全日志配置", 0, 1)
-	if err := s.inst.fetchWithFallback(ctx, info.File.URL, dest, info.File.SHA1, nil); err != nil {
+	if err := s.inst.fetchWithFallback(ctx, info.File.URL, dest, info.File.SHA1, s.p.progress(nil)); err != nil {
 		if cerr := ctx.Err(); cerr != nil {
 			return cerr
 		}

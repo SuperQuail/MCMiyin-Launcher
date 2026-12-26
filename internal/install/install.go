@@ -99,9 +99,10 @@ type Options struct {
 //
 // BytesDone / BytesTotal / Speed 是整次安装的聚合量（跨阶段累加，不随阶段
 // 归零），对齐 HMCL 任务列表底部的「已下载 / 总量 + 聚合速度」：
-//   - BytesDone 本次安装累计从网络下载的字节数（只增不减）；
+//   - BytesDone 本次安装已完成的计划下载字节数（只增不减，重试与换源不重复计入）；
 //   - BytesTotal 已知需要下载的总字节数（0 表示未知 / 暂无）；
-//   - Speed 聚合下载速度（字节/秒），1 秒采样窗口，见 meter.go。
+//   - Speed 聚合下载速度（字节/秒），1 秒采样窗口，按实际收到的字节计（含重试），
+//     见 meter.go。
 //
 // 安装期间每秒还会主动补发一条「当前阶段」的事件（阶段、文案、Done/Total 不变，
 // 只刷新这三个聚合量），对齐 HMCL FetchTask.SPEED_EVENT 的每秒一次。
@@ -111,7 +112,7 @@ type StageProgress struct {
 	Message string `json:"message"`
 	Done    int64  `json:"done"`
 	Total   int64  `json:"total"`
-	// BytesDone 是本次安装累计从网络下载的字节数。
+	// BytesDone 是本次安装已完成的计划下载字节数（重试与换源不重复计入）。
 	BytesDone int64 `json:"bytes_done"`
 	// BytesTotal 是已知需要下载的总字节数（0 表示未知 / 暂无）。
 	BytesTotal int64 `json:"bytes_total"`
@@ -508,7 +509,7 @@ func (i *Installer) downloadLogConfig(ctx context.Context, p *progressEmitter, v
 	}
 	p.addTotal(dest, info.File.Size)
 	p.emit(StageAssets, "下载日志配置", 0, 1)
-	if err := i.fetchWithFallback(ctx, info.File.URL, dest, info.File.SHA1, nil); err != nil {
+	if err := i.fetchWithFallback(ctx, info.File.URL, dest, info.File.SHA1, p.progress(nil)); err != nil {
 		return fmt.Errorf("install: 下载日志配置 %s 失败: %w", info.File.ID, err)
 	}
 	p.emit(StageAssets, "日志配置已就绪", 1, 1)

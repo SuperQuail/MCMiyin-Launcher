@@ -68,6 +68,13 @@ func TestInstallVersionDownloadsLogConfig(t *testing.T) {
 	if !found {
 		t.Errorf("assets 阶段应当上报日志配置进度，实际事件: %+v", rec.all())
 	}
+
+	// 日志配置的 size 已计入 BytesTotal，下载字节也必须计入 BytesDone：
+	// 否则首次安装收尾时两者对不上。
+	last := rec.last(t)
+	if last.BytesDone != last.BytesTotal {
+		t.Fatalf("安装完成时 BytesDone 应等于 BytesTotal：%d != %d", last.BytesDone, last.BytesTotal)
+	}
 }
 
 // TestInstallVersionWithoutLogConfig 检查没有 logging 段的版本（1.6 及更早）不创建日志配置目录。
