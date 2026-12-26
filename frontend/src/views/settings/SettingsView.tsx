@@ -17,6 +17,7 @@ import { useI18n, type MessageKey } from "../../i18n";
 import { errorText, useAppState } from "../../state/AppState";
 import { Button, Checkbox, Disclosure, Field, Progress, Select } from "../../ui";
 import { BackgroundPicker } from "./BackgroundPicker";
+import { DialogOpacityRow } from "./DialogOpacityRow";
 import { DownloadSection } from "./DownloadSection";
 import { JavaSection } from "./JavaSection";
 import { LaunchSection } from "./LaunchSection";
@@ -322,6 +323,8 @@ export function SettingsView() {
               {t("common.enable")}
             </Checkbox>
           </SettingRow>
+
+          <DialogOpacityRow />
 
           <div className="set-item set-item--stack">
             <div className="set-item__text">

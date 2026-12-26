@@ -52,6 +52,8 @@ export const views = {
   "settings.appearance.languageHint": "立即生效",
   "settings.appearance.cursor": "自定义鼠标指针",
   "settings.appearance.cursorHint": "关闭后恢复系统指针",
+  "settings.appearance.dialogOpacity": "弹窗不透明度",
+  "settings.appearance.dialogOpacityHint": "数值越大越不透明",
   "settings.appearance.background": "背景",
   "settings.background.random": "随机",
   "settings.background.miyin": "弥音渐变",

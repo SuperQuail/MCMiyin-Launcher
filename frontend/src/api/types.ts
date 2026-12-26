@@ -51,6 +51,12 @@ export const BACKGROUND_IDS: string[] = [
 /** 默认背景标识（与 Go 侧的默认值保持一致）。 */
 export const DEFAULT_BACKGROUND = BACKGROUND_RANDOM;
 
+/** 弹窗背景不透明度的允许范围（百分比，与 Go 侧一致）。 */
+export const DIALOG_OPACITY_RANGE = { min: 50, max: 100 } as const;
+
+/** 弹窗背景不透明度的默认值（百分比，与 Go 侧一致）。 */
+export const DEFAULT_DIALOG_OPACITY = 80;
+
 /** 代理模式：自动（环境变量 / 系统代理 / 直连依次尝试）、关闭、手动。 */
 export type ProxyMode = "auto" | "off" | "manual";
 
@@ -1108,6 +1114,8 @@ export interface Settings {
   background: string;
   /** 自定义背景图片的本地路径（`background === "custom"` 时使用）。 */
   custom_background?: string;
+  /** 弹窗背景的不透明度，百分比 50–100。**默认 80**。 */
+  dialog_opacity: number;
   game_dir: string;
   java_path: string;
   max_memory_mb: number;
@@ -2083,6 +2091,7 @@ export function defaultSettings(): Settings {
     custom_cursor: true,
     background: DEFAULT_BACKGROUND,
     custom_background: "",
+    dialog_opacity: DEFAULT_DIALOG_OPACITY,
     game_dir: DEFAULT_GAME_DIR,
     java_path: "",
     max_memory_mb: 2048,
@@ -2117,6 +2126,7 @@ export function normalizeSettings(raw: unknown): Settings {
     custom_cursor: value.custom_cursor ?? base.custom_cursor,
     background: normalizeBackground(value.background),
     custom_background: value.custom_background ?? base.custom_background ?? "",
+    dialog_opacity: normalizeDialogOpacity(value.dialog_opacity),
     game_dir: value.game_dir ?? base.game_dir,
     java_path: value.java_path ?? base.java_path,
     max_memory_mb: value.max_memory_mb ?? base.max_memory_mb,
@@ -2224,4 +2234,18 @@ export function normalizeBackground(id: unknown): string {
   const value = id.trim().toLowerCase();
   if (BACKGROUND_IDS.includes(value) || MELODY_ID.test(value)) return value;
   return DEFAULT_BACKGROUND;
+}
+
+/**
+ * 弹窗背景不透明度归一化：缺失 / 非正数回退默认值，越界钳制到允许范围，
+ * 与 Go 侧 `Settings.Normalize` 的口径一致。
+ */
+export function normalizeDialogOpacity(raw: unknown): number {
+  const parsed =
+    typeof raw === "number" ? raw : Number.parseInt(String(raw ?? ""), 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) return DEFAULT_DIALOG_OPACITY;
+  return Math.min(
+    DIALOG_OPACITY_RANGE.max,
+    Math.max(DIALOG_OPACITY_RANGE.min, Math.round(parsed)),
+  );
 }

@@ -56,6 +56,7 @@ import {
   type UpdateProgress,
 } from "../api/types";
 import { setLanguage, t, type MessageKey } from "../i18n";
+import { applyDialogOpacity } from "./appearance";
 import { useNotify, type Notify, type NotifyApi } from "./useNotify";
 
 /** 页面标识。 */
@@ -446,6 +447,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const applySettings = useCallback((next: Settings) => {
     settingsRef.current = next;
     setSettingsState(next);
+    // 弹窗不透明度是外观设置：随配置一并落到 <html> 上，改完立即生效
+    applyDialogOpacity(next.dialog_opacity);
   }, []);
 
   /** 合并式保存（网络设置那一块是嵌套对象，单独合并）。 */

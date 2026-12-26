@@ -143,6 +143,8 @@
   --glass-bg-strong: color-mix(in srgb, var(--surface-1) 74%, transparent);
   /* 弹窗卡片：底下已经压了一层遮罩，卡片本身可以更透一点，玻璃感才出得来 */
   --glass-dialog: color-mix(in srgb, var(--surface-1) 62%, transparent);
+  /* 弹窗卡片不透明度（0–1），由设置页的「弹窗不透明度」覆盖；深色下生效 */
+  --glass-dialog-opacity: 0.8;
   /* 左侧栏那条灰蓝底 */
   --glass-rail: color-mix(in srgb, var(--rail) 58%, transparent);
   /* hover / active 的染色 */
@@ -193,7 +195,7 @@
   /* 深色下的玻璃：偏蓝的深色、透出背景（不是纯灰黑） */
   --glass-bg: rgba(22, 25, 32, 0.55);
   --glass-bg-strong: rgba(22, 25, 32, 0.76);
-  --glass-dialog: rgba(18, 21, 28, 0.62);
+  --glass-dialog: rgba(18, 21, 28, var(--glass-dialog-opacity));
   --glass-rail: rgba(30, 36, 52, 0.42);
   --glass-hover: rgba(255, 255, 255, 0.09);
   --glass-tint: rgba(255, 255, 255, 0.08);

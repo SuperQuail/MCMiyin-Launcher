@@ -19,6 +19,7 @@ afterEach(async () => {
     item.host.remove();
   }
   document.body.innerHTML = "";
+  document.documentElement.style.removeProperty("--glass-dialog-opacity");
   vi.restoreAllMocks();
 });
 
@@ -103,5 +104,32 @@ describe("SettingsView 内存分配", () => {
     expect(saved.auto_memory).toBe(true);
     expect(saved.max_memory_mb).toBe(4096);
     expect(document.body.textContent ?? "").not.toContain("最大内存");
+  });
+});
+
+describe("SettingsView 弹窗不透明度", () => {
+  it("拖动时立即预览，松手后保存为设置", async () => {
+    const spy = vi.spyOn(api, "saveSettings");
+    await mount();
+    const row = rowByTitle("弹窗不透明度");
+    const range = row.querySelector<HTMLInputElement>('input[type="range"]');
+    if (!range) throw new Error("找不到弹窗不透明度滑块");
+    expect(range.value).toBe("80");
+
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(range, "92");
+      range.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(row.querySelector(".set-slider__value")?.textContent).toBe("92%");
+    expect(document.documentElement.style.getPropertyValue("--glass-dialog-opacity")).toBe("0.92");
+    expect(spy).not.toHaveBeenCalled();
+
+    await act(async () => {
+      range.dispatchEvent(new Event("pointerup", { bubbles: true }));
+    });
+    await flush(2);
+    const saved = spy.mock.calls.at(-1)?.[0] as Settings;
+    expect(saved.dialog_opacity).toBe(92);
   });
 });
