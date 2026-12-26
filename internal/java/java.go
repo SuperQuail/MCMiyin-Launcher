@@ -20,9 +20,11 @@
 // 选择 Java 有两个入口：FindFor 要求主版本精确相等（安装器这类「必须是某个版本」的场景），
 // FindSuitableIn 按版本给出的主版本范围挑（启动游戏用，见 select.go）。
 //
-// 版本解析优先读 JDK/JRE 根目录下的 release 文件（JAVA_VERSION="..."、OS_ARCH="..."），
-// 读取失败时才执行 `<java> -version`。整个包只使用标准库；探测不到 Java 时返回空列表而不报错，
-// 因此测试环境（没有 Java 的机器、Linux CI）也能正常运行。
+// 版本解析优先读 JDK/JRE 根目录下的 release 文件（JAVA_VERSION="..."、OS_ARCH="..."、
+// IMPLEMENTOR="..."），读不到版本或 IMPLEMENTOR 时执行
+// `<java> -XshowSettings:properties -version`（再退回 `<java> -version`）。
+// 整个包只使用标准库；探测不到 Java 时返回空列表而不报错，因此测试环境（没有 Java 的机器、
+// Linux CI）也能正常运行。
 package java
 
 import (
@@ -46,6 +48,9 @@ type Java struct {
 	// Arch 架构："x86_64" | "x86" | "arm64"（其它架构保留归一化后的原值）；
 	// 探测不到时为空字符串。
 	Arch string `json:"arch"`
+	// Vendor 是发行商：优先 release 文件的 IMPLEMENTOR，其次 java.vendor；
+	// 都取不到时为空字符串（界面还会先按路径关键词推断）。
+	Vendor string `json:"vendor"`
 }
 
 // Label 返回用于提示文案的简短描述，如 "Java 17（17.0.11）"。
@@ -322,12 +327,13 @@ func probe(path string, verify bool) (Java, bool) {
 		return Java{}, false
 	}
 
-	version, arch := versionFromRelease(javaHomeOf(abs))
+	version, arch, releaseVendor := versionFromRelease(javaHomeOf(abs))
+	runVendor := ""
 
 	if verify {
 		// 用户手动指定的路径必须可执行：执行一次 java，取不到版本即判定不可用
 		// （不能因同目录存在 release 文件就认可无法执行的文件）。
-		runVersion, runArch := runJavaVersion(abs)
+		runVersion, runArch, vendor := runJavaVersion(abs)
 		if runVersion == "" {
 			return Java{}, false
 		}
@@ -335,20 +341,30 @@ func probe(path string, verify bool) (Java, bool) {
 		if arch == "" {
 			arch = runArch
 		}
-	} else if version == "" {
-		// 扫描得到的候选：仅在 release 文件不可读时执行 java。
-		runVersion, runArch := runJavaVersion(abs)
-		version = runVersion
+		runVendor = vendor
+	} else if version == "" || releaseVendor == "" {
+		// 扫描得到的候选：release 不可读，或缺少 IMPLEMENTOR 时，都执行一次 java。
+		runVersion, runArch, vendor := runJavaVersion(abs)
+		if version == "" {
+			version = runVersion
+		}
 		if arch == "" {
 			arch = runArch
 		}
+		runVendor = vendor
 	}
+
+	vendor := releaseVendor
+	if vendor == "" {
+		vendor = runVendor
+	}
+	vendor = strings.TrimSpace(vendor)
 
 	major, err := ParseMajor(version)
 	if err != nil {
 		return Java{}, false
 	}
-	return Java{Path: abs, Version: version, Major: major, Arch: NormalizeArch(arch)}, true
+	return Java{Path: abs, Version: version, Major: major, Arch: NormalizeArch(arch), Vendor: vendor}, true
 }
 
 // javaHomeOf 从 java 可执行文件路径推出 JAVA_HOME：<home>/bin/java(.exe) → <home>。
@@ -357,11 +373,11 @@ func javaHomeOf(javaPath string) string {
 	return filepath.Dir(binDir)
 }
 
-// versionFromRelease 读取 java 同目录上两级的 release 文件，解析 JAVA_VERSION 与 OS_ARCH。
-func versionFromRelease(javaHome string) (version, arch string) {
+// versionFromRelease 读取 java 同目录上两级的 release 文件，解析 JAVA_VERSION、OS_ARCH 与 IMPLEMENTOR。
+func versionFromRelease(javaHome string) (version, arch, implementor string) {
 	data, err := os.ReadFile(filepath.Join(javaHome, "release"))
 	if err != nil {
-		return "", ""
+		return "", "", ""
 	}
 	return ParseReleaseFile(string(data))
 }

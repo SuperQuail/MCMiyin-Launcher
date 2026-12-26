@@ -3,6 +3,7 @@ package java
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -87,15 +88,19 @@ func TestParsePropertiesOutput(t *testing.T) {
     java.class.version = 70.0
     java.home = C:\Program Files\Java\jdk-26.0.1
     java.version = 26.0.1
+    java.vendor = Eclipse Adoptium
     os.arch = amd64
     os.name = Windows 11
 `
-	version, arch := ParsePropertiesOutput(output)
+	version, arch, vendor := ParsePropertiesOutput(output)
 	if version != "26.0.1" {
 		t.Errorf("version = %q, 期望 26.0.1", version)
 	}
 	if arch != "amd64" {
 		t.Errorf("arch = %q, 期望 amd64", arch)
+	}
+	if vendor != "Eclipse Adoptium" {
+		t.Errorf("vendor = %q, 期望 Eclipse Adoptium", vendor)
 	}
 	if got := NormalizeArch(arch); got != "x86_64" {
 		t.Errorf("NormalizeArch(%q) = %q, 期望 x86_64", arch, got)
@@ -104,18 +109,24 @@ func TestParsePropertiesOutput(t *testing.T) {
 
 func TestParseReleaseFile(t *testing.T) {
 	content := "IMPLEMENTOR=\"Eclipse Adoptium\"\nJAVA_VERSION=\"17.0.11\"\nJAVA_VERSION_DATE=\"2024-04-16\"\nOS_ARCH=\"x86_64\"\nOS_NAME=\"Windows\"\n"
-	version, arch := ParseReleaseFile(content)
+	version, arch, implementor := ParseReleaseFile(content)
 	if version != "17.0.11" {
 		t.Errorf("version = %q, 期望 17.0.11", version)
 	}
 	if arch != "x86_64" {
 		t.Errorf("arch = %q, 期望 x86_64", arch)
 	}
+	if implementor != "Eclipse Adoptium" {
+		t.Errorf("implementor = %q, 期望 Eclipse Adoptium", implementor)
+	}
 
-	// Java 8 的 release 文件里 OS_ARCH 写的是 amd64。
-	version, arch = ParseReleaseFile("JAVA_VERSION=\"1.8.0_391\"\nOS_NAME=\"Windows\"\nOS_ARCH=\"amd64\"\n")
+	// Java 8 的 release 文件里 OS_ARCH 写的是 amd64，且可能没有 IMPLEMENTOR。
+	version, arch, implementor = ParseReleaseFile("JAVA_VERSION=\"1.8.0_391\"\nOS_NAME=\"Windows\"\nOS_ARCH=\"amd64\"\n")
 	if version != "1.8.0_391" || NormalizeArch(arch) != "x86_64" {
 		t.Errorf("Java 8 release 解析结果 = %q / %q", version, arch)
+	}
+	if implementor != "" {
+		t.Errorf("缺少 IMPLEMENTOR 时应为空，得到 %q", implementor)
 	}
 }
 
@@ -319,7 +330,7 @@ func TestProbeUsesReleaseFile(t *testing.T) {
 	if err := os.WriteFile(javaPath, []byte("stub"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	release := "JAVA_VERSION=\"17.0.11\"\nOS_ARCH=\"x86_64\"\n"
+	release := "JAVA_VERSION=\"17.0.11\"\nOS_ARCH=\"x86_64\"\nIMPLEMENTOR=\"Eclipse Adoptium\"\n"
 	if err := os.WriteFile(filepath.Join(home, "release"), []byte(release), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -328,13 +339,53 @@ func TestProbeUsesReleaseFile(t *testing.T) {
 	if !ok {
 		t.Fatal("Probe 应当认出这个 Java")
 	}
-	if j.Major != 17 || j.Version != "17.0.11" || j.Arch != "x86_64" {
+	if j.Major != 17 || j.Version != "17.0.11" || j.Arch != "x86_64" || j.Vendor != "Eclipse Adoptium" {
 		t.Errorf("Probe 结果 = %+v", j)
 	}
 
 	// Verify 会实际执行 java：这个 stub 无法执行，必须报错而非静默通过。
 	if _, err := Verify(javaPath); err == nil {
 		t.Errorf("Verify 应当因为 stub 无法执行而报错")
+	}
+}
+
+// TestProbeUsesJavaVendorProperty 验证 release 缺少 IMPLEMENTOR（或不存在 release）时，
+// probe 会执行 java 并从 java.vendor 取得发行商。用 shell 脚本模拟 Java，Windows 跳过。
+func TestProbeUsesJavaVendorProperty(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("用 shell 脚本模拟 java，Windows 不适用")
+	}
+	cases := []struct {
+		name    string
+		release string
+	}{
+		{"release 缺少 IMPLEMENTOR", "JAVA_VERSION=\"21.0.13.1\"\nOS_ARCH=\"x86_64\"\n"},
+		{"release 不存在", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			home := filepath.Join(t.TempDir(), "jdk-21")
+			if err := os.MkdirAll(filepath.Join(home, "bin"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			javaPath := filepath.Join(home, "bin", "java")
+			script := "#!/bin/sh\ncat <<'EOF'\nProperty settings:\n    java.version = 21.0.13.1\n    os.arch = amd64\n    java.vendor = Arch Linux\nEOF\n"
+			if err := os.WriteFile(javaPath, []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if tc.release != "" {
+				if err := os.WriteFile(filepath.Join(home, "release"), []byte(tc.release), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			j, ok := Probe(javaPath)
+			if !ok {
+				t.Fatal("Probe 应当认出这个 Java")
+			}
+			if j.Version != "21.0.13.1" || j.Arch != "x86_64" || j.Vendor != "Arch Linux" {
+				t.Errorf("Probe 结果 = %+v", j)
+			}
+		})
 	}
 }
 

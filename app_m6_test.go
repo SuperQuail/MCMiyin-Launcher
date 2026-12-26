@@ -13,6 +13,7 @@ import (
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/config"
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/download"
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/instance"
+	"github.com/SuperQuail/MCMiyin-Launcher/internal/java"
 	"github.com/SuperQuail/MCMiyin-Launcher/internal/nbt"
 )
 
@@ -423,6 +424,35 @@ func TestListJavaRuntimesIncludesDownloaded(t *testing.T) {
 		if seen[key] > 1 {
 			t.Errorf("路径重复：%s", rt.Path)
 		}
+	}
+}
+
+// TestResolveJavaVendorPriority 验证展示用发行商的优先级：
+// 路径关键词优先，其次使用 probe 得到的元数据（release IMPLEMENTOR / java.vendor），
+// 都没有时由 javaRuntimeFrom 显示“未知”。
+func TestResolveJavaVendorPriority(t *testing.T) {
+	cases := []struct {
+		name           string
+		path           string
+		detectedVendor string
+		want           string
+	}{
+		{"路径关键词优先", "/opt/eclipse-temurin-21/bin/java", "Arch Linux", "Eclipse Temurin"},
+		{"路径猜不到时使用探测元数据", "/usr/sbin/java", "Arch Linux", "Arch Linux"},
+		{"路径和元数据都取不到", "/usr/sbin/java", "", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			probed := java.Java{Path: tc.path, Vendor: tc.detectedVendor}
+			if got := resolveJavaVendor(probed); got != tc.want {
+				t.Errorf("resolveJavaVendor = %q, 期望 %q", got, tc.want)
+			}
+		})
+	}
+
+	probed := java.Java{Path: "/usr/sbin/java", Version: "21.0.13.1", Major: 21}
+	if got := javaRuntimeFrom(probed, javaSourceDetected, resolveJavaVendor(probed)).Vendor; got != "未知" {
+		t.Errorf("发行商都取不到时应显示“未知”，得到 %q", got)
 	}
 }
 

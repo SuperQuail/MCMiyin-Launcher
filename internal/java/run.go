@@ -22,23 +22,24 @@ func javaExeName() string {
 	return "java"
 }
 
-// runJavaVersion 执行 `<java> -XshowSettings:properties -version` 获取版本与架构；
-// 取不到版本时退回 `<java> -version`。两条命令都把结果输出到 stderr，因此合并读取。
-func runJavaVersion(javaPath string) (version, arch string) {
+// runJavaVersion 执行 `<java> -XshowSettings:properties -version` 获取版本、架构与发行商；
+// 取不到版本时退回 `<java> -version`（该输出没有机器可读的 java.vendor，发行商返回空串）。
+// 两条命令都把结果输出到 stderr，因此合并读取。
+func runJavaVersion(javaPath string) (version, arch, vendor string) {
 	ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
 	defer cancel()
 
 	if out := runCapture(ctx, javaPath, "-XshowSettings:properties", "-version"); out != "" {
-		v, a := ParsePropertiesOutput(out)
+		v, a, javaVendor := ParsePropertiesOutput(out)
 		if v != "" {
-			return v, a
+			return v, a, javaVendor
 		}
 		// 极早期的 JDK 不支持 -XshowSettings，输出中仅有 `version "..."`。
 		if v := ParseVersionLine(out); v != "" {
-			return v, a
+			return v, a, javaVendor
 		}
 	}
-	return ParseVersionLine(runCapture(ctx, javaPath, "-version")), ""
+	return ParseVersionLine(runCapture(ctx, javaPath, "-version")), "", ""
 }
 
 // runCapture 执行命令并把 stdout+stderr 一起返回；命令无法执行时返回空串。
