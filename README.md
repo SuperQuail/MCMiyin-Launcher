@@ -72,7 +72,7 @@ pnpm -C frontend test             # 前端（vitest）
 MinecraftMiYinLauncher/
 ├─ .github/workflows/
 │  ├─ ci.yml                 # push/PR 到 main：多平台后端测试、前端构建测试、Windows / Linux / macOS 完整构建
-│  ├─ qegg-release.yml       # QuailEgg 发布流水线：plan / build-windows / build-linux / build-macos / version / publish
+│  ├─ qegg-release.yml       # QuailEgg 发布流水线：plan / build-windows / build-linux / build-linux-legacy / build-macos / version / publish
 │  ├─ qegg-pr.yml            # PR 上执行 qegg check 与发布计划预览
 │  ├─ qegg-pr-comment.yml    # 把发布计划回写到 PR 评论
 │  └─ qegg-status.yml        # 手动查看 QuailEgg 状态
@@ -118,7 +118,7 @@ MinecraftMiYinLauncher/
 
 1. 每个用户可见的改动在 `.changes/` 里放一条记录（`qegg commit` 可自动生成）；`frontend`（npm）与 Go 模块共用同一版本号（`version_scope = "shared"`），标签为 `vX.Y.Z`。
 2. 合入 `main` 后，`qegg-release.yml` 先执行 `plan`：有待发布记录时自动准备版本并开一个发布 PR（`chore(release): vX.Y.Z`）。
-3. 合并发布 PR 后，`publish` 阶段在 Windows、Linux、macOS 三个原生 runner 上构建并创建 GitHub Release，上传 `MCMiyin-Launcher-<version>-win64.zip`、`MCMiyin-Launcher-<version>-linux-x64.tar.gz` 与 `MCMiyin-Launcher-<version>-macos-universal.zip`。预发行用 `qegg pre` 进入 alpha / beta / rc 通道，对应 tag 带后缀并标记为 prerelease，而启动器默认只接收正式版。
+3. 合并发布 PR 后，`publish` 阶段在 Windows、Linux（WebKit2GTK 4.1 / 4.0 两个构建任务）与 macOS 的原生 runner 上构建并创建 GitHub Release，上传 `MCMiyin-Launcher-<version>-win64.zip`、`MCMiyin-Launcher-<version>-linux-x64.tar.gz`、`MCMiyin-Launcher-<version>-linux-x64-legacy.tar.gz` 与 `MCMiyin-Launcher-<version>-macos-universal.zip`。预发行用 `qegg pre` 进入 alpha / beta / rc 通道，对应 tag 带后缀并标记为 prerelease，而启动器默认只接收正式版。
 
 本地常用命令（qegg ≥ 0.15.0）：
 
@@ -131,8 +131,9 @@ qegg status         # 查看发布状态
 
 - 版本号写回 `frontend/package.json`；构建时再用 `-ldflags` 注入 `internal/version.Version`（Go 模块的版本来自标签，由 QuailEgg 在发布阶段打 tag）
 - 资产名**严格**为 `MCMiyin-Launcher-<version>-win64.zip`（zip 根目录即 `MCMiyin-Launcher.exe`），启动器更新器按 `-win64.zip` / `.zip` 匹配资产，改名会导致旧版本无法接收更新
+- Linux 分两个包：`MCMiyin-Launcher-<version>-linux-x64.tar.gz` 使用 WebKit2GTK 4.1（Arch、Ubuntu 22.04+、Debian 12+ 等），`MCMiyin-Launcher-<version>-linux-x64-legacy.tar.gz` 使用 WebKit2GTK 4.0（Ubuntu 20.04、Debian 11、RHEL 8/9 等旧系统）
 
-日常提交由 `.github/workflows/ci.yml` 校验：`backend`（ubuntu/windows 矩阵，`go vet` + `go test ./internal/...`）、`frontend`（`pnpm install/build/test`）、`build`（windows-latest 完整 `wails build`，确认 `build/bin/MCMiyin-Launcher.exe` 已产出）。
+日常提交由 `.github/workflows/ci.yml` 校验：`backend`（ubuntu/windows/macos 矩阵，`go vet` + `go test ./internal/...`）、`frontend`（`pnpm install/build/test`）、`build`（Windows 完整 `wails build`）、`build-linux`（WebKit2GTK 4.1 / 4.0 两种 ABI 分别构建并校验链接库）与 `build-macos`。
 
 ## 授权说明
 
