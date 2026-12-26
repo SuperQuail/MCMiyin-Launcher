@@ -34,15 +34,20 @@ Copy-Item build/bin/MCMiyin-Launcher.exe dist/MCMiyin-Launcher.exe
 
 ## Linux
 
-系统依赖（Debian / Ubuntu，Wails v2 默认使用 WebKit2GTK 4.0）：
+Wails v2 的 Linux 桌面端依赖 GTK3 与 WebKit2GTK。发布流水线同时提供现代与旧系统兼容两个包：
+
+| 发布包 | WebKit2GTK ABI | 适用发行版 |
+| --- | --- | --- |
+| `MCMiyin-Launcher-<version>-linux-x64.tar.gz` | 4.1 | Arch、Ubuntu 22.04+、Debian 12+、Fedora 40+ 等 |
+| `MCMiyin-Launcher-<version>-linux-x64-legacy.tar.gz` | 4.0 | Ubuntu 20.04、Debian 11、RHEL 8/9 等 |
+
+现代包（WebKit2GTK 4.1）：
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.0-dev
-```
+sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
 
-```bash
-wails build -clean -skipbindings -platform linux/amd64 \
+wails build -clean -skipbindings -platform linux/amd64 -tags "webkit2_41" \
   -ldflags "-s -w -X github.com/SuperQuail/MCMiyin-Launcher/internal/version.Version=$VERSION"
 stage="MCMiyin-Launcher-$VERSION-linux-x64"
 mkdir -p "$stage"
@@ -52,9 +57,25 @@ cp docs/PLAN.md "$stage/"
 tar -czf "$stage.tar.gz" "$stage"
 ```
 
-- 产物：`build/bin/MCMiyin-Launcher`；发布包：`MCMiyin-Launcher-<version>-linux-x64.tar.gz`。
-- 若在 Ubuntu 24.04 等只提供 WebKit2GTK 4.1 的发行版上本地构建，安装 `libwebkit2gtk-4.1-dev` 并在构建时加
-  `-tags webkit2_41`；发布流水线使用 `ubuntu-22.04` 以保持与 4.0 的兼容。
+兼容包（WebKit2GTK 4.0，沿用 Wails 默认的不带 WebKit tag 的构建）：
+
+```bash
+sudo apt-get update
+sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.0-dev
+
+wails build -clean -skipbindings -platform linux/amd64 \
+  -ldflags "-s -w -X github.com/SuperQuail/MCMiyin-Launcher/internal/version.Version=$VERSION"
+stage="MCMiyin-Launcher-$VERSION-linux-x64-legacy"
+mkdir -p "$stage"
+cp build/bin/MCMiyin-Launcher "$stage/"
+chmod +x "$stage/MCMiyin-Launcher"
+cp docs/PLAN.md "$stage/"
+tar -czf "$stage.tar.gz" "$stage"
+```
+
+- 产物：`build/bin/MCMiyin-Launcher`；两个发布包分别为上面的 `linux-x64` 与 `linux-x64-legacy`。
+- 发布流水线在 `ubuntu-22.04` 上分别构建两种 ABI，以保持相同的 glibc 基线；现代系统应下载 `linux-x64`，只有旧发行版才需要 `linux-x64-legacy`。
+- WebKitGTK 2.52 起已移除 libsoup2 支持，Arch 官方源也不再提供 4.0；4.0 兼容包只用于尚未升级的旧系统。
 
 ## macOS
 
@@ -77,16 +98,17 @@ ditto -c -k --sequesterRsrc --keepParent "$stage" "$stage.zip"
 ## 为什么不能在一台机器上交叉编译全部平台
 
 Windows 版 Wails 不支持交叉编译 Linux / macOS（Linux 需要本机 C 编译器与 GTK/WebKit 开发库，macOS 需要
-macOS SDK 与 Clang）。本地只构建当前系统；Windows + Linux + macOS 三个发布包由 GitHub Actions 的原生
-runner 构建：
+macOS SDK 与 Clang）。本地只构建当前系统；Windows + Linux（两个 ABI 包）+ macOS 的发布包由 GitHub Actions
+的原生 runner 构建：
 
 - `.github/workflows/qegg-release.yml`（由 `.quailegg.toml` 的 `[[release.build]]` 生成）：
   - `build-windows`（`windows-latest`）→ `MCMiyin-Launcher-*-win64.zip`
-  - `build-linux`（`ubuntu-22.04`）→ `MCMiyin-Launcher-*-linux-x64.tar.gz`
+  - `build-linux`（`ubuntu-22.04`）→ `MCMiyin-Launcher-*-linux-x64.tar.gz`（WebKit2GTK 4.1）
+  - `build-linux-legacy`（`ubuntu-22.04`）→ `MCMiyin-Launcher-*-linux-x64-legacy.tar.gz`（WebKit2GTK 4.0）
   - `build-macos`（`macos-latest`）→ `MCMiyin-Launcher-*-macos-universal.zip`
-  - `publish` 汇总三个构建的资产并创建 GitHub Release。
+  - `publish` 汇总四个构建的资产并创建 GitHub Release。
 - `.github/workflows/ci.yml` 在 `ubuntu-latest` / `windows-latest` / `macos-latest` 上运行后端测试，并在
-  三个桌面平台上执行 `wails build` 验证完整构建。
+  三个桌面平台上执行 `wails build` 验证完整构建；Linux 任务通过矩阵分别验证 4.1 与 4.0 两种 ABI。
 
 ## 平台运行时适配
 
