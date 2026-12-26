@@ -242,7 +242,7 @@ func TestDetectLoaderVersionIDFallback(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			chain := []versionFile{{ID: tc.id, InheritsFrom: tc.parent}, {ID: tc.parent}}
-			if got := detectLoaderVersion(tc.loader, chain); got != tc.want {
+			if got := detectLoaderVersion(tc.loader, chain, tc.parent); got != tc.want {
 				t.Errorf("detectLoaderVersion = %q，期望 %q", got, tc.want)
 			}
 		})

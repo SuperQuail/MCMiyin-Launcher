@@ -83,7 +83,7 @@ func (m *Manager) Detail(id string) (InstanceDetail, error) {
 		JavaMajor:            found.JavaMajor,
 		JavaRequirementMajor: java.RequiredMajorForGameVersion(found.Version),
 		Settings:             settings,
-		Loaders:              detectLoaders(chain),
+		Loaders:              detectLoaders(chain, found.Version),
 		ContentCounts:        counts,
 		SizeBytes:            dirSize(found.Path),
 	}, nil
@@ -123,11 +123,12 @@ func (m *Manager) versionChain(id string) []chainEntry {
 // detectLoaders 从版本链上识别加载器：每一环独立判定，识别出的加载器按
 // 「子版本在前」的顺序返回。同一条版本描述里可以同时有主加载器与 OptiFine
 // （Forge + OptiFine 的补丁写在 Forge 的版本 JSON 里），因此一环可以返回多条。
-func detectLoaders(chain []chainEntry) []InstalledLoader {
+// mcVersion 是实例探测出的游戏版本号，用于去掉库坐标里的游戏版本前缀。
+func detectLoaders(chain []chainEntry, mcVersion string) []InstalledLoader {
 	out := make([]InstalledLoader, 0, 2)
 	seen := map[string]bool{}
-	mcVersion := ""
-	if len(chain) > 0 {
+	mcVersion = strings.TrimSpace(mcVersion)
+	if mcVersion == "" && len(chain) > 0 {
 		mcVersion = chain[len(chain)-1].id
 	}
 	for _, entry := range chain {
