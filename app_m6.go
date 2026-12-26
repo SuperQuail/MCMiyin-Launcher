@@ -62,7 +62,7 @@ type JavaRuntime struct {
 	Version string `json:"version"`
 	// Major 是主版本号（8、17、21……）。
 	Major int `json:"major"`
-	// Vendor 是发行商（取不到时为 "未知"）。
+	// Vendor 是发行商（路径关键词、release IMPLEMENTOR 或 java.vendor，取不到时为 "未知"）。
 	Vendor string `json:"vendor"`
 	// Arch 是架构（x86_64 / x86 / arm64，取不到时为空）。
 	Arch string `json:"arch"`
@@ -138,7 +138,7 @@ func (a *App) ListJavaRuntimes() ([]JavaRuntime, error) {
 		if err != nil {
 			continue
 		}
-		add(javaRuntimeFrom(probed, javaSourceCustom, guessJavaVendor(probed.Path)))
+		add(javaRuntimeFrom(probed, javaSourceCustom, resolveJavaVendor(probed)))
 	}
 
 	// 启动器下载到管理目录的运行时。
@@ -154,7 +154,7 @@ func (a *App) ListJavaRuntimes() ([]JavaRuntime, error) {
 		extra = append(extra, filepath.Join(dir, "runtime"))
 	}
 	for _, probed := range java.DetectAllIn(settings.JavaPath, extra...) {
-		add(javaRuntimeFrom(probed, javaSourceDetected, guessJavaVendor(probed.Path)))
+		add(javaRuntimeFrom(probed, javaSourceDetected, resolveJavaVendor(probed)))
 	}
 	return out, nil
 }
@@ -173,6 +173,15 @@ func javaRuntimeFrom(probed java.Java, source, vendor string) JavaRuntime {
 		Source:  source,
 		Label:   probed.Label(),
 	}
+}
+
+// resolveJavaVendor 按路径关键词 → 探测元数据的顺序确定发行商，仍取不到时返回空串，
+// 由 javaRuntimeFrom 统一显示为“未知”。
+func resolveJavaVendor(probed java.Java) string {
+	if vendor := guessJavaVendor(probed.Path); vendor != "" {
+		return vendor
+	}
+	return probed.Vendor
 }
 
 // guessJavaVendor 按路径里的厂商目录名推断发行商，识别不出时返回空串。

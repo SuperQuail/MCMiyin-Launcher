@@ -73,10 +73,10 @@ func ParseVersionLine(output string) string {
 }
 
 // ParsePropertiesOutput 从 `java -XshowSettings:properties -version` 的输出里
-// 抽 java.version 与 os.arch（该命令把属性表打在 stderr）。
+// 抽 java.version、os.arch 与 java.vendor（该命令把属性表打在 stderr）。
 //
-// 例：`    java.version = 17.0.2`、`    os.arch = amd64`。
-func ParsePropertiesOutput(output string) (version, arch string) {
+// 例：`    java.version = 17.0.2`、`    os.arch = amd64`、`    java.vendor = Eclipse Adoptium`。
+func ParsePropertiesOutput(output string) (version, arch, vendor string) {
 	for _, line := range strings.Split(output, "\n") {
 		key, value, ok := strings.Cut(line, "=")
 		if !ok {
@@ -93,21 +93,26 @@ func ParsePropertiesOutput(output string) (version, arch string) {
 			if arch == "" {
 				arch = value
 			}
+		case "java.vendor":
+			if vendor == "" {
+				vendor = value
+			}
 		}
 	}
-	return version, arch
+	return version, arch, vendor
 }
 
-// ParseReleaseFile 解析 JDK/JRE 根目录下的 release 文件，返回 JAVA_VERSION 与 OS_ARCH。
+// ParseReleaseFile 解析 JDK/JRE 根目录下的 release 文件，返回 JAVA_VERSION、OS_ARCH 与 IMPLEMENTOR。
 //
 // release 文件是一行一个 `KEY="value"` 的文本：
 //
+//	IMPLEMENTOR="Eclipse Adoptium"
 //	JAVA_VERSION="17.0.11"
 //	OS_ARCH="x86_64"
 //	OS_NAME="Windows"
 //
 // 缺失的键返回空串。
-func ParseReleaseFile(content string) (version, arch string) {
+func ParseReleaseFile(content string) (version, arch, implementor string) {
 	for _, line := range strings.Split(content, "\n") {
 		key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
 		if !ok {
@@ -124,9 +129,13 @@ func ParseReleaseFile(content string) (version, arch string) {
 			if arch == "" {
 				arch = value
 			}
+		case "IMPLEMENTOR":
+			if implementor == "" {
+				implementor = value
+			}
 		}
 	}
-	return version, arch
+	return version, arch, implementor
 }
 
 // NormalizeArch 把各家对架构的写法归一到 "x86_64" / "x86" / "arm64"。

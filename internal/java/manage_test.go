@@ -169,7 +169,7 @@ func (f *fakeAdoptium) installerFor(root string) *Installer {
 		OS:      "windows",
 		Arch:    "x86_64",
 		Verify: func(path string) (Java, error) {
-			version, _ := versionFromRelease(javaHomeOf(path))
+			version, _, _ := versionFromRelease(javaHomeOf(path))
 			major, err := ParseMajor(version)
 			if err != nil {
 				return Java{}, err
