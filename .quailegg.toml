@@ -79,19 +79,64 @@ yaml = """
     Copy-Item 'docs/PLAN.md' "$stage/"
     Compress-Archive -Path "$stage/*" -DestinationPath "$stage.zip" -Force
     Write-Host "打包完成: $stage.zip ($version)"
-- uses: actions/upload-artifact@v4
-  with:
-    name: qegg-assets-windows
-    if-no-files-found: error
-    path: |
-      MCMiyin-Launcher-*-win64.zip
 """
 
+# WebKit2GTK 4.1：现代发行版（Arch、Ubuntu 22.04+、Debian 12+ 等）。
 [[release.build]]
 name = "linux"
 runner = "ubuntu-22.04"
 timeout_minutes = 60
 artifacts = ["MCMiyin-Launcher-*-linux-x64.tar.gz"]
+yaml = """
+- uses: actions/checkout@v4
+  with: { fetch-depth: 0 }
+- name: 安装系统依赖
+  run: |
+    sudo apt-get update
+    sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
+- uses: actions/setup-go@v5
+  with:
+    go-version-file: go.mod
+    cache: true
+- uses: pnpm/action-setup@v4
+  with:
+    version: 11
+- uses: actions/setup-node@v4
+  with:
+    node-version: 24
+    cache: pnpm
+    cache-dependency-path: frontend/pnpm-lock.yaml
+- name: 安装 Wails CLI
+  run: |
+    go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.4
+    echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+- name: 前端产物
+  run: |
+    pnpm -C frontend install --frozen-lockfile
+    pnpm -C frontend build
+- name: 构建 release（WebKit2GTK 4.1）
+  run: |
+    version="$(node -p "require('./frontend/package.json').version")"
+    if [ -z "$version" ]; then echo "frontend/package.json 缺少 version" >&2; exit 1; fi
+    wails build -clean -skipbindings -platform linux/amd64 -tags "webkit2_41" -ldflags "-s -w -X github.com/SuperQuail/MCMiyin-Launcher/internal/version.Version=$version"
+- name: 打包绿色版
+  run: |
+    version="$(node -p "require('./frontend/package.json').version")"
+    stage="MCMiyin-Launcher-$version-linux-x64"
+    mkdir -p "$stage"
+    cp build/bin/MCMiyin-Launcher "$stage/"
+    chmod +x "$stage/MCMiyin-Launcher"
+    cp docs/PLAN.md "$stage/"
+    tar -czf "$stage.tar.gz" "$stage"
+    echo "打包完成: $stage.tar.gz ($version)"
+"""
+
+# WebKit2GTK 4.0：旧发行版兼容包（Ubuntu 20.04、Debian 11、RHEL 8/9 等）。
+[[release.build]]
+name = "linux-legacy"
+runner = "ubuntu-22.04"
+timeout_minutes = 60
+artifacts = ["MCMiyin-Launcher-*-linux-x64-legacy.tar.gz"]
 yaml = """
 - uses: actions/checkout@v4
   with: { fetch-depth: 0 }
@@ -119,7 +164,7 @@ yaml = """
   run: |
     pnpm -C frontend install --frozen-lockfile
     pnpm -C frontend build
-- name: 构建 release
+- name: 构建 release（WebKit2GTK 4.0 兼容版）
   run: |
     version="$(node -p "require('./frontend/package.json').version")"
     if [ -z "$version" ]; then echo "frontend/package.json 缺少 version" >&2; exit 1; fi
@@ -127,19 +172,13 @@ yaml = """
 - name: 打包绿色版
   run: |
     version="$(node -p "require('./frontend/package.json').version")"
-    stage="MCMiyin-Launcher-$version-linux-x64"
+    stage="MCMiyin-Launcher-$version-linux-x64-legacy"
     mkdir -p "$stage"
     cp build/bin/MCMiyin-Launcher "$stage/"
     chmod +x "$stage/MCMiyin-Launcher"
     cp docs/PLAN.md "$stage/"
     tar -czf "$stage.tar.gz" "$stage"
     echo "打包完成: $stage.tar.gz ($version)"
-- uses: actions/upload-artifact@v4
-  with:
-    name: qegg-assets-linux
-    if-no-files-found: error
-    path: |
-      MCMiyin-Launcher-*-linux-x64.tar.gz
 """
 
 [[release.build]]
@@ -184,12 +223,6 @@ yaml = """
     cp docs/PLAN.md "$stage/"
     ditto -c -k --sequesterRsrc --keepParent "$stage" "$stage.zip"
     echo "打包完成: $stage.zip ($version)"
-- uses: actions/upload-artifact@v4
-  with:
-    name: qegg-assets-macos
-    if-no-files-found: error
-    path: |
-      MCMiyin-Launcher-*-macos-universal.zip
 """
 
 
