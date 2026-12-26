@@ -101,6 +101,19 @@ func NewApp() *App {
 	return &App{}
 }
 
+// resolveDataDir 返回启动器数据目录；极端情况下取不到可执行文件目录时，
+// 退回当前目录下的 data，避免启动过程中断。
+func resolveDataDir() string {
+	dataDir, err := config.DataDir()
+	if err == nil {
+		return dataDir
+	}
+	fallback, _ := os.Getwd()
+	dataDir = filepath.Join(fallback, "data")
+	_ = os.MkdirAll(dataDir, 0o755)
+	return dataDir
+}
+
 // startup 在窗口创建后由 Wails 调用。
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
@@ -111,14 +124,7 @@ func (a *App) startup(ctx context.Context) {
 	}
 	a.launchesMu.Unlock()
 
-	dataDir, err := config.DataDir()
-	if err != nil {
-		// 极端情况下取不到可执行文件目录，退回当前目录下的 data，
-		// 避免启动过程中断。
-		fallback, _ := os.Getwd()
-		dataDir = filepath.Join(fallback, "data")
-		_ = os.MkdirAll(dataDir, 0o755)
-	}
+	dataDir := resolveDataDir()
 	a.dataDir = dataDir
 
 	// 启动器自己的文本日志：<dataDir>/logs/launcher.log（界面上的「打开日志目录」

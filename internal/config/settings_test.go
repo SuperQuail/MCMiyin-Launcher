@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -20,6 +21,9 @@ func TestDefault(t *testing.T) {
 	}
 	if !s.CustomCursor {
 		t.Error("CustomCursor 缺省应为 true")
+	}
+	if want := runtime.GOOS == "windows"; s.LauncherGPUAcceleration != want {
+		t.Errorf("LauncherGPUAcceleration = %t，期望 %t（Windows 默认开启，其余平台默认关闭）", s.LauncherGPUAcceleration, want)
 	}
 	if s.Background != "random" {
 		t.Errorf("Background = %q，期望 random", s.Background)
@@ -143,6 +147,9 @@ func TestLoadMissingFieldsKeepDefaults(t *testing.T) {
 	if !got.CustomCursor {
 		t.Error("custom_cursor 缺字段时应保留默认 true")
 	}
+	if want := runtime.GOOS == "windows"; got.LauncherGPUAcceleration != want {
+		t.Errorf("launcher_gpu_acceleration 缺字段时应保留平台默认值 %t，实际 %t", want, got.LauncherGPUAcceleration)
+	}
 	if !got.Network.UseMirrors {
 		t.Error("use_mirrors 缺字段时应保留默认 true")
 	}
@@ -189,6 +196,38 @@ func TestLoadExplicitFalseIsPreserved(t *testing.T) {
 	}
 	if got.Network.ReceivePrereleaseUpdates {
 		t.Error("receive_prerelease_updates 应为 false")
+	}
+}
+
+// LauncherGPUAcceleration 显式写入 true / false 都要原样往返；缺字段的平台默认值
+// 由 TestDefault 与 TestLoadMissingFieldsKeepDefaults 覆盖。
+func TestLauncherGPUAccelerationRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	for _, want := range []bool{true, false} {
+		raw := `{"launcher_gpu_acceleration":true}`
+		if !want {
+			raw = `{"launcher_gpu_acceleration":false}`
+		}
+		writeRaw(t, dir, raw)
+
+		got, err := Load(dir)
+		if err != nil {
+			t.Fatalf("Load 出错: %v", err)
+		}
+		if got.LauncherGPUAcceleration != want {
+			t.Fatalf("显式 launcher_gpu_acceleration=%t 被覆盖为 %t", want, got.LauncherGPUAcceleration)
+		}
+
+		if err := Save(dir, got); err != nil {
+			t.Fatalf("Save 出错: %v", err)
+		}
+		back, err := Load(dir)
+		if err != nil {
+			t.Fatalf("Load 出错: %v", err)
+		}
+		if back.LauncherGPUAcceleration != want {
+			t.Errorf("launcher_gpu_acceleration=%t 往返后变成 %t", want, back.LauncherGPUAcceleration)
+		}
 	}
 }
 
@@ -480,7 +519,7 @@ func TestSaveWritesReadableJSON(t *testing.T) {
 		t.Fatalf("落盘内容不是合法 JSON:\n%s", data)
 	}
 	text := string(data)
-	for _, want := range []string{`"theme"`, `"custom_cursor"`, `"auto_memory"`, `"max_memory_mb"`, `"use_mirrors"`, `"receive_prerelease_updates"`, `"game_filter"`} {
+	for _, want := range []string{`"theme"`, `"custom_cursor"`, `"launcher_gpu_acceleration"`, `"auto_memory"`, `"max_memory_mb"`, `"use_mirrors"`, `"receive_prerelease_updates"`, `"game_filter"`} {
 		if !strings.Contains(text, want) {
 			t.Errorf("落盘 JSON 缺少字段 %s:\n%s", want, text)
 		}

@@ -105,3 +105,25 @@ describe("SettingsView 内存分配", () => {
     expect(document.body.textContent ?? "").not.toContain("最大内存");
   });
 });
+
+describe("SettingsView 启动器硬件加速", () => {
+  it("显示白屏风险提示，切换开关会保存 launcher_gpu_acceleration", async () => {
+    const spy = vi.spyOn(api, "saveSettings");
+    await mount();
+
+    const row = rowByTitle("启动器硬件加速");
+    expect(row.querySelector(".set-item__sub")?.textContent).toContain("白屏");
+
+    const input = row.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    if (!input) throw new Error("找不到启动器硬件加速开关");
+    const before = input.checked;
+
+    await act(async () => {
+      input.click();
+    });
+    await flush();
+
+    const saved = spy.mock.calls.at(-1)?.[0] as Settings;
+    expect(saved.launcher_gpu_acceleration).toBe(!before);
+  });
+});

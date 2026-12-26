@@ -167,6 +167,10 @@ type Settings struct {
 	Launch LaunchSettings `json:"launch"`
 	// CustomCursor 是否在启动器内使用自定义鼠标指针，缺省 true。
 	CustomCursor bool `json:"custom_cursor"`
+	// LauncherGPUAcceleration 是否启用启动器界面的硬件加速；重启启动器后生效。
+	// Windows 缺省开启，Linux 缺省关闭；macOS 由系统决定，不使用该值。
+	// 部分显卡开启后可能导致启动器白屏，可将该项手动改为 false 恢复。
+	LauncherGPUAcceleration bool `json:"launcher_gpu_acceleration"`
 	// Background 背景："random"（默认，随机背景池）| "miyin" | "miyin-snow" |
 	// "miyin-mc" | "miyin-smile" | "wallpaper-2015|2016|2021" | "melody-N" | "custom"。
 	Background string `json:"background"`
@@ -287,18 +291,21 @@ func SettingsPath(dataDir string) string {
 //
 // dataDir 只用于推导 GameDir（<dataDir 同级>/.minecraft），其它字段与目录无关。
 func Default(dataDir string) Settings {
+	// 保持各平台现状：Windows 开启，Linux 关闭（Wails 默认策略）。
+	launcherGPUAcceleration := runtime.GOOS == "windows"
 	return Settings{
-		Theme:            defaultTheme,
-		Language:         defaultLanguage,
-		CustomCursor:     true,
-		Background:       defaultBackground,
-		GameDir:          defaultGameDir(dataDir),
-		JavaPath:         "",
-		AutoMemory:       true,
-		MaxMemoryMB:      defaultMaxMemoryMB,
-		JVMArgs:          []string{},
-		SelectedInstance: "",
-		SelectedAccount:  "",
+		Theme:                   defaultTheme,
+		Language:                defaultLanguage,
+		CustomCursor:            true,
+		LauncherGPUAcceleration: launcherGPUAcceleration,
+		Background:              defaultBackground,
+		GameDir:                 defaultGameDir(dataDir),
+		JavaPath:                "",
+		AutoMemory:              true,
+		MaxMemoryMB:             defaultMaxMemoryMB,
+		JVMArgs:                 []string{},
+		SelectedInstance:        "",
+		SelectedAccount:         "",
 		Launch: LaunchSettings{
 			Tuning:          defaultTuning,
 			MinMemoryMB:     0,
@@ -331,8 +338,9 @@ func Default(dataDir string) Settings {
 // 但 int/string 的零值（如 max_memory_mb: 0、theme: ""）仍可能来自手工编辑过的文件，
 // 这里将其拉回合法范围。
 //
-// 说明：UseMirrors / CustomCursor / ReceivePrereleaseUpdates / AutoMemory 一律不做
-// 「纠正」——false 是合法且常见的选择（如手动分配内存），不能依默认值推断。
+// 说明：UseMirrors / CustomCursor / LauncherGPUAcceleration / ReceivePrereleaseUpdates /
+// AutoMemory 一律不做「纠正」——false 是合法且常见的选择（如手动分配内存、关闭硬件加速），
+// 不能依默认值推断。
 // ProxyURL 在非 manual 模式下也保留原值，避免用户临时切换到 auto 后丢失地址。
 func (s *Settings) Normalize(dataDir string) {
 	if s == nil {

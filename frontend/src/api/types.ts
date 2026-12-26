@@ -1101,6 +1101,11 @@ export interface Settings {
   /** 启动器内是否使用自定义鼠标指针。**默认开启**。 */
   custom_cursor: boolean;
   /**
+   * 启动器界面是否启用硬件加速；Windows 默认开启、Linux 默认关闭，重启启动器后生效。
+   * 部分显卡开启后可能导致启动器白屏。前端缺省回退为关闭；真实后端总是返回平台默认值。
+   */
+  launcher_gpu_acceleration: boolean;
+  /**
    * 背景标识：`random`（默认，从背景池随机）| `miyin`（CSS 渐变 + 立绘）| `custom`（自定义图片）
    * | 背景池里的具体项（`miyin-snow` / `miyin-mc` / `miyin-smile` /
    * `wallpaper-2015` / `wallpaper-2016` / `wallpaper-2021` / `melody-1`~`melody-4`）。
@@ -2081,6 +2086,7 @@ export function defaultSettings(): Settings {
     language: "zh-CN",
     launch: defaultLaunchSettings(),
     custom_cursor: true,
+    launcher_gpu_acceleration: false,
     background: DEFAULT_BACKGROUND,
     custom_background: "",
     game_dir: DEFAULT_GAME_DIR,
@@ -2115,6 +2121,10 @@ export function normalizeSettings(raw: unknown): Settings {
     language: normalizeLanguage(value.language),
     launch: normalizeLaunchSettings(value.launch),
     custom_cursor: value.custom_cursor ?? base.custom_cursor,
+    launcher_gpu_acceleration:
+      typeof value.launcher_gpu_acceleration === "boolean"
+        ? value.launcher_gpu_acceleration
+        : base.launcher_gpu_acceleration,
     background: normalizeBackground(value.background),
     custom_background: value.custom_background ?? base.custom_background ?? "",
     game_dir: value.game_dir ?? base.game_dir,

@@ -13,6 +13,7 @@ import {
   type ProxyMode,
   type SystemMemory,
 } from "../../api/types";
+import { isMac } from "../../app/webviewGuards";
 import { useI18n, type MessageKey } from "../../i18n";
 import { errorText, useAppState } from "../../state/AppState";
 import { Button, Checkbox, Disclosure, Field, Progress, Select } from "../../ui";
@@ -322,6 +323,23 @@ export function SettingsView() {
               {t("common.enable")}
             </Checkbox>
           </SettingRow>
+
+          {/* macOS 的 WKWebView 由系统决定渲染路径，无法由启动器开关控制，不显示该项。 */}
+          {!isMac && (
+            <SettingRow
+              title={t("settings.appearance.gpuAcceleration")}
+              sub={t("settings.appearance.gpuAccelerationHint")}
+            >
+              <Checkbox
+                checked={app.settings.launcher_gpu_acceleration}
+                onChange={(checked) =>
+                  void app.patchSettings({ launcher_gpu_acceleration: checked })
+                }
+              >
+                {t("common.enable")}
+              </Checkbox>
+            </SettingRow>
+          )}
 
           <div className="set-item set-item--stack">
             <div className="set-item__text">
