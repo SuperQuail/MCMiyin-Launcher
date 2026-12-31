@@ -1,5 +1,30 @@
 # Changelog
 
+<!-- qegg:release 0.1.3 -->
+## v0.1.3 - 2026-12-31
+
+### Features
+
+- [`e668791`](https://github.com/SuperQuail/MCMiyin-Launcher/commit/e6687914de0b0504f9f59d1f385a17ff93baa40f): 新增「弹窗不透明度」设置（`dialog_opacity`，50–100，默认 80）：弹窗卡片背景改为由 CSS 变量 `--glass-dialog` 合成，设置页拖动滑块即可实时预览并保存，默认值较原先的 62 更不透明，改善弹窗文字在壁纸上的可读性。 ([#6](https://github.com/SuperQuail/MCMiyin-Launcher/pull/6) by @ABPolaris)
+- [`e17d0b3`](https://github.com/SuperQuail/MCMiyin-Launcher/commit/e17d0b389e32399ff45bf8188b02588971f82ae3): 新增「启动器硬件加速」设置：Windows 默认开启、Linux 默认关闭，重启启动器后生效；设置项提示部分显卡开启后可能导致启动器白屏，README 说明可手动编辑 `.miyin/settings.json` 将 `launcher_gpu_acceleration` 改为 `false` 恢复；macOS 不显示该项。 ([#9](https://github.com/SuperQuail/MCMiyin-Launcher/pull/9) by @ABPolaris)
+
+### Bug Fixes
+
+- [`8c6731b`](https://github.com/SuperQuail/MCMiyin-Launcher/commit/8c6731b6b099df0241ef2c34f34e66cd18e91fee): 修复启动中途关闭启动器（含标题栏关闭按钮）不会终止游戏启动流程的问题：启动准备、令牌刷新与进程创建统一使用可取消的启动上下文；窗口关闭 / 应用退出时注册清理钩子，取消补全与装配、停止尚未进入运行状态的启动进程，并拒绝退出后的新启动请求。
+- [`8384c49`](https://github.com/SuperQuail/MCMiyin-Launcher/commit/8384c49348ef81cba27e24c2e0422559fe6b08d3): 远程内容详情里的版本列表统一由后端按发布时间降序返回：Modrinth 与 CurseForge 的接口返回顺序不同，之前直接透传导致列表有时旧到新、有时新到旧；现在两个来源都统一为新到旧，无法解析的时间排在末尾，相同时间保持来源顺序。 ([#14](https://github.com/SuperQuail/MCMiyin-Launcher/pull/14) by @ABPolaris)
+- [`dbabe10`](https://github.com/SuperQuail/MCMiyin-Launcher/commit/dbabe10cb0ed59029ebeb0bddbe23703b15e906d): 修复下载任务在并发暂停 / 恢复 / 重新下载 / 取消时旧运行尚未退出就开出新一轮的竞态：控制操作会等旧的下载运行真正退出后再写入目标状态，切换期间拒绝其它控制操作，避免新旧两代运行同时改写同一份暂存文件与续传 sidecar 而留下内容错误的文件。
+- [`08bc9d5`](https://github.com/SuperQuail/MCMiyin-Launcher/commit/08bc9d53947be0d1296af3c339b6e3a4eec1564f): 下载页的远程内容筛选栏改为按「标签 + 控件」成组自动换行，窄窗口下不再把游戏版本输入框压到不可用或让筛选项横向溢出；筛选逻辑与列表的固定高度、内部滚动保持不变。 ([#12](https://github.com/SuperQuail/MCMiyin-Launcher/pull/12) by @ABPolaris)
+- [`a5dbaab`](https://github.com/SuperQuail/MCMiyin-Launcher/commit/a5dbaabfb6c6f3bb2368aff40a2249b60fb718a8): 修复原版安装的聚合下载进度在单线程重试、镜像回退或远程资源变化重下时重复累计已传输字节，导致「已下载」超过「总量」（显示大于 100%）的问题；下载速度仍按实际收到的字节统计，日志配置下载量也补计入已下载字节。 ([#11](https://github.com/SuperQuail/MCMiyin-Launcher/pull/11) by @ABPolaris)
+- [`06f3832`](https://github.com/SuperQuail/MCMiyin-Launcher/commit/06f3832c756538925554cac4e0d419e8b678bc39): 修复重命名原版实例后列表副标题显示实例名的问题：游戏版本按 HMCL 的方式从客户端 jar 识别，加载器与 OptiFine 版本号也按识别出的游戏版本解析。 ([#10](https://github.com/SuperQuail/MCMiyin-Launcher/pull/10) by @ABPolaris)
+- [`5162494`](https://github.com/SuperQuail/MCMiyin-Launcher/commit/5162494986b0b47d7c5d01d7c03b1ef27ebf1a20): Java 发行商探测增加兜底：路径关键词猜不到时，依次读取 `release` 文件的 `IMPLEMENTOR` 与运行时属性中的 `java.vendor`，仍取不到才显示“未知”。当前系统上通过 PATH 探测到的 `/usr/sbin/java` 会显示 `Arch Linux · x86_64`，不再显示 `未知 · x86_64`。 ([#5](https://github.com/SuperQuail/MCMiyin-Launcher/pull/5) by @ABPolaris)
+- [`38325b8`](https://github.com/SuperQuail/MCMiyin-Launcher/commit/38325b8587a78dcbcc109557c254d153e20c4e04): 启动日志窗口在启动进行中（补全 / 装配 / 运行）把底部按钮文案改为「取消」，点击（以及 Esc / 点遮罩关闭窗口）会先调用停止启动流程再关闭窗口；启动结束后恢复为「关闭」。新增对应组件测试。
+- [`929747a`](https://github.com/SuperQuail/MCMiyin-Launcher/commit/929747aa6f666ec4196bac5a3e3ae4aab491fdba): 修复 Linux 版窗口与任务栏显示 DE 默认图标的问题：`main.go` 内嵌 `build/appicon.png` 并配置 Wails 的 `Linux.Icon`；在同时提供 XWayland 的 Wayland 会话里优先使用 `x11,wayland` 后端（用户显式设置 `GDK_BACKEND` 时保持原样），让 GTK3 缺失的 Wayland 窗口图标能通过 X11 的 `_NET_WM_ICON` 生效，X11 不可用时自动回退 Wayland；同时显式保留 Linux 默认关闭 GPU 加速的行为。 ([#8](https://github.com/SuperQuail/MCMiyin-Launcher/pull/8) by @ABPolaris)
+- [`8792379`](https://github.com/SuperQuail/MCMiyin-Launcher/commit/8792379e2daa6937c6b1c7d489a3504fe398218c): Linux 发布按 WebKit2GTK ABI 拆分为两个产物：`MCMiyin-Launcher-<version>-linux-x64.tar.gz` 使用 4.1，面向 Arch、Ubuntu 22.04+、Debian 12+ 等现代发行版；新增 `MCMiyin-Launcher-<version>-linux-x64-legacy.tar.gz` 使用 4.0，兼容 Ubuntu 20.04、Debian 11、RHEL 8/9 等旧系统。CI 分别构建并校验两个二进制链接的 WebKit2GTK ABI。 ([#4](https://github.com/SuperQuail/MCMiyin-Launcher/pull/4) by @ABPolaris)
+- [`e18c9e0`](https://github.com/SuperQuail/MCMiyin-Launcher/commit/e18c9e09d00f33830019791eb0c69b83c0c41dc5): 修复重命名或复制实例成功后、实例列表刷新早于命名弹窗关闭时短暂误报「实例名称已存在」的问题：提交期间将刚提交的名称视为本次目标并禁用输入，成功后先关闭弹窗；补充组件回归测试。 ([#13](https://github.com/SuperQuail/MCMiyin-Launcher/pull/13) by @ABPolaris)
+
+**Full Changelog**: https://github.com/SuperQuail/MCMiyin-Launcher/compare/v0.1.2...v0.1.3
+<!-- qegg:release:end -->
+
 <!-- qegg:release 0.1.2 -->
 ## v0.1.2 - 2026-12-25
 
