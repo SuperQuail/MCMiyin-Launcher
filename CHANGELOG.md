@@ -1,5 +1,15 @@
 # Changelog
 
+<!-- qegg:release 0.1.4 -->
+## v0.1.4 - 2027-01-01
+
+### Bug Fixes
+
+- [`d52d2ec`](https://github.com/SuperQuail/MCMiyin-Launcher/commit/d52d2ec4ddf7d7edddfa7e12b0c92c74e3b254c0): 实例设置里的内存条「已使用」段改为不透明蓝灰色（`#CFD8DC`），不再使用半透明灰，提升在背景图上的可读性。 ([#17](https://github.com/SuperQuail/MCMiyin-Launcher/pull/17) by @ABPolaris)
+
+**Full Changelog**: https://github.com/SuperQuail/MCMiyin-Launcher/compare/v0.1.3...v0.1.4
+<!-- qegg:release:end -->
+
 <!-- qegg:release 0.1.3 -->
 ## v0.1.3 - 2026-12-31
 
