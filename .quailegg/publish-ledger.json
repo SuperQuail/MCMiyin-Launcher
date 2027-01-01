@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "entries": {
+    "49b3a0e4b7822e89b727c4aeb8842057": {
+      "key": "49b3a0e4b7822e89b727c4aeb8842057",
+      "identity": {
+        "schema_version": 1,
+        "repo": "github.com/SuperQuail/MCMiyin-Launcher",
+        "tags": [
+          "v0.1.4"
+        ],
+        "version": "0.1.4",
+        "mode": "pr",
+        "fingerprint": "sha256:0f63c2a27d458c387bb688f60501c695b110b8c879ff7da014633fffb79f51f2"
+      },
+      "run_id": "20270101T080801-7662",
+      "created_at": "2027-01-01T08:08:01.822857581Z",
+      "updated_at": "2027-01-01T08:08:01.822876569Z",
+      "round": {
+        "release_enabled": false
+      },
+      "packages": {
+        "go@github.com/SuperQuail/MCMiyin-Launcher": {
+          "key": {
+            "repo": "github.com/SuperQuail/MCMiyin-Launcher",
+            "package": "go@github.com/SuperQuail/MCMiyin-Launcher",
+            "version": "0.1.4",
+            "target": "go"
+          },
+          "resolver": "go",
+          "path": ".",
+          "outcome": "not-started",
+          "started_at": "0001-01-01T00:00:00Z",
+          "finished_at": "0001-01-01T00:00:00Z"
+        },
+        "npm@minecraft-miyin-launcher-ui": {
+          "key": {
+            "repo": "github.com/SuperQuail/MCMiyin-Launcher",
+            "package": "npm@minecraft-miyin-launcher-ui",
+            "version": "0.1.4",
+            "target": "npm"
+          },
+          "resolver": "npm",
+          "path": "frontend",
+          "outcome": "not-started",
+          "started_at": "0001-01-01T00:00:00Z",
+          "finished_at": "0001-01-01T00:00:00Z"
+        }
+      }
+    }
+  }
+}
