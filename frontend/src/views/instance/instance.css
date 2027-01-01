@@ -285,9 +285,10 @@
   background: color-mix(in srgb, var(--on-surface) 12%, transparent);
 }
 
-/* 已用段与分配段：分配段紧接已用段叠放，超出总内存的部分截断 */
+/* 已用段与分配段：分配段紧接已用段叠放，超出总内存的部分截断。
+ * 已用段使用不透明蓝灰，保证在背景图上清晰可辨。 */
 .inst-mem__used {
-  background: color-mix(in srgb, var(--on-surface) 32%, transparent);
+  background: #cfd8dc;
   transition: width 0.24s var(--ease-out);
 }
 
